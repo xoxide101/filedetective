@@ -70,7 +70,7 @@ node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
 *(The app itself does not need Node. Node is for the tests, the checker and the
 optional File library.)*
 
-### File library (local, Build 18)
+### File library (local, Build 19)
 
 The **File library** needs Node 22.5 or newer (built-in `node:sqlite` with
 FTS5) and runs on the same computer:
@@ -138,14 +138,15 @@ list inside the app.
 - Checked in Chromium at 1280 × 800 and 600 × 900: the sample files, the
   extension list counts and filters, and one made file for each of the 610
   supported extensions. No page errors, no horizontal overflow.
-- Build 18 local library checked in Chromium (1280 × 800 and 600 × 900) with
+- Build 18–19 local library checked in Chromium (1280 × 800 and 600 × 900) with
   made sample files: scanned a folder as Documents (5 files including a PNG
   receipt OCR'd by real `tesseract.js`), tree browse, FTS search, OCR text
   window, storage and duplicate group, **Open in FileCraft**, dropped folder
   with nested and empty folders, incremental rescan after files changed, All
-  sources search, and export requests (JSONL/CSV, status and rows). The live
-  Pages site shows the library setup notes when the local server is not
-  running.
+  sources search, and export requests (JSONL/CSV, status and rows). On the
+  live Pages site (Build 19), the library shows the setup notes and hides the
+  export links when the local server is not running; the local server page
+  shows both export links.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

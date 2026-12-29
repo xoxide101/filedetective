@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 18** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 19** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -311,6 +311,8 @@ the bundled CraftWorks reader and PDF.js, plus Tesseract (command line or the
 optional `tesseract.js` package) for OCR. 682 extensions are listed and 610
 are supported. Design notes and the later move to PostgreSQL/Meilisearch are
 in `docs/CATALOG.md`.
+
+Build 19 hides the two export links on the library page when the local server is not there (for example on GitHub Pages). Before, the offline setup card still showed **Export for AI (.jsonl)** and **CSV list**, and they led to a 404 on the static site. Now they only show when `/api/health` answers. 682 extensions are listed and 610 are supported.
 
 ### 2. Inspect it
 
@@ -799,6 +801,8 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-29-build18-open-from-library-1280.png`,
   `shots/filecraft-30-build18-library-600.png` and
   `shots/filecraft-30-build18-all-sources-600.png` (viewed).
+
+- Build 19 (offline library page on live GitHub Pages): badge `Build 19`; **File library** shows the setup card, and the two export links are hidden; **Back to file detective** still loads 8 sample files. On the local preview host with the Node server, both export links show again. Screenshot `shots/filecraft-31-build19-live-offline-1280.png` (viewed). No sideways scroll. The page logs one 404 for `/api/health`, which is how it detects that there is no local server.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
