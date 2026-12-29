@@ -697,7 +697,7 @@
         let hasChild = false;
         for (const p of prefixes) { if (p === d || p.indexOf(d + '/') === 0) { hasChild = true; break; } }
         if (hasChild) continue;
-        try { await api('/api/libraries/' + lib.id + '/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: d }) }); } catch (e) { /* skip an unn amed folder */ }
+        try { await api('/api/libraries/' + lib.id + '/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: d }) }); } catch (e) { /* skip an unnamed folder */ }
       }
 
       L.upload.indexing = true; renderProgress();
@@ -718,6 +718,10 @@
   }
 
   /* ---------- open and close the page ---------- */
+  function showExports(on) {
+    $('fc-lib-export').hidden = !on;
+    $('fc-lib-export-csv').hidden = !on;
+  }
   async function openLibrary() {
     L.open = true;
     if (L.booting) return;
@@ -729,12 +733,14 @@
       L.booted = true;
       $('fc-lib-offline').hidden = true;
       $('fc-lib-wrap').hidden = false;
+      showExports(true);
       renderHealth(); setupKindFilter();
       await refreshLibraries();
     } catch (e) {
       L.health = null; L.booted = false;
       $('fc-lib-offline').hidden = false;
       $('fc-lib-wrap').hidden = true;
+      showExports(false);
       $('fc-lib-engine').textContent = 'Local catalog server not found.';
     } finally { L.booting = false; }
   }
