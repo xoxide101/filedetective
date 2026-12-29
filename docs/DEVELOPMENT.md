@@ -11,7 +11,7 @@ and a hex view, and converts it to a copy that is easy to use.
 No account, no server, no upload. Every file stays in the browser on this
 computer.
 
-**Build 13** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 15** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -216,6 +216,28 @@ line and the `.inf` name), PKCS#7 bundle P7B (`BEGIN PKCS7` armor),
 certificate request CSR (`BEGIN CERTIFICATE REQUEST` armor) and OpenPGP PGP
 (PGP armor with the `.pgp` name). 682 extensions are listed and 610 are
 supported.
+
+Build 14 publishes FileCraft as a public GitHub repository and GitHub Pages
+site: [github.com/xoxide101/filedetective](https://github.com/xoxide101/filedetective)
+and [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
+The page now has an inline SVG favicon (no more favicon 404), social preview
+meta tags (`og:title`, `og:description`, `og:image`, `twitter:card`) and a
+link to the source in the Extension list footer. The repository adds
+`README.md` (public view), `LICENSE` (MIT), `.nojekyll`,
+`docs/DEVELOPMENT.md` (this file) and the existing app files. 682 extensions
+are listed and 610 are supported.
+
+Build 15 fixes the ZIP preview for PDF files. Before, a PDF inside a ZIP showed
+only a hex dump in the "press a file to look inside" view, while a JPG showed
+its picture. Now the ZIP view draws the PDF with pdf.js (with Back/Next page
+buttons and the page number) and the peek header has a **Save file** button
+next to **Close**, so you can extract the file you are looking at. The table
+Save buttons and "Unpack all files to a new ZIP" still work. Checked with a
+real ZIP (`Letterhead_8-5x11.zip` with `Letterhead_8.5x11.pdf` and
+`Letterhead_8.5x11.jpg`): the PDF peek shows "Page 1 of 1 · 58 KB" and the
+page drawing; the JPG peek shows the 2625 × 3375 image; **Save file** gives a
+byte-identical PDF and JPG; "Unpack all files" gives a ZIP with both files
+byte-identical. 682 extensions are listed and 610 are supported.
 
 ### 2. Inspect it
 
@@ -536,6 +558,28 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-22-build12-unsupported-600.png`; `docs/types-list.png`
   retaken (viewed: extension list 1280, Unsupported 1280 and 600).
 
+- Build 14: local preview badge `Build 14`; 8 sample files load; sample PDF
+  shows "The bytes say PDF document"; inline SVG favicon; no console errors;
+  Extension list `682 extensions · 610 supported · 72 unsupported`, 682 rows,
+  407 app lines; GitHub link in the list footer; no overflow at 600 × 900
+  while the list is open. Live GitHub Pages site
+  `https://xoxide101.github.io/filedetective/`: badge `Build 14`, 8 sample
+  files, PDF verdict right, list `682 extensions · 610 supported · 72
+  unsupported` (682 rows, 407 app lines), no console errors. Screenshot
+  `shots/filecraft-24-build14-githubio-1280.png`; `docs/screenshot.png` (main
+  app with the sample PDF in Preview) and `docs/types-list.png` retaken.
+
+- Build 15 (real ZIP `Letterhead_8-5x11.zip` from the user): badge `Build 15`;
+  Preview tab lists 2 entries; press `Letterhead_8.5x11.pdf` -> peek header
+  `58 KB · PDF document`, `Save file` + `Close`, bar `Page 1 of 1 · 58 KB`,
+  canvas 904 × 1163 with the page drawn; press `Letterhead_8.5x11.jpg` -> image
+  2625 × 3375; `Save file` in each peek toast `Saved …` and the two downloads
+  are byte-identical to the files in the ZIP (cmp); Convert -> "Unpack all
+  files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
+  files, byte-identical after unzip. No console errors. Screenshots
+  `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed).
+
 - Build 13: badge `Build 13`; extension list shows `682 extensions · 610
   supported · 72 unsupported`; 407 "Apps that open it" lines in All (335 in
   Supported, 72 in Unsupported), 72 next steps in Unsupported. 27 made files
@@ -548,6 +592,28 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-23-build13-all-1280.png`, `-all-600.png`,
   `-unsupported-1280.png` and `-unsupported-600.png`; `docs/types-list.png`
   retaken (viewed: extension list 1280, Unsupported 1280 and 600).
+
+- Build 14: local preview badge `Build 14`; 8 sample files load; sample PDF
+  shows "The bytes say PDF document"; inline SVG favicon; no console errors;
+  Extension list `682 extensions · 610 supported · 72 unsupported`, 682 rows,
+  407 app lines; GitHub link in the list footer; no overflow at 600 × 900
+  while the list is open. Live GitHub Pages site
+  `https://xoxide101.github.io/filedetective/`: badge `Build 14`, 8 sample
+  files, PDF verdict right, list `682 extensions · 610 supported · 72
+  unsupported` (682 rows, 407 app lines), no console errors. Screenshot
+  `shots/filecraft-24-build14-githubio-1280.png`; `docs/screenshot.png` (main
+  app with the sample PDF in Preview) and `docs/types-list.png` retaken.
+
+- Build 15 (real ZIP `Letterhead_8-5x11.zip` from the user): badge `Build 15`;
+  Preview tab lists 2 entries; press `Letterhead_8.5x11.pdf` -> peek header
+  `58 KB · PDF document`, `Save file` + `Close`, bar `Page 1 of 1 · 58 KB`,
+  canvas 904 × 1163 with the page drawn; press `Letterhead_8.5x11.jpg` -> image
+  2625 × 3375; `Save file` in each peek toast `Saved …` and the two downloads
+  are byte-identical to the files in the ZIP (cmp); Convert -> "Unpack all
+  files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
+  files, byte-identical after unzip. No console errors. Screenshots
+  `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed).
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
@@ -608,6 +674,9 @@ picks for the 27 added names were not checked with those apps.
   file-extensions.org [file-type lists](https://www.file-extensions.org/file-types).
   The signatures for DSDIFF, DMS, 2IMG, TZX, GBA, QCOW v1, WIM and Shapefile
   were checked with `file(1)` in this workspace.
+- Project license: MIT (Build 14). The public repository is
+  [xoxide101/filedetective](https://github.com/xoxide101/filedetective) and the
+  live app is [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
 - `js/vendor/pdf.min.js`, `js/vendor/pdf.worker.min.js` — pdf.js
   (Apache-2.0), Mozilla Foundation. Unchanged copy.
 - Everything else in this folder is new for FileCraft.

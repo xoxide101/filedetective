@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 14;
+  const BUILD = 15;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -823,19 +823,10 @@
     try {
       const data = await Zip.extract(entry.bytes, e, 8 * 1024 * 1024);
       const v = Identify.identify(data, e.name);
-      let head = '<div class="fc-entry-head"><strong>' + esc(e.name) + '</strong> <span class="fc-dim">· ' + Hash.size(e.size) + ' · ' + esc(v.family) + '</span> <button class="btn sm" data-action="zip-close">Close</button></div>';
+      const head = '<div class="fc-entry-head"><strong>' + esc(e.name) + '</strong> <span class="fc-dim">· ' + Hash.size(e.size) + ' · ' + esc(v.family) + '</span><span class="fc-entry-acts"><button class="btn sm" data-action="zip-save" data-i="' + i + '">Save file</button><button class="btn sm" data-action="zip-close">Close</button></span></div>';
       view.innerHTML = head;
       const pad = document.createElement('div'); pad.className = 'fc-pv-pad';
-      if (v.kind === 'image' && BROWSER_IMAGE.includes(v.ext)) {
-        const url = trackUrl(URL.createObjectURL(new Blob([data], { type: v.mime })));
-        const img = document.createElement('img'); img.className = 'fc-entry-img'; img.src = url; img.alt = e.name;
-        pad.appendChild(img);
-      } else if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
-        const d = decodeWith(v.text || Identify.detectText(data) ? (v.text || Identify.detectText(data).enc) : 'utf-8', data);
-        const pre = document.createElement('pre'); pre.className = 'fc-pre pad';
-        pre.textContent = d.length > 200000 ? d.slice(0, 200000) + '\n… (cut for preview)' : d;
-        pad.appendChild(pre);
-      } else {
+      const hexView = () => {
         const pre = document.createElement('pre'); pre.className = 'fc-hex';
         let hx = ''; const n = Math.min(data.length, 512);
         for (let k = 0; k < n; k += 16) {
@@ -847,7 +838,50 @@
           hx += line + ' |' + asc.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '|\n';
         }
         pre.innerHTML = hx;
+        return pre;
+      };
+      if (v.mime === 'application/pdf' || v.ext === 'pdf') {
+        pad.innerHTML = '<div class="fc-pv-bar"><button class="btn sm" disabled>◀ Back</button><span class="fc-pv-page">Loading PDF…</span><button class="btn sm" disabled>Next ▶</button></div><div class="fc-zpdf"></div>';
+        const note = pad.querySelector('.fc-pv-page'), btns = pad.querySelectorAll('.fc-pv-bar .btn'), holder = pad.querySelector('.fc-zpdf');
+        const prevB = btns[0], nextB = btns[1];
+        try {
+          const lib = window.pdfjsLib;
+          if (!lib) throw new Error('The PDF reader (pdf.js) did not load.');
+          try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', window.location.href).href; } catch (err) { /* default worker path */ }
+          const doc = await lib.getDocument({ data: data.slice() }).promise;
+          const st = { page: 1 };
+          const draw = async () => {
+            note.textContent = 'Page ' + st.page + ' of ' + doc.numPages + ' · ' + Hash.size(data.length);
+            prevB.disabled = st.page <= 1; nextB.disabled = st.page >= doc.numPages;
+            const wrapW = Math.max(200, (view.clientWidth || 720) - 32);
+            const probe = await doc.getPage(st.page);
+            const base = probe.getViewport({ scale: 1 });
+            const scale = Math.max(0.25, Math.min(2.5, wrapW / (base.width || 612)));
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const { canvas } = await pdfRenderPage({ doc }, st.page, scale, dpr);
+            canvas.className = 'fc-pdfcanvas';
+            canvas.style.width = Math.round(canvas.width / dpr) + 'px';
+            canvas.style.height = Math.round(canvas.height / dpr) + 'px';
+            holder.innerHTML = ''; holder.appendChild(canvas);
+          };
+          prevB.addEventListener('click', () => { if (st.page > 1) { st.page--; draw(); } });
+          nextB.addEventListener('click', () => { if (st.page < doc.numPages) { st.page++; draw(); } });
+          await draw();
+        } catch (err) {
+          note.textContent = 'The PDF could not be drawn here: ' + (err.message || String(err));
+          holder.innerHTML = ''; holder.appendChild(hexView());
+        }
+      } else if (v.kind === 'image' && BROWSER_IMAGE.includes(v.ext)) {
+        const url = trackUrl(URL.createObjectURL(new Blob([data], { type: v.mime })));
+        const img = document.createElement('img'); img.className = 'fc-entry-img'; img.src = url; img.alt = e.name;
+        pad.appendChild(img);
+      } else if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
+        const d = decodeWith(v.text || Identify.detectText(data) ? (v.text || Identify.detectText(data).enc) : 'utf-8', data);
+        const pre = document.createElement('pre'); pre.className = 'fc-pre pad';
+        pre.textContent = d.length > 200000 ? d.slice(0, 200000) + '\n… (cut for preview)' : d;
         pad.appendChild(pre);
+      } else {
+        pad.appendChild(hexView());
       }
       view.appendChild(pad);
     } catch (err) {

@@ -22,6 +22,8 @@ computer.
   checksums.
 - **Preview common files.** Images, PDF (with page controls), plain text,
   CSV and JSON tables, audio, video, DOCX, XLSX, EPUB, ZIP lists and more.
+  Inside a ZIP, images, text and **PDF** open in place, with **Save file** for
+  the entry you are looking at, and **Unpack all files** makes a new ZIP.
 - **Read the hex and the text.** A hex view and a strings view with encodings.
 - **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
   tables to CSV, and unpack ZIP archives. The original file is never changed.
