@@ -2,8 +2,12 @@
   "name": "filecraft",
   "private": true,
   "version": "1.0.0",
-  "description": "FileCraft — a file detective, viewer and converter that runs in the browser.",
+  "description": "FileCraft — a file detective, viewer and converter that runs in the browser, with an optional local SQLite file library server.",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "library": "node server/server.js"
+  },
+  "optionalDependencies": {
+    "tesseract.js": "^7.0.0"
   }
 }

@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=17">
+<link rel="stylesheet" href="./app.css?v=18">
 </head>
 <body>
 
@@ -33,8 +33,9 @@
     <input type="file" id="fc-file" multiple hidden>
     <button class="btn primary" id="fc-open" data-action="open">Open files…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
+    <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 17</span>
+    <span class="fc-build" id="fc-build">Build 18</span>
   </div>
 </header>
 
@@ -93,6 +94,90 @@
   </section>
 </main>
 
+<main class="fc-library" id="fc-library" hidden>
+  <div class="fc-lib-top">
+    <div>
+      <h2>File library</h2>
+      <p id="fc-lib-engine">Local catalog · checking…</p>
+    </div>
+    <div class="fc-lib-top-actions">
+      <a class="btn sm" id="fc-lib-export" href="/api/export?format=jsonl" download title="One JSON line per file, with its extracted or OCR text">Export for AI (.jsonl)</a>
+      <a class="btn sm" id="fc-lib-export-csv" href="/api/export?format=csv" download title="A table of file facts, without the text">CSV list</a>
+      <button class="btn sm" type="button" data-action="lib-close">Back to file detective</button>
+    </div>
+  </div>
+  <div class="fc-lib-offline" id="fc-lib-offline" hidden>
+    <h3>The file library needs its local server</h3>
+    <p>This page is on the public site, so it cannot read a folder on your computer. The file detective still works here.</p>
+    <p>For the library, open a terminal in <code>apps/filecraft</code> and run:</p>
+    <pre><code>node server/server.js</code></pre>
+    <p>Then open <code>http://127.0.0.1:4318/</code> and press <b>File library</b>. This needs Node 22.5 or newer. OCR works with Tesseract installed, or after <code>npm install</code> adds the optional <code>tesseract.js</code> package.</p>
+  </div>
+  <div class="fc-lib-wrap" id="fc-lib-wrap" hidden>
+    <aside class="fc-lib-side">
+      <div class="fc-lib-side-head"><span>Sources</span><span id="fc-lib-totals" class="fc-dim"></span></div>
+      <ul id="fc-lib-sources" class="fc-lib-sources"></ul>
+      <div class="fc-lib-add">
+        <h3>Add a source</h3>
+        <label>Name <input id="fc-lib-name" type="text" maxlength="80" placeholder="Documents" autocomplete="off"></label>
+        <label>Kind
+          <select id="fc-lib-kind">
+            <option value="folder">Folder</option>
+            <option value="documents">Documents</option>
+            <option value="google-drive">Google Drive</option>
+            <option value="onedrive">OneDrive</option>
+          </select>
+        </label>
+        <label>Folder path on this computer <input id="fc-lib-path" type="text" placeholder="C:\Users\you\Documents" autocomplete="off"></label>
+        <div class="fc-lib-suggest" id="fc-lib-suggest"></div>
+        <label class="fc-lib-check"><input type="checkbox" id="fc-lib-ocr" checked> OCR images and scanned PDFs</label>
+        <button class="btn primary sm" id="fc-lib-scan" type="button">Scan folder</button>
+        <p class="fc-lib-hint" id="fc-lib-ocrhint"></p>
+        <div class="fc-lib-drop" id="fc-lib-dropzone" tabindex="0" role="button">Drop a folder here to copy it in.<br>The folder tree stays the same.</div>
+        <button class="btn sm" type="button" data-action="lib-pick-folder">Choose folder…</button>
+        <input type="file" id="fc-lib-folder" webkitdirectory multiple hidden>
+        <p class="fc-lib-err" id="fc-lib-add-err" role="alert"></p>
+      </div>
+    </aside>
+    <section class="fc-lib-main">
+      <div class="fc-lib-srcbar" id="fc-lib-srcbar"></div>
+      <div class="fc-lib-searchbar">
+        <input type="search" id="fc-lib-q" placeholder="Search file names, folders and text…" aria-label="Search the library" autocomplete="off">
+        <select id="fc-lib-mode" aria-label="Search mode"><option value="all">All words</option><option value="phrase">Exact phrase</option><option value="name">File names only</option></select>
+        <select id="fc-lib-kindf" aria-label="Kind"><option value="">Any kind</option></select>
+        <select id="fc-lib-sort" aria-label="Sort"><option value="relevance">Relevance</option><option value="largest">Largest</option><option value="newest">Newest</option><option value="name">Name</option></select>
+      </div>
+      <div class="fc-lib-tabs">
+        <button class="fc-tab on" data-action="lib-tab" data-ltab="browse" role="tab" aria-selected="true">Browse</button>
+        <button class="fc-tab" data-action="lib-tab" data-ltab="search" role="tab" aria-selected="false">Search</button>
+        <button class="fc-tab" data-action="lib-tab" data-ltab="storage" role="tab" aria-selected="false">Storage</button>
+        <span class="fc-lib-searchmeta" id="fc-lib-searchmeta"></span>
+      </div>
+      <div class="fc-lib-progress" id="fc-lib-progress" hidden></div>
+      <div class="fc-lib-crumbs" id="fc-lib-crumbs"></div>
+      <div class="fc-lib-body" id="fc-lib-body"></div>
+      <div class="fc-lib-more" id="fc-lib-more"></div>
+    </section>
+  </div>
+</main>
+
+<div class="fc-modal" id="fc-lib-textmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-texttitle">
+  <div class="fc-modal-box fc-lib-textbox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-texttitle">Text</h2>
+        <p id="fc-lib-textsub"></p>
+      </div>
+      <button class="btn sm" data-action="lib-text-close">Close</button>
+    </div>
+    <div class="fc-lib-textacts">
+      <button class="btn sm" data-action="lib-text-copy">Copy text</button>
+      <a class="btn sm" id="fc-lib-textdl" download>Download .txt</a>
+    </div>
+    <pre class="fc-lib-textpre" id="fc-lib-textpre"></pre>
+  </div>
+</div>
+
 <div class="fc-modal" id="fc-types" hidden role="dialog" aria-modal="true" aria-labelledby="fc-types-title">
   <div class="fc-modal-box">
     <div class="fc-modal-head">
@@ -123,11 +208,12 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=1"></script>
-<script src="./js/types.js?v=17"></script>
-<script src="./js/identify.js?v=17"></script>
-<script src="./js/hash.js?v=17"></script>
-<script src="./js/zip.js?v=17"></script>
-<script src="./js/tables.js?v=17"></script>
-<script src="./js/app.js?v=17"></script>
+<script src="./js/types.js?v=18"></script>
+<script src="./js/identify.js?v=18"></script>
+<script src="./js/hash.js?v=18"></script>
+<script src="./js/zip.js?v=18"></script>
+<script src="./js/tables.js?v=18"></script>
+<script src="./js/app.js?v=18"></script>
+<script src="./js/catalog.js?v=18"></script>
 </body>
 </html>

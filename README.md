@@ -6,8 +6,9 @@ and bytes, and converts it to a copy that is easy to use.
 
 **Live app: [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/)**
 
-No account. No server. No upload. Every file stays in your browser on your
-computer.
+No account, no cloud service. The file detective keeps every file in your
+browser on your computer. The optional **File library** runs on a small Node
+server on your own computer and keeps its catalog there too.
 
 ![FileCraft showing the sample PDF in the preview tab](docs/screenshot.png)
 
@@ -45,6 +46,9 @@ computer.
 3. Click a file in the case list. Use the **Overview**, **Preview**,
    **Convert** and **Hex & text** tabs.
 4. Click **Extension list** in the top bar to see all 682 extensions.
+5. **File library** in the top bar opens a local file catalog when the small
+   Node server below runs. On the live GitHub Pages site it shows the setup
+   steps instead; the rest of FileCraft still works there.
 
 ## Run it on your computer
 
@@ -59,12 +63,33 @@ python3 -m http.server 3000
 The tests use Node.js only:
 
 ```
-npm test                  # 39 pass, 0 fail
+npm test                  # 46 pass, 0 fail
 node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
 ```
 
-*(The app itself does not need Node. Node is only for the tests and the
-checker.)*
+*(The app itself does not need Node. Node is for the tests, the checker and the
+optional File library.)*
+
+### File library (local, Build 18)
+
+The **File library** needs Node 22.5 or newer (built-in `node:sqlite` with
+FTS5) and runs on the same computer:
+
+```
+node server/server.js     # http://127.0.0.1:4318/
+```
+
+Press **File library** in the top bar. Scans read named folders in place
+(Documents, Google Drive or OneDrive sync folders, another folder) and keep
+the folder tree. Folders dropped in the browser are copied under
+`server/data/libraries/` with their subfolders and empty folders. Search covers
+file names, paths and extracted text with SQLite + FTS5. OCR uses Tesseract on
+`PATH` or the optional `tesseract.js` package from `npm install`; scanned PDF
+pages also need Poppler's `pdftoppm`. Storage view shows largest files and
+SHA-256 duplicate groups; export links make JSONL (with text, for AI and
+search pipelines) and CSV. The server has no login and binds to `127.0.0.1` by
+default. Start options, limits, API and the plan for a later move to
+PostgreSQL/Meilisearch are in [docs/CATALOG.md](docs/CATALOG.md).
 
 ## The extension list
 
@@ -83,10 +108,14 @@ list inside the app.
 ## Privacy
 
 - Files are read in the browser with the File API. They are not uploaded
-  anywhere.
-- There is no backend, no account, no cookies and no analytics.
-- The page loads only its own files from GitHub Pages. The PDF reader
-  (pdf.js) is bundled in `js/vendor/`.
+  anywhere unless you use the optional File library.
+- The optional File library runs only on your computer (`127.0.0.1`), reads
+  scanned folders in place, copies dropped folders into `server/data` and keeps
+  its SQLite catalog there. It does not sign in to a cloud service; it scans
+  local Google Drive or OneDrive sync folders, or a folder you drop in.
+- The GitHub Pages site has no backend, no account, no cookies and no
+  analytics. The page loads only its own files from GitHub Pages. The PDF
+  reader (pdf.js) is bundled in `js/vendor/`.
 
 ## How it works
 
@@ -96,21 +125,37 @@ list inside the app.
 | `js/identify.js` | The detector: signatures, structure checks, text sniffing, name checks |
 | `js/types.js` | The catalog of 682 extensions: name, MIME type, kind, group, apps |
 | `js/app.js` | The interface: case list, tabs, conversion, extension list |
+| `js/catalog.js` | The File library page: sources, tree browse, search, storage, folder drop, OCR text |
+| `server/` | Local library server: HTTP API, job queue, SQLite + FTS5 store, scanner, text extraction, OCR (`server.js`, `store.js`, `scanner.js`, `extract.js`, `ocr.js`) |
 | `js/hash.js`, `js/zip.js`, `js/tables.js` | Checksums, ZIP reading and writing, table helpers |
 | `js/vendor/` | Bundled readers: pdf.js (Apache-2.0) and CraftWorks file readers (MIT) |
 | `tools/check-types.js` | Makes one test file per supported type and checks the detector and the catalog |
-| `test/` | 39 `node:test` tests |
-| `docs/` | Extension list (`EXTENSIONS.md`, `extensions.csv`), screenshots and [development notes](docs/DEVELOPMENT.md) |
+| `test/` | 46 `node:test` tests |
+| `docs/` | Extension list (`EXTENSIONS.md`, `extensions.csv`), library design ([CATALOG.md](docs/CATALOG.md)), screenshots and [development notes](docs/DEVELOPMENT.md) |
 
 ## What was checked, and what was not
 
 - Checked in Chromium at 1280 × 800 and 600 × 900: the sample files, the
   extension list counts and filters, and one made file for each of the 610
   supported extensions. No page errors, no horizontal overflow.
+- Build 18 local library checked in Chromium (1280 × 800 and 600 × 900) with
+  made sample files: scanned a folder as Documents (5 files including a PNG
+  receipt OCR'd by real `tesseract.js`), tree browse, FTS search, OCR text
+  window, storage and duplicate group, **Open in FileCraft**, dropped folder
+  with nested and empty folders, incremental rescan after files changed, All
+  sources search, and export requests (JSONL/CSV, status and rows). The live
+  Pages site shows the library setup notes when the local server is not
+  running.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
-  `tools/check-types.js` from known signatures.
+  `tools/check-types.js` from known signatures. For the File library, only
+  made sample files were tried: real Word/Excel/EPUB files, real scanned PDFs,
+  real Google Drive or OneDrive sync folders, the Tesseract command-line
+  program, `pdftoppm`, a real operating-system folder drag and folders with
+  many thousands of files were not tried. The browser download dialog for the
+  export links was not observed in the cloud browser; the export requests were
+  checked directly.
 
 More detail on every build is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -126,6 +171,14 @@ More detail on every build is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
   Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml)
   and the [file-extensions.org](https://www.file-extensions.org/file-types)
   file-type lists.
+- Library design research (Build 18, comparison only): [TreeSize Pro](https://www.jam-software.com/treesize_pro),
+  [WizTree](https://diskanalyzer.com/), [Everything](https://www.voidtools.com/),
+  [DocFetcher](https://docfetcher.sourceforge.io/), [Recoll](https://www.recoll.org/)
+  and [Paperless-ngx](https://docs.paperless-ngx.com/).
+- OCR uses [Tesseract](https://github.com/tesseract-ocr/tesseract) when it is
+  installed, or the optional `tesseract.js` package (not bundled). Scanned PDF
+  OCR uses Poppler's `pdftoppm`. SQLite FTS5 is part of SQLite; `node:sqlite`
+  is part of Node.
 - Bundled code: pdf.js (Apache-2.0, Mozilla Foundation) and CraftWorks
   Standalone File Readers v1.9 (MIT).
 

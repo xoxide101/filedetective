@@ -8,10 +8,12 @@ Open any file in the browser. FileCraft reads the bytes, not only the name.
 It says what the file really is, shows its facts, checksums, strings, a preview
 and a hex view, and converts it to a copy that is easy to use.
 
-No account, no server, no upload. Every file stays in the browser on this
-computer.
+No account, no upload. The file detective stays in the browser on this
+computer. An optional **File library** runs on a small local Node server to
+catalog, OCR and search folders on the same computer (see
+[docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 17** · 40 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 18** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -24,6 +26,24 @@ python3 -m http.server 3000
 
 Open `http://localhost:3000/`. Use a local server, not a double-click on
 `index.html`: the PDF reader loads its worker from the page address.
+
+### Run the file library (local)
+
+The catalog needs Node 22.5 or newer (it uses the built-in `node:sqlite`).
+On a static host (for example GitHub Pages), the **File library** page shows
+the setup steps and the rest of FileCraft still works.
+
+```
+cd apps/filecraft
+node server/server.js            # http://127.0.0.1:4318/
+```
+
+Press **File library** in the top bar. Scans read folders in place; folders
+you drop in the browser are copied to `server/data/libraries/<slug>/files/`.
+For OCR of pictures, install Tesseract or run `npm install` in `apps/filecraft`
+(adds the optional `tesseract.js` package). OCR of scanned PDF pages also needs
+Poppler's `pdftoppm`. Start options, limits and the SQLite + FTS5 design are in
+[docs/CATALOG.md](docs/CATALOG.md).
 
 ## What it does
 
@@ -276,6 +296,22 @@ catalog names and asserts the wrong ones are flagged (all but `.png`, `.apng`
 and the generic names `.bin`, `.dat` and so on, which stay "gives no clue").
 682 extensions are listed and 610 are supported.
 
+Build 18 adds a local file catalog and library. **File library** in the top
+bar opens a new page with named sources (Documents, Google Drive or OneDrive
+sync folders, another folder, or a folder dropped in the browser), a folder
+tree that keeps the original structure, fast SQLite + FTS5 search over file
+names, paths and extracted text, OCR text for pictures and scanned PDFs,
+storage facts (largest files and duplicate groups), and JSONL/CSV export for
+AI and search pipelines. A small Node server (`server/server.js`, built-in
+`node:sqlite`, no server framework) runs next to the static page; when it is
+not running, the library page shows setup steps and the rest of FileCraft
+still works. Scans index folders in place. Dropped folders are copied under
+`server/data/libraries/` so the tree and empty folders stay. Text comes from
+the bundled CraftWorks reader and PDF.js, plus Tesseract (command line or the
+optional `tesseract.js` package) for OCR. 682 extensions are listed and 610
+are supported. Design notes and the later move to PostgreSQL/Meilisearch are
+in `docs/CATALOG.md`.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -379,17 +415,57 @@ per extension, for spreadsheets). `node tools/check-types.js` checks every row
 again, updates the tick marks in `js/types.js` and rewrites both files.
 `npm test` runs the checker too.
 
+### 6. Catalog and search a local library (Build 18)
+
+The **File library** button in the top bar opens the local catalog (it needs
+the small Node server above). It has four views on one page:
+
+- **Browse.** Pick a source on the left, or **All sources**. Press a folder row
+to go down; the crumbs and **Up** go back. Folder rows show their total file
+count and size. **Open** on a file closes the library and opens the file in
+the main FileCraft viewer.
+- **Search.** Type words to search names, paths and text together (all words,
+exact phrase, or name only), filter by kind, and sort by relevance, name,
+size, date or path. Hits show their source, kind, size and a marked snippet;
+text hits say `text`, `pdf` or `ocr`. With an empty box the same view lists
+and sorts files.
+- **Storage.** Totals for the selected source or all sources, the largest
+files, and duplicate groups found by SHA-256 with the wasted bytes.
+- **Add a source.** Type a folder path (suggestions for Documents, Google
+Drive and OneDrive appear when those folders exist) and press **Scan folder**,
+or drop a folder on the drop card. A drop copies the folder with its
+subfolders and empty folders, then indexes it. Each source has **Rescan**,
+**Run OCR** and **Remove** buttons. Remove keeps files on disk for scanned
+sources and deletes the copied folder for a drop.
+
+Search results can show the extracted text in a Text window, with **Copy** and
+**Download .txt**, or open the file in FileCraft. The top bar has **Export for
+AI (.jsonl)** (metadata plus text for each file) and **Export CSV**. Text and
+OCR work without extra setup for plain text, HTML, PDF text layers and the
+CraftWorks formats. OCR needs Tesseract on `PATH` or the optional `tesseract.js`
+package from `npm install`; OCR of scanned PDF pages also needs `pdftoppm`
+from Poppler. All facts, limits and the planned move to a stronger backend
+are in [docs/CATALOG.md](docs/CATALOG.md).
+
 ## Safety and limits
 
-- All work is local. Nothing is sent anywhere.
+- All work is local. Nothing is sent anywhere. The file library server binds to
+  `127.0.0.1` by default, stores its data in `server/data`, has no login and
+  must not be exposed to the internet.
 - Hex pages are 1,024 bytes. Strings scan the first 2 MB and list up to 160.
 - Text preview stops at 5,000 lines and 200 KB per ZIP entry; the Convert tab
   always works on the whole file.
 - ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
   "Unpack all". A larger result stops with a clear message.
-- **Not supported:** password-protected files (ZIP entries say "locked"; Office
-  files say "Password-locked"), unpacking RAR/7z/BZIP2/XZ (they are named, not
-  opened), writing back to Office/PDF/EPUB, OCR of scanned PDFs.
+- **Not supported** in the static page: password-protected files (ZIP entries
+  say "locked"; Office files say "Password-locked"), unpacking
+  RAR/7z/BZIP2/XZ (they are named, not opened), writing back to Office/PDF/EPUB,
+  OCR of scanned PDFs. (The local File library can OCR pictures and scanned
+  PDFs when Tesseract and Poppler are installed.)
+- The local library does not sign in to Google Drive or OneDrive. It scans
+  their local sync folders, or a folder dropped in the browser. It has no file
+  watcher: press **Rescan** after files change. Files over the read, hash or
+  OCR limits are still listed, with that fact missing and the reason shown.
 - Old binary Office formats (.doc, .xls, .ppt) give their text only, as in the
   bundled reader.
 - Preview of HEIC, TIFF, PSD and camera RAW depends on the browser's own image
@@ -406,12 +482,19 @@ js/hash.js                 CRC32, MD5, SHA-1/256 (Web Crypto), entropy, strings,
 js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream)
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
 js/app.js                  screen, previews, conversions, samples, extension list, events
+js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
+server/server.js           local library server: static page, HTTP API, job queue
+server/store.js            CatalogStore: SQLite + FTS5 schema, search, browse, storage, export
+server/scanner.js          folder walk, incremental scan, OCR pass, folder totals
+server/extract.js          text extraction by type, PDF.js in Node
+server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             39 node:test tests (identify, hash, zip, tables, types)
+test/*.test.js             46 node:test tests (identify, hash, zip, tables, types, catalog)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
 docs/extensions.csv        the same list as a spreadsheet (made by the checker)
+docs/CATALOG.md            file library design, research notes, API, limits and migration plan
 ```
 
 The bundled readers are copies from `apps/syncraft/js/vendor/` in the craft
@@ -420,8 +503,9 @@ workspace, made by the same author. They are unchanged.
 ## Tests and checks
 
 ```
-npm test                  # 39 pass, 0 fail (includes the type checker)
+npm test                  # 46 pass, 0 fail (includes the type checker)
 node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
+node server/server.js     # local library at http://127.0.0.1:4318/
 ```
 
 Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
@@ -687,6 +771,35 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
   shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
+- Build 18 (local library server, Chromium, 1280 × 800 and 600 × 900): badge
+  `Build 18`; **File library** opens the page against a local Node server
+  (SQLite 3.53.4 + FTS5, OCR engine `tesseract.js`). Scanned a made sample
+  folder as **Documents** (5 files, one PNG receipt OCR'd by real
+  `tesseract.js`): tree browse showed `Invoices` (3 files) and `Scans`
+  (2 files) with totals; search `invoice 1042` showed the text, PDF and
+  OCR receipt hits with marks; the Text window showed the OCR text. Storage
+  showed totals, largest files and one duplicate group; **Open** on
+  `menu.html` opened it in FileCraft with toast `Opened menu.html in
+  FileCraft`, and returning to the library kept the search. A synthetic folder
+  drop (nested `2026/Photos`, empty `2026/Empty`, `notes.txt`) made a source
+  with the same tree and empty folder; searching `blue tent` found 2 files.
+  After adding and deleting files on disk and pressing **Rescan**, search
+  `zebra audit` found the new line and old hits for the deleted copy were
+  gone. **All sources** search `zebra` found the file in Documents; export
+  links were `/api/libraries/1/export?format=jsonl` and `?format=csv`
+  (the requests returned 200 with the right filename and rows). No console
+  errors; no sideways scroll at 600 × 900. Screenshots
+  `shots/filecraft-29-build18-library-empty-1280.png`,
+  `shots/filecraft-29-build18-library-browse-1280.png`,
+  `shots/filecraft-29-build18-library-search-1280.png`,
+  `shots/filecraft-29-build18-library-ocr-text-1280.png`,
+  `shots/filecraft-29-build18-library-storage-1280.png`,
+  `shots/filecraft-29-build18-library-dropped-1280.png`,
+  `shots/filecraft-29-build18-library-dropped-search-1280.png`,
+  `shots/filecraft-29-build18-open-from-library-1280.png`,
+  `shots/filecraft-30-build18-library-600.png` and
+  `shots/filecraft-30-build18-all-sources-600.png` (viewed).
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -718,7 +831,16 @@ only made HTML pages were tried; HTML pages that get styles or pictures from
 the web were not tried, and real pages saved from browsers were not tried. For
 Build 17, the wrong-name check was tried with made samples for every catalog
 name and 13,982 sample/name pairs; real files renamed to a wrong type in
-other apps were not tried.
+other apps were not tried. For Build 18, only made sample files (text, HTML,
+PDF and a PNG receipt) were tried; real Word/Excel/EPUB files, real scanned
+PDFs, real Google Drive or OneDrive sync folders, the Tesseract command-line
+program and Poppler's `pdftoppm` were not tried (OCR was tried with the
+`tesseract.js` package on the PNG receipt, and PDF OCR with a stand-in
+engine). A real folder drag from the operating system was not tried; the drop
+was sent as synthetic drop entries. The browser download dialog for the two
+export links was not observed in the cloud browser; the export requests were
+checked directly (status, headers, rows and text). Real folders with many
+thousands of files were not tried.
 
 ## Credits
 
@@ -756,4 +878,12 @@ other apps were not tried.
   live app is [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
 - `js/vendor/pdf.min.js`, `js/vendor/pdf.worker.min.js` — pdf.js
   (Apache-2.0), Mozilla Foundation. Unchanged copy.
+- Design research for Build 18 (comparison only, no code): [TreeSize Pro](https://www.jam-software.com/treesize_pro),
+  [WizTree](https://diskanalyzer.com/), [Everything](https://www.voidtools.com/),
+  [DocFetcher](https://docfetcher.sourceforge.io/), [Recoll](https://www.recoll.org/)
+  and [Paperless-ngx](https://docs.paperless-ngx.com/).
+- OCR uses [Tesseract](https://github.com/tesseract-ocr/tesseract) when it is
+  installed on this computer, or the optional `tesseract.js` package (not
+  vendored). Scanned PDF pages use Poppler's `pdftoppm`. SQLite FTS5 is part
+  of SQLite; `node:sqlite` is part of Node.
 - Everything else in this folder is new for FileCraft.

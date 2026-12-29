@@ -1,0 +1,466 @@
+/* FileCraft library server — serves the static FileCraft app and a local catalog API.
+   Run:  node server/server.js  (Node 22.5 or newer; default http://127.0.0.1:4318/) */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const { pipeline } = require('stream/promises');
+const { CatalogStore } = require('./store');
+const { createOcrEngine } = require('./ocr');
+const { scanLibrary, ocrLibrary } = require('./scanner');
+
+const BUILD = 18;
+const DEFAULT_PORT = 4318;
+const KINDS = new Set(['folder', 'documents', 'google-drive', 'onedrive', 'drop']);
+const SCAN_KINDS = new Set(['folder', 'documents', 'google-drive', 'onedrive']);
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.csv': 'text/csv; charset=utf-8',
+};
+
+function defaultDataDir() {
+  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'FileCraft');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'FileCraft');
+  return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'filecraft');
+}
+function expandHome(p) {
+  const s = String(p || '').trim().replace(/^"|"$/g, '');
+  if (s === '~') return os.homedir();
+  if (/^~[\\/]/.test(s)) return path.join(os.homedir(), s.slice(2));
+  return s;
+}
+function slugify(name) {
+  const s = String(name || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  return s || 'source';
+}
+function uniqueSlug(store, name) {
+  const base = slugify(name);
+  if (!store.slugExists(base)) return base;
+  for (let i = 2; i < 10000; i++) { const s = base + '-' + i; if (!store.slugExists(s)) return s; }
+  return base + '-' + Date.now();
+}
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+function isDir(p) {
+  try { return fs.statSync(p).isDirectory(); } catch (e) { return false; }
+}
+function findSuggestions() {
+  const home = os.homedir();
+  const out = [];
+  const add = (kind, label, p) => { if (p && isDir(p)) out.push({ kind, label, path: path.resolve(p) }); };
+  add('documents', 'Documents', path.join(home, 'Documents'));
+  if (process.env.OneDrive) add('onedrive', 'OneDrive', process.env.OneDrive);
+  add('onedrive', 'OneDrive', path.join(home, 'OneDrive'));
+  for (const c of [path.join(home, 'Google Drive'), path.join(home, 'GoogleDrive'), path.join(home, 'My Drive')]) add('google-drive', 'Google Drive', c);
+  const cloud = path.join(home, 'Library', 'CloudStorage');
+  try {
+    for (const name of fs.readdirSync(cloud)) {
+      if (/^GoogleDrive/i.test(name)) add('google-drive', 'Google Drive', path.join(cloud, name));
+      else if (/^OneDrive/i.test(name)) add('onedrive', 'OneDrive', path.join(cloud, name));
+    }
+  } catch (e) { /* not macOS or no cloud storage */ }
+  const seen = new Set();
+  return out.filter((s) => { const k = s.kind + '|' + s.path; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+async function readJson(req, limit = 1024 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw httpError(413, 'Request is too large.');
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch (e) { throw httpError(400, 'The request body is not valid JSON.'); }
+}
+function sendJson(res, status, obj) {
+  if (res.headersSent) return;
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+function safeRelPath(raw) {
+  let s = String(raw == null ? '' : raw).replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!s || s.indexOf('\0') !== -1) throw httpError(400, 'A file path is required.');
+  const parts = s.split('/').filter((x) => x !== '' && x !== '.');
+  if (!parts.length || parts.some((x) => x === '..' || x.length > 255)) throw httpError(400, 'The file path is not allowed.');
+  return parts.join('/');
+}
+function resolveInside(root, rel) {
+  const base = path.resolve(root);
+  const target = path.resolve(base, rel);
+  if (target !== base && !target.startsWith(base + path.sep)) throw httpError(400, 'The path leaves the source folder.');
+  return target;
+}
+function csvCell(v) {
+  const s = String(v == null ? '' : v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function downloadName(s) {
+  return String(s || 'file').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'file';
+}
+
+async function startServer(opts = {}) {
+  const appRoot = path.resolve(opts.appRoot || path.resolve(__dirname, '..'));
+  const dataDir = path.resolve(opts.dataDir || process.env.FILECRAFT_DATA_DIR || defaultDataDir());
+  fs.mkdirSync(dataDir, { recursive: true });
+  const store = new CatalogStore({ dataDir });
+  const ocr = opts.ocrEngine || await createOcrEngine({ dataDir, appRoot });
+  const host = opts.host || '127.0.0.1';
+  const port = opts.port == null ? DEFAULT_PORT : Number(opts.port);
+  let closed = false;
+  let active = null;
+  const jobs = new Map();
+  const queue = [];
+
+  const withJob = (lib) => lib ? Object.assign({}, lib, { job: jobs.get(lib.id) || null }) : null;
+  const requireLib = (id) => {
+    const lib = store.getLibrary(id);
+    if (!lib) throw httpError(404, 'Source not found.');
+    return lib;
+  };
+  const assertIdle = (id) => {
+    if (jobs.has(id)) throw httpError(409, 'This source is busy. Wait for the scan to finish.');
+  };
+
+  async function pump() {
+    if (active || closed || !queue.length) return;
+    const item = queue.shift();
+    active = item;
+    const started = Date.now();
+    jobs.set(item.libId, { type: item.type, phase: item.type === 'ocr' ? 'ocr' : 'scan', processed: 0, total: 0, current: '', startedAt: started });
+    const onProgress = (p) => {
+      const cur = jobs.get(item.libId) || {};
+      jobs.set(item.libId, Object.assign({ type: item.type, startedAt: started }, cur, p));
+    };
+    const args = { store, ocr, libId: item.libId, opts: item.opts || {}, onProgress };
+    try {
+      if (item.type === 'ocr') await ocrLibrary(args);
+      else await scanLibrary(args);
+    } catch (e) {
+      console.error('[filecraft] ' + item.type + ' failed for source ' + item.libId + ': ' + (e.message || e));
+    } finally {
+      jobs.delete(item.libId);
+      active = null;
+      if (!closed) setImmediate(pump);
+    }
+  }
+
+  function enqueue(libId, type, jobOpts) {
+    assertIdle(libId);
+    const rec = { type, phase: 'queued', processed: 0, total: 0, current: '', startedAt: Date.now() };
+    jobs.set(libId, rec);
+    queue.push({ libId, type, opts: jobOpts || {} });
+    setImmediate(pump);
+    return rec;
+  }
+
+  async function serveStatic(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw httpError(405, 'Method not allowed.');
+    let rel;
+    try { rel = decodeURIComponent(pathname); } catch (e) { throw httpError(400, 'Bad path.'); }
+    if (rel === '/' || rel === '') rel = '/index.html';
+    if (rel.indexOf('\0') !== -1) throw httpError(400, 'Bad path.');
+    const norm = path.posix.normalize(rel);
+    const allowedRoot = new Set(['/index.html', '/app.css', '/build.json', '/VERSION', '/LICENSE', '/README.md', '/catalog.html']);
+    const allowed = allowedRoot.has(norm) || norm.startsWith('/js/') || norm.startsWith('/docs/');
+    if (!allowed || norm.startsWith('/js/vendor/../') || norm.indexOf('..') !== -1) throw httpError(404, 'Not found.');
+    const abs = path.resolve(appRoot, '.' + norm);
+    if (abs !== appRoot && !abs.startsWith(appRoot + path.sep)) throw httpError(404, 'Not found.');
+    let st;
+    try { st = await fsp.stat(abs); } catch (e) { throw httpError(404, 'Not found.'); }
+    if (!st.isFile()) throw httpError(404, 'Not found.');
+    const type = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    if (req.method === 'HEAD') { res.end(); return; }
+    await pipeline(fs.createReadStream(abs), res).catch(() => {});
+  }
+
+  function sendExport(res, { libraryId = null, kind = '', format = 'jsonl' } = {}) {
+    let base = 'filecraft-catalog';
+    if (libraryId) { const lib = requireLib(libraryId); base = 'filecraft-' + lib.slug; }
+    res.writeHead(200, {
+      'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/x-ndjson; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="' + downloadName(base) + (format === 'csv' ? '.csv' : '.jsonl') + '"',
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    });
+    try {
+      if (format === 'csv') {
+        res.write('library,path,name,folder,ext,kind,size,modified,sha256,text_source,text_state,text_chars,ocr\r\n');
+        for (const r of store.exportRows({ libraryId, kind, includeText: false })) {
+          res.write([r.library, r.path, r.name, r.folder, r.ext, r.kind, r.size, r.modified, r.sha256, r.textSource, r.textState, r.textChars, r.ocr ? 'yes' : 'no'].map(csvCell).join(',') + '\r\n');
+        }
+      } else {
+        for (const r of store.exportRows({ libraryId, kind, includeText: true })) {
+          const row = {
+            library: r.library, path: r.path, name: r.name, folder: r.folder, ext: r.ext, kind: r.kind, mime: r.mime,
+            size: r.size, modified: r.modified, sha256: r.sha256, textSource: r.textSource, ocr: r.ocr,
+            textChars: r.textChars, text: r.text,
+          };
+          res.write(JSON.stringify(row) + '\n');
+        }
+      }
+    } catch (e) { /* client closed the download */ }
+    res.end();
+  }
+
+  async function handleApi(req, res, u) {
+    const method = req.method || 'GET';
+    const p = u.pathname;
+
+    if (p === '/api/health' && method === 'GET') {
+      const st = ocr.status();
+      return sendJson(res, 200, {
+        ok: true, app: 'filecraft', build: BUILD, dataDir,
+        backend: { engine: 'sqlite', label: 'SQLite + FTS5', sqlite: store.version(), path: store.dbPath, schema: 1 },
+        ocr: st,
+        text: { plain: true, documents: true, pdf: true },
+        suggestions: findSuggestions(),
+      });
+    }
+
+    if (p === '/api/libraries') {
+      if (method === 'GET') return sendJson(res, 200, { libraries: store.listLibraries().map(withJob) });
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const upload = Boolean(body.upload || body.source === 'upload');
+        const pathIn = String(body.path || '').trim();
+        let name = String(body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+        if (!name && !upload && pathIn) name = path.basename(path.resolve(expandHome(pathIn)));
+        if (!name) throw httpError(400, 'Give the source a name.');
+        const wantOcr = body.ocr !== false;
+        if (upload) {
+          const kind = KINDS.has(body.kind) && body.kind !== 'folder' ? body.kind : 'drop';
+          const slug = uniqueSlug(store, name);
+          const rootPath = path.join(dataDir, 'libraries', slug, 'files');
+          fs.mkdirSync(rootPath, { recursive: true });
+          const lib = store.createLibrary({ name, slug, kind, source: 'upload', rootPath, ocr: wantOcr, status: 'new' });
+          return sendJson(res, 201, { library: withJob(lib) });
+        }
+        if (!pathIn) throw httpError(400, 'Type the folder path on this computer.');
+        const rootPath = path.resolve(expandHome(pathIn));
+        if (!isDir(rootPath)) throw httpError(400, 'Folder not found: ' + rootPath);
+        const kind = SCAN_KINDS.has(body.kind) ? body.kind : 'folder';
+        const slug = uniqueSlug(store, name);
+        const lib = store.createLibrary({ name, slug, kind, source: 'scan', rootPath, ocr: wantOcr });
+        enqueue(lib.id, 'scan', {});
+        return sendJson(res, 202, { library: withJob(store.getLibrary(lib.id)) });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+
+    if (p === '/api/storage' && method === 'GET') {
+      const lid = u.searchParams.get('library') ? Number(u.searchParams.get('library')) : null;
+      if (lid) requireLib(lid);
+      return sendJson(res, 200, store.storage(lid));
+    }
+
+    if (p === '/api/search' && method === 'GET') {
+      const q = u.searchParams;
+      const libraryId = q.get('library') ? Number(q.get('library')) : null;
+      if (libraryId && !Number.isFinite(libraryId)) throw httpError(400, 'Bad library id.');
+      return sendJson(res, 200, store.search({
+        q: q.get('q') || '', mode: q.get('mode') || 'all', libraryId,
+        kind: q.get('kind') || '', ext: q.get('ext') || '', sort: q.get('sort') || 'relevance',
+        limit: Number(q.get('limit') || 40), offset: Number(q.get('offset') || 0),
+      }));
+    }
+
+    if (p === '/api/export' && method === 'GET') {
+      const q = u.searchParams;
+      const libraryId = q.get('library') ? Number(q.get('library')) : null;
+      if (libraryId && !Number.isFinite(libraryId)) throw httpError(400, 'Bad library id.');
+      return sendExport(res, { libraryId, kind: q.get('kind') || '', format: q.get('format') === 'csv' ? 'csv' : 'jsonl' });
+    }
+
+    const fm = /^\/api\/files\/(\d+)(?:\/(raw|text))?$/.exec(p);
+    if (fm && method === 'GET') {
+      const id = Number(fm[1]);
+      const part = fm[2] || '';
+      if (part === 'raw') {
+        const f = store.getFileRaw(id);
+        if (!f) throw httpError(404, 'File not found in the catalog.');
+        const abs = resolveInside(f.rootPath, f.relPath);
+        let st;
+        try { st = await fsp.stat(abs); } catch (e) { throw httpError(404, 'The file is no longer on disk. Scan the source again.'); }
+        if (!st.isFile()) throw httpError(404, 'The file is no longer on disk.');
+        const dl = u.searchParams.get('download') === '1';
+        const asciiName = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\\r\n]/g, '_');
+        res.writeHead(200, {
+          'Content-Type': f.mime || 'application/octet-stream', 'Content-Length': st.size,
+          'Content-Disposition': (dl ? 'attachment' : 'inline') + '; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(f.name),
+          'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        });
+        await pipeline(fs.createReadStream(abs), res).catch(() => {});
+        return;
+      }
+      const meta = store.getFileMeta(id);
+      if (!meta) throw httpError(404, 'File not found in the catalog.');
+      if (part === 'text') {
+        return sendJson(res, 200, { id: meta.id, name: meta.name, libraryName: meta.libraryName, relPath: meta.relPath, text: meta.text, textSource: meta.textSource, textState: meta.textState, textChars: meta.textChars, ocr: meta.ocr, note: meta.note });
+      }
+      return sendJson(res, 200, meta);
+    }
+
+    const lm = /^\/api\/libraries\/(\d+)(?:\/([a-z]+))?$/.exec(p);
+    if (lm) {
+      const id = Number(lm[1]);
+      const sub = lm[2] || '';
+      if (!sub) {
+        if (method === 'GET') return sendJson(res, 200, { library: withJob(requireLib(id)) });
+        if (method === 'DELETE') {
+          const lib = requireLib(id);
+          assertIdle(id);
+          const removed = store.deleteLibrary(id);
+          if (removed && removed.source === 'upload') {
+            try { await fsp.rm(path.join(dataDir, 'libraries', removed.slug), { recursive: true, force: true }); } catch (e) { /* ignore */ }
+          }
+          return sendJson(res, 200, { ok: true, removed: lib.name, keptFiles: lib.source !== 'upload' });
+        }
+        throw httpError(405, 'Method not allowed.');
+      }
+      if (sub === 'rescan' && method === 'POST') {
+        requireLib(id); assertIdle(id);
+        const body = await readJson(req);
+        enqueue(id, 'scan', { force: Boolean(body.force) });
+        return sendJson(res, 202, { library: withJob(store.getLibrary(id)) });
+      }
+      if (sub === 'ocr' && method === 'POST') {
+        requireLib(id); assertIdle(id);
+        const st = ocr.status();
+        if (!st.available) throw httpError(409, 'No OCR engine is available. Install Tesseract, or run npm install in apps/filecraft to add the optional tesseract.js package.');
+        const body = await readJson(req);
+        enqueue(id, 'ocr', { force: Boolean(body.force) });
+        return sendJson(res, 202, { library: withJob(store.getLibrary(id)) });
+      }
+      if (sub === 'browse' && method === 'GET') {
+        requireLib(id);
+        const rel = (u.searchParams.get('path') || '').replace(/^\/+|\/+$/g, '');
+        const out = store.browse(id, rel, { limit: Number(u.searchParams.get('limit') || 200), offset: Number(u.searchParams.get('offset') || 0) });
+        if (!out) throw httpError(404, 'Folder not found in this source. Scan the source again.');
+        out.library = withJob(out.library);
+        return sendJson(res, 200, out);
+      }
+      if (sub === 'storage' && method === 'GET') {
+        requireLib(id);
+        return sendJson(res, 200, store.storage(id));
+      }
+      if (sub === 'export' && method === 'GET') {
+        requireLib(id);
+        return sendExport(res, { libraryId: id, kind: u.searchParams.get('kind') || '', format: u.searchParams.get('format') === 'csv' ? 'csv' : 'jsonl' });
+      }
+      if (sub === 'finish' && method === 'POST') {
+        const lib = requireLib(id);
+        if (lib.source !== 'upload') throw httpError(400, 'Only a dropped folder needs a finish call.');
+        assertIdle(id);
+        enqueue(id, 'scan', {});
+        return sendJson(res, 202, { library: withJob(store.getLibrary(id)) });
+      }
+      if (sub === 'files' && method === 'PUT') {
+        const lib = requireLib(id);
+        if (lib.source !== 'upload') throw httpError(400, 'Only a dropped folder source accepts file copies.');
+        const rel = safeRelPath(u.searchParams.get('path'));
+        const target = resolveInside(lib.rootPath, rel);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        try {
+          await pipeline(req, fs.createWriteStream(target));
+        } catch (e) {
+          try { await fsp.rm(target, { force: true }); } catch (e2) { /* ignore */ }
+          throw httpError(400, 'The upload stopped before the file was complete.');
+        }
+        const mt = Number(req.headers['x-fc-mtime']);
+        if (Number.isFinite(mt) && mt > 0) { try { const d = new Date(mt); await fsp.utimes(target, d, d); } catch (e) { /* ignore */ } }
+        return sendJson(res, 200, { ok: true, path: rel });
+      }
+      if (sub === 'folders' && method === 'POST') {
+        const lib = requireLib(id);
+        if (lib.source !== 'upload') throw httpError(400, 'Only a dropped folder source accepts folders.');
+        const body = await readJson(req);
+        const rel = safeRelPath(body.path);
+        const target = resolveInside(lib.rootPath, rel);
+        await fsp.mkdir(target, { recursive: true });
+        return sendJson(res, 200, { ok: true, path: rel });
+      }
+      throw httpError(404, 'Not found.');
+    }
+
+    throw httpError(404, 'Not found.');
+  }
+
+  const server = http.createServer((req, res) => {
+    (async () => {
+      const u = new URL(req.url || '/', 'http://localhost');
+      if (u.pathname.startsWith('/api/')) return handleApi(req, res, u);
+      return serveStatic(req, res, u.pathname);
+    })().catch((e) => {
+      const status = e && e.status ? e.status : 500;
+      if (status >= 500) console.error('[filecraft] ' + (e && e.stack ? e.stack : e));
+      if (res.headersSent) { try { res.end(); } catch (e2) { /* ignore */ } return; }
+      sendJson(res, status, { error: (e && e.message) || 'Something went wrong.' });
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => { server.removeListener('error', reject); resolve(); });
+  });
+  const actualPort = server.address().port;
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    queue.length = 0;
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      if (server.closeAllConnections) server.closeAllConnections();
+    });
+    for (let i = 0; i < 400 && active; i++) await new Promise((r) => setTimeout(r, 25));
+    try { await ocr.close(); } catch (e) { /* ignore */ }
+    store.close();
+  }
+
+  return { server, port: actualPort, host, url: 'http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + actualPort + '/', store, ocr, dataDir, close };
+}
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--port' || a === '-p') out.port = Number(argv[++i]);
+    else if (a === '--host') out.host = argv[++i];
+    else if (a === '--data' || a === '--data-dir') out.dataDir = argv[++i];
+    else if (a === '--help' || a === '-h') out.help = true;
+  }
+  return out;
+}
+
+if (require.main === module) {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log('FileCraft library server\n  node server/server.js [--port 4318] [--host 127.0.0.1] [--data <folder>]\n  Env: FILECRAFT_DATA_DIR, FILECRAFT_PORT, FILECRAFT_OCR_LANG, FILECRAFT_OCR=off');
+    process.exit(0);
+  }
+  if (args.port == null && process.env.FILECRAFT_PORT) args.port = Number(process.env.FILECRAFT_PORT);
+  startServer(args).then((s) => {
+    const st = s.ocr.status();
+    console.log('FileCraft library: ' + s.url);
+    console.log('Catalog: ' + path.join(s.dataDir, 'catalog.db') + ' (SQLite ' + s.store.version() + ' + FTS5)');
+    console.log('OCR: ' + (st.available ? st.engine + ' (' + st.languages.join(', ') + ')' + (st.pdf ? ' + PDF pages' : '; images only, no pdftoppm for PDF pages') : 'not available (install Tesseract or run npm install for tesseract.js)'));
+    console.log('Press Ctrl+C to stop.');
+    const stop = () => { s.close().then(() => process.exit(0)).catch(() => process.exit(0)); };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+  }).catch((e) => { console.error('Could not start the FileCraft library: ' + (e.message || e)); process.exit(1); });
+}
+
+module.exports = { startServer, defaultDataDir };

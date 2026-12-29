@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 17;
+  const BUILD = 18;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1085,10 +1085,18 @@
   }
 
   /* ---------- render ---------- */
+  function leaveLibrary() {
+    document.body.classList.remove('lib-mode');
+    const lib = $('fc-library');
+    if (lib) lib.hidden = true;
+    const tm = $('fc-lib-textmodal');
+    if (tm) tm.hidden = true;
+  }
   function render() {
     const has = state.entries.length > 0;
-    $('fc-empty').hidden = has;
-    $('fc-app').hidden = !has;
+    const libOpen = document.body.classList.contains('lib-mode');
+    $('fc-empty').hidden = has || libOpen;
+    $('fc-app').hidden = !has || libOpen;
     renderSidebar();
     if (!has) { state.active = null; return; }
     if (!activeEntry()) state.active = state.entries[0].id;
@@ -1277,8 +1285,17 @@
     if (a === 'types') { openTypes(); return; }
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
     if (a === 'types-close') { closeTypes(); return; }
-    if (a === 'open') { $('fc-file').click(); return; }
-    if (a === 'sample') { addSamples(); return; }
+    if (a === 'library') {
+      document.body.classList.add('lib-mode');
+      $('fc-empty').hidden = true;
+      $('fc-app').hidden = true;
+      const lib = $('fc-library');
+      if (lib) lib.hidden = false;
+      window.dispatchEvent(new CustomEvent('fc-library-open'));
+      return;
+    }
+    if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
+    if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') { state.active = Number(btn.dataset.id); render(); return; }
     if (a === 'remove') { removeEntry(Number(btn.dataset.id)); return; }
@@ -1384,13 +1401,24 @@
     let dragDepth = 0;
     const overlay = $('fc-drop');
     const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
-    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; overlay.hidden = false; });
-    window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener('dragenter', (e) => { if (document.body.classList.contains('lib-mode')) return; if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; overlay.hidden = false; });
+    window.addEventListener('dragover', (e) => { if (document.body.classList.contains('lib-mode')) return; if (hasFiles(e)) e.preventDefault(); });
     window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.hidden = true; });
     window.addEventListener('drop', (e) => {
+      if (document.body.classList.contains('lib-mode')) return;
       if (!hasFiles(e)) return;
       e.preventDefault(); dragDepth = 0; overlay.hidden = true;
       if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    });
+    window.addEventListener('fc-library-close', () => { render(); });
+    window.addEventListener('fc-open-file', async (e) => {
+      const d = (e && e.detail) || {};
+      leaveLibrary();
+      try {
+        const f = new File([d.bytes], d.name || 'file', { type: d.type || '', lastModified: d.lastModified || Date.now() });
+        await addFiles([f]);
+        toast('Opened ' + f.name + ' in FileCraft');
+      } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
     });
     render();
   }
