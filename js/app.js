@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 19;
+  const BUILD = 20;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -852,7 +852,7 @@
     view.hidden = false;
     view.innerHTML = '<p class="fc-dim">Reading ' + esc(e.name) + '…</p>';
     try {
-      const data = await Zip.extract(entry.bytes, e, 8 * 1024 * 1024);
+      const data = await Zip.extract(entry.bytes, e, Zip.MAX_ENTRY);
       const v = Identify.identify(data, e.name);
       const head = '<div class="fc-entry-head"><strong>' + esc(e.name) + '</strong> <span class="fc-dim">· ' + Hash.size(e.size) + ' · ' + esc(v.family) + '</span><span class="fc-entry-acts"><button class="btn sm" data-action="zip-save" data-i="' + i + '">Save file</button><button class="btn sm" data-action="zip-close">Close</button></span></div>';
       view.innerHTML = head;

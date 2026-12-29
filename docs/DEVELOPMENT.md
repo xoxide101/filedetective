@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 19** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 20** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -314,6 +314,13 @@ in `docs/CATALOG.md`.
 
 Build 19 hides the two export links on the library page when the local server is not there (for example on GitHub Pages). Before, the offline setup card still showed **Export for AI (.jsonl)** and **CSV list**, and they led to a 404 on the static site. Now they only show when `/api/health` answers. 682 extensions are listed and 610 are supported.
 
+Build 20 raises the ZIP entry preview limit from 8 MB to the same 200 MB per-entry
+limit that Save and Unpack use. Before, pressing an entry larger than 8 MB
+inside a ZIP showed "Entry is larger than the 8 MB safety limit." even though the
+same entry could be saved. Now entries up to 200 MB open in the entry viewer:
+text is cut at 200 KB for the preview, pictures and PDFs draw, and other types
+show their first 512 bytes in hex. 682 extensions are listed and 610 are supported.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -458,7 +465,8 @@ are in [docs/CATALOG.md](docs/CATALOG.md).
 - Text preview stops at 5,000 lines and 200 KB per ZIP entry; the Convert tab
   always works on the whole file.
 - ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
-  "Unpack all". A larger result stops with a clear message.
+  "Unpack all". A larger result stops with a clear message. ZIP entry preview
+  uses the same 200 MB per-entry cap as Save; preview text still stops at 200 KB.
 - **Not supported** in the static page: password-protected files (ZIP entries
   say "locked"; Office files say "Password-locked"), unpacking
   RAR/7z/BZIP2/XZ (they are named, not opened), writing back to Office/PDF/EPUB,
@@ -804,6 +812,16 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
 
 - Build 19 (offline library page on live GitHub Pages): badge `Build 19`; **File library** shows the setup card, and the two export links are hidden; **Back to file detective** still loads 8 sample files. On the local preview host with the Node server, both export links show again. Screenshot `shots/filecraft-31-build19-live-offline-1280.png` (viewed). No sideways scroll. The page logs one 404 for `/api/health`, which is how it detects that there is no local server.
 
+- Build 20 (ZIP `large-entry.zip`, 9.3 MB, made in the workspace, local preview and
+  live GitHub Pages): entries `big-note.txt` (9.96 MB, deflated), `big-picture.png`
+  (9.73 MB, stored) and `big-doc.pdf` (9.44 MB, padded). Before the fix, pressing
+  `big-note.txt` showed `Entry is larger than the 8 MB safety limit.` (screenshot
+  `shots/filecraft-32-build19-large-entry-error.png`). After the fix, Preview shows
+  the text first line in `big-note.txt` (cut at 200 KB), draws the 1800 × 1800
+  picture in `big-picture.png`, and draws page 1 of `big-doc.pdf`; no error message
+  and no sideways scroll. Screenshot `shots/filecraft-32-build20-large-entry-note-1280.png`
+  (viewed).
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -835,7 +853,8 @@ only made HTML pages were tried; HTML pages that get styles or pictures from
 the web were not tried, and real pages saved from browsers were not tried. For
 Build 17, the wrong-name check was tried with made samples for every catalog
 name and 13,982 sample/name pairs; real files renamed to a wrong type in
-other apps were not tried. For Build 18, only made sample files (text, HTML,
+other apps were not tried. For Build 20, ZIP entries larger than 200 MB
+were not tried. For Build 18, only made sample files (text, HTML,
 PDF and a PNG receipt) were tried; real Word/Excel/EPUB files, real scanned
 PDFs, real Google Drive or OneDrive sync folders, the Tesseract command-line
 program and Poppler's `pdftoppm` were not tried (OCR was tried with the

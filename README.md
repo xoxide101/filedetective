@@ -27,9 +27,10 @@ server on your own computer and keeps its catalog there too.
   CSV and JSON tables, audio, video, DOCX, XLSX, EPUB, ZIP lists and more.
   **HTML pages** show as the page itself in a sandboxed frame (its own
   styles kept, scripts and forms off), plus a Clean view and the source.
-  Inside a ZIP, images, text, **HTML pages** and **PDF** open in place, with
-  **Save file** for the entry you are looking at, and **Unpack all files**
-  makes a new ZIP.
+  Inside a ZIP, entries up to 200 MB open in place (images, text, **HTML
+  pages** and **PDF**; text is cut at 200 KB for the preview), with **Save
+  file** for the entry you are looking at, and **Unpack all files** makes a
+  new ZIP.
 - **Read the hex and the text.** A hex view and a strings view with encodings.
 - **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
   tables to CSV, HTML pages to a safe page that keeps its styles, and unpack
@@ -147,8 +148,11 @@ list inside the app.
   live Pages site (Build 19), the library shows the setup notes and hides the
   export links when the local server is not running; the local server page
   shows both export links.
+- Build 20: a ZIP with 9.3–9.96 MB entries (text, 1800 × 1800 PNG, padded PDF)
+  opens each entry in Preview on the local server and on the live Pages site,
+  instead of showing the old 8 MB limit message.
 - Not checked: other browsers than Chromium; very large files (over a few
-  hundred MB); encrypted ZIP and Office files; real files from every app or
+  hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
   `tools/check-types.js` from known signatures. For the File library, only
   made sample files were tried: real Word/Excel/EPUB files, real scanned PDFs,
