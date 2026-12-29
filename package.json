@@ -1,0 +1,9 @@
+{
+  "name": "filecraft",
+  "private": true,
+  "version": "1.0.0",
+  "description": "FileCraft — a file detective, viewer and converter that runs in the browser.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

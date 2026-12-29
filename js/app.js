@@ -1,0 +1,1327 @@
+/* FileCraft — the file detective. Inspects any file in the browser:
+   what it is (from its bytes), its facts and hashes, a preview, a hex view and conversions. */
+(function () {
+  'use strict';
+
+  const Identify = window.FileCraftIdentify;
+  const Hash = window.FileCraftHash;
+  const Zip = window.FileCraftZip;
+  const Tables = window.FileCraftTables;
+  const Doc = window.CraftWorksImport;
+  const BUILD = 14;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const TE = new TextEncoder();
+  const enc = (s) => TE.encode(s);
+  const fmtDate = (ms) => { try { return new Date(ms).toLocaleString(); } catch (e) { return String(ms); } };
+  function baseName(name) {
+    const s = String(name || '').replace(/^.*[\\/]/, '');
+    if (/^\.[^.]+$/.test(s)) return 'file';
+    return s.replace(/\.[^./\\]+$/, '') || 'file';
+  }
+  const ENC_NAMES = { 'utf-8': 'UTF-8', 'windows-1252': 'Windows-1252', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', iso88591: 'ISO-8859-1' };
+  const encName = (e) => ENC_NAMES[e] || e;
+
+  /* ---------- state ---------- */
+  const state = {
+    entries: [],
+    active: null,
+    tab: 'overview',
+    seq: 0,
+    renderToken: 0,
+    pmode: {},
+    pzoom: {},
+    enc: {},
+    hexOff: {},
+    docs: new Map(),
+    pdf: new Map(),
+    lastConv: {},
+    urls: [],
+    busy: false,
+    types: { q: '', state: 'all', group: 'all' },
+  };
+
+  function activeEntry() { return state.entries.find((e) => e.id === state.active) || null; }
+  function trackUrl(url) { state.urls.push(url); return url; }
+
+  /* ---------- toast ---------- */
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('fc-toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+  }
+
+  /* ---------- text decoding ---------- */
+  function decodeWith(which, bytes) {
+    try {
+      const label = which === 'windows-1252' ? 'windows-1252' : which === 'iso88591' ? 'iso-8859-1' : which;
+      return new TextDecoder(label, { fatal: false }).decode(bytes);
+    } catch (e) {
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    }
+  }
+  function decodeText(entry, which) {
+    const want = which || state.enc[entry.id] || 'auto';
+    if (want !== 'auto') return { text: decodeWith(want, entry.bytes), enc: want };
+    const ti = Identify.detectText(entry.bytes);
+    const e = ti ? ti.enc : 'utf-8';
+    return { text: decodeWith(e, entry.bytes), enc: e, guess: ti ? !!ti.guess : false };
+  }
+
+  /* ---------- analysis ---------- */
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    let firstId = null;
+    for (const f of files) {
+      const entry = await analyzeFile(f);
+      state.entries.push(entry);
+      if (firstId === null) firstId = entry.id;
+    }
+    state.active = firstId;
+    render();
+    const a = activeEntry();
+    if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
+  }
+
+  async function analyzeFile(file) {
+    const entry = {
+      id: ++state.seq, file, name: file.name || 'untitled', size: file.size || 0, mtime: file.lastModified || Date.now(),
+      bytes: null, verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null,
+    };
+    try {
+      const buf = await file.arrayBuffer();
+      entry.bytes = new Uint8Array(buf);
+      entry.size = entry.bytes.length;
+      let zipNames = null;
+      if (Zip.isZip(entry.bytes)) {
+        try { entry.zip = Zip.read(entry.bytes); zipNames = entry.zip.entries.map((e) => e.name); }
+        catch (e) { entry.zipError = e.message || String(e); }
+      }
+      entry.verdict = Identify.identify(entry.bytes, entry.name, { zipNames });
+      const h = { crc32: Hash.crc32Hex(entry.bytes), md5: Hash.md5Hex(entry.bytes), sha1: '', sha256: '' };
+      try {
+        h.sha1 = await Hash.sha1Hex(entry.bytes);
+        h.sha256 = await Hash.sha256Hex(entry.bytes);
+      } catch (e) { h.error = e.message || String(e); }
+      entry.hashes = h;
+      entry.facts = await collectFacts(entry);
+    } catch (e) {
+      entry.error = e.message || String(e);
+      if (!entry.verdict) entry.verdict = Identify.identify(new Uint8Array(0), entry.name);
+    }
+    return entry;
+  }
+
+  async function probeImage(bytes, mime) {
+    return new Promise((resolve) => {
+      let url = null;
+      try { url = URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' })); } catch (e) { resolve(null); return; }
+      const img = new Image();
+      let done = false;
+      const fin = (r) => { if (done) return; done = true; URL.revokeObjectURL(url); resolve(r); };
+      img.onload = () => fin(img.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null);
+      img.onerror = () => fin(null);
+      setTimeout(() => fin(null), 8000);
+      img.src = url;
+    });
+  }
+
+  async function collectFacts(entry) {
+    const facts = [];
+    const v = entry.verdict, b = entry.bytes;
+    if (v.sub) {
+      for (const k of Object.keys(v.sub)) {
+        const val = v.sub[k];
+        if (val === undefined || val === null || val === '') continue;
+        const label = k === 'format' ? 'Binary format' : k === 'machine' ? 'Machine' : k === 'dll' ? 'Kind' : k === 'bits' ? 'Word size' : k === 'endian' ? 'Byte order' : k === 'type' ? 'Binary type' : k === 'brand' ? 'Brand' : k === 'version' ? 'Version' : k === 'id3' ? 'ID3 tag' : k === 'encrypted' ? 'Password lock' : k === 'major' ? 'Class version' : k === 'fat' ? 'Universal binary' : k;
+        facts.push([label, typeof val === 'boolean' ? (val ? 'yes' : 'no') : String(val)]);
+      }
+    }
+    if (v.kind === 'image') {
+      const dim = await probeImage(b, v.mime);
+      if (dim) facts.push(['Pixels', dim.w + ' × ' + dim.h]);
+    }
+    if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
+      const d = decodeText(entry, 'auto');
+      const text = d.text;
+      const lines = text.split(/\r\n|\r|\n/).length;
+      const words = (text.match(/\S+/g) || []).length;
+      facts.push(['Encoding', encName(d.enc) + (d.guess ? ' (best guess)' : '')]);
+      facts.push(['Text size', lines.toLocaleString('en-US') + ' lines · ' + words.toLocaleString('en-US') + ' words · ' + text.length.toLocaleString('en-US') + ' characters']);
+      if (v.ext === 'csv' || v.ext === 'tsv') {
+        const t = Tables.parseAuto(text);
+        facts.push(['Table', t.rowCount + ' rows × ' + t.colCount + ' columns (separator "' + (t.delim === '\t' ? 'tab' : t.delim) + '")']);
+      }
+    }
+    if (entry.zip) {
+      const z = entry.zip;
+      const files = z.entries.filter((e) => !e.dir);
+      const dirs = z.entries.filter((e) => e.dir).length;
+      const total = files.reduce((s, e) => s + e.size, 0);
+      const packed = files.reduce((s, e) => s + e.csize, 0);
+      facts.push(['Archive', files.length + ' file' + (files.length === 1 ? '' : 's') + (dirs ? ' · ' + dirs + ' folder' + (dirs === 1 ? '' : 's') : '')]);
+      facts.push(['Unpacked size', Hash.size(total) + (packed ? ' · packed to ' + Hash.size(packed) + ' (' + (total ? Math.round((1 - packed / total) * 100) : 0) + '% smaller)' : '')]);
+      const encd = files.filter((e) => e.encrypted).length;
+      if (encd) facts.push(['Password lock', encd + ' entr' + (encd === 1 ? 'y is' : 'ies are') + ' encrypted']);
+    }
+    return facts;
+  }
+
+  /* ---------- verdict ---------- */
+  function chipOf(v) { return (v.ext || (v.kind === 'other' ? '?' : v.kind)).toUpperCase().slice(0, 5); }
+  function verdictSentence(v) {
+    const ne = v.nameExt;
+    if (!v.ext && v.kind === 'other') {
+      if (ne) return 'No known signature in the bytes. The name ends in .' + ne + ', but the bytes do not prove that type.';
+      return 'No known signature in the bytes. This may be raw data, a rare format, or a damaged file.';
+    }
+    if (v.confidence === 'guess' && v.via === 'extension') {
+      return 'Only the name says ' + v.family + '. The bytes have no signature for this type' + (ne ? ' (.' + ne + ')' : '') + '.';
+    }
+    const say = 'The bytes say ' + v.family + ' (' + v.mime + ').';
+    if (v.nameMatches === true) return say + ' The name agrees (.' + ne + ').';
+    if (v.nameMatches === false) return say + ' The name ends in .' + ne + ', so the name is wrong: the file is mislabeled.';
+    if (ne) return say + ' The name ends in .' + ne + ', which gives no clue.';
+    return say + ' The name has no extension.';
+  }
+  function verdictHTML(entry) {
+    const v = entry.verdict;
+    const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
+    const pill = v.nameMatches === true ? ['ok', 'Name agrees'] : v.nameMatches === false ? ['bad', 'Name disagrees'] : ['dim', v.nameExt ? 'Name gives no clue' : 'No extension'];
+    const guess = v.confidence === 'guess' ? '<span class="fc-pill warn" title="Only the file name suggests this type">Name only</span>' : '';
+    return '<span class="fc-chip" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
+      '<div class="fc-vtext">' +
+      '<h2 title="' + esc(entry.name) + '">' + esc(entry.name) + '</h2>' +
+      '<p class="fc-vline"><strong>' + esc(v.family) + '</strong> · ' + esc(v.mime) + ' · ' + Hash.size(entry.size) + '</p>' +
+      '<p class="fc-say' + (v.mismatch ? ' bad' : '') + '">' + esc(verdictSentence(v)) + '</p>' +
+      '</div>' +
+      '<div class="fc-vflags"><span class="fc-pill ' + pill[0] + '">' + pill[1] + '</span>' + guess + '</div>';
+  }
+
+  /* ---------- sidebar ---------- */
+  function renderSidebar() {
+    const list = $('fc-list');
+    $('fc-count').textContent = state.entries.length ? '(' + state.entries.length + ')' : '';
+    $('fc-clear').disabled = !state.entries.length;
+    list.innerHTML = state.entries.map((e) => {
+      const v = e.verdict || Identify.identify(new Uint8Array(0), e.name);
+      const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
+      const on = e.id === state.active;
+      return '<li class="fc-item' + (on ? ' on' : '') + '">' +
+        '<button class="fc-item-main" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
+        '<span class="fc-chip sm" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
+        '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
+        '<span class="fc-item-meta">' + esc(v.family) + ' · ' + Hash.size(e.size) + '</span></span>' +
+        '</button>' +
+        '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button>' +
+        '</li>';
+    }).join('');
+  }
+
+  /* ---------- overview ---------- */
+  function entNote(h) {
+    if (h >= 7.5) return 'high: looks compressed, encrypted or already packed';
+    if (h >= 5) return 'mixed data';
+    if (h >= 2) return 'mostly readable text or simple data';
+    return 'low: plain or repetitive data';
+  }
+  function nameCheckText(v) {
+    if (v.nameMatches === true) return 'Agrees with the bytes';
+    if (v.nameMatches === false) return 'Does not agree with the bytes';
+    return v.nameExt ? 'Extension gives no clue' : 'No extension in the name';
+  }
+  function firstHex(b, n) {
+    let s = '';
+    for (let i = 0; i < Math.min(b.length, n); i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16).toUpperCase() + ' ';
+    return s.trim() + (b.length > n ? ' …' : '');
+  }
+  function dlRow(label, valueHtml, extra) {
+    return '<div class="fc-row' + (extra ? ' ' + extra : '') + '"><dt>' + esc(label) + '</dt><dd>' + valueHtml + '</dd></div>';
+  }
+  function copyBtn(text) {
+    return ' <button class="fc-mini" data-action="copy" data-copy="' + esc(text) + '" title="Copy">Copy</button>';
+  }
+  function overviewHTML(entry) {
+    const v = entry.verdict, h = entry.hashes || {};
+    const ent = Hash.entropy(entry.bytes);
+    const nameCheck = nameCheckText(v);
+    let out = '<section class="fc-card"><h3>Identity</h3><dl class="fc-facts">';
+    out += dlRow('File name', esc(entry.name));
+    out += dlRow('Size', Hash.size(entry.size) + ' <span class="fc-dim">(' + entry.size.toLocaleString('en-US') + ' bytes)</span>');
+    out += dlRow('Detected type', '<strong>' + esc(v.family) + '</strong>');
+    out += dlRow('MIME type', '<code>' + esc(v.mime) + '</code>');
+    out += dlRow('Kind', esc((Identify.KINDS[v.kind] || Identify.KINDS.other).label));
+    out += dlRow('Extension in name', v.nameExt ? '.' + esc(v.nameExt) : '<span class="fc-dim">none</span>');
+    out += dlRow('Name check', '<span class="fc-check ' + (v.nameMatches === true ? 'ok' : v.nameMatches === false ? 'bad' : 'dim') + '">' + nameCheck + '</span>');
+    out += dlRow('Evidence', esc(v.evidence));
+    out += dlRow('Modified', esc(fmtDate(entry.mtime)));
+    out += dlRow('Entropy', ent.toFixed(2) + ' bits per byte <span class="fc-dim">— ' + esc(entNote(ent)) + '</span>');
+    out += dlRow('First bytes', '<code class="fc-wrap">' + esc(firstHex(entry.bytes, 24)) + '</code>');
+    out += '</dl></section>';
+
+    out += '<section class="fc-card"><h3>Checksums</h3><dl class="fc-facts">';
+    if (h.error) out += dlRow('Note', esc(h.error));
+    out += dlRow('SHA-256', '<code class="fc-hash" data-hash="sha256">' + esc(h.sha256 || '…') + '</code>' + (h.sha256 ? copyBtn(h.sha256) : ''));
+    out += dlRow('SHA-1', '<code class="fc-hash" data-hash="sha1">' + esc(h.sha1 || '…') + '</code>' + (h.sha1 ? copyBtn(h.sha1) : ''));
+    out += dlRow('MD5', '<code class="fc-hash" data-hash="md5">' + esc(h.md5 || '…') + '</code>' + copyBtn(h.md5 || ''));
+    out += dlRow('CRC32', '<code class="fc-hash" data-hash="crc32">' + esc(h.crc32 || '…') + '</code>' + copyBtn(h.crc32 || ''));
+    out += '</dl></section>';
+
+    if (entry.facts && entry.facts.length) {
+      out += '<section class="fc-card"><h3>Type facts</h3><dl class="fc-facts">';
+      for (const [k, val] of entry.facts) out += dlRow(k, esc(val));
+      out += '</dl></section>';
+    }
+    out += '<p class="fc-note">Everything here was read on this computer. No file leaves the browser.</p>';
+    return out;
+  }
+
+  /* ---------- hex + strings ---------- */
+  const HEX_PER = 1024;
+  function hexPageHTML(entry) {
+    const b = entry.bytes, len = b.length;
+    const pages = Math.max(1, Math.ceil(len / HEX_PER));
+    let off = entry.hexOff || 0;
+    if (off > (pages - 1) * HEX_PER) off = (pages - 1) * HEX_PER;
+    if (off < 0) off = 0;
+    entry.hexOff = off;
+    const end = Math.min(len, off + HEX_PER);
+    let rows = '';
+    for (let i = off; i < end; i += 16) {
+      let hx = '', asc = '';
+      for (let j = 0; j < 16; j++) {
+        if (i + j < end) {
+          const c = b[i + j];
+          hx += (c < 16 ? '0' : '') + c.toString(16) + ' ';
+          asc += (c >= 32 && c < 127) ? (c === 38 ? '&amp;' : c === 60 ? '&lt;' : c === 62 ? '&gt;' : String.fromCharCode(c)) : '·';
+        } else { hx += '   '; asc += ' '; }
+        if (j === 7) hx += ' ';
+      }
+      rows += ('00000000' + i.toString(16).toUpperCase()).slice(-8) + '  ' + hx + ' <span class="fc-asc">|' + asc + '|</span>\n';
+    }
+    const page = Math.floor(off / HEX_PER) + 1;
+    let out = '<div class="fc-hexbar">' +
+      '<button class="btn sm" data-action="hex-first"' + (page <= 1 ? ' disabled' : '') + '>⏮ First</button>' +
+      '<button class="btn sm" data-action="hex-prev"' + (page <= 1 ? ' disabled' : '') + '>◀ Back</button>' +
+      '<span class="fc-hexpage">Page ' + page + ' of ' + pages + '</span>' +
+      '<button class="btn sm" data-action="hex-next"' + (page >= pages ? ' disabled' : '') + '>Next ▶</button>' +
+      '<button class="btn sm" data-action="hex-last"' + (page >= pages ? ' disabled' : '') + '>Last ⏭</button>' +
+      '<label class="fc-hexgo">Go to offset <input type="number" id="fc-hex-input" min="0" max="' + Math.max(0, len - 1) + '" step="16" value="' + off + '"> <button class="btn sm" data-action="hex-go">Go</button></label>' +
+      '<span class="fc-dim">byte ' + off.toLocaleString('en-US') + '–' + Math.max(off, end - 1).toLocaleString('en-US') + ' of ' + len.toLocaleString('en-US') + '</span>' +
+      '</div>';
+    out += '<pre class="fc-hex">' + rows + '</pre>';
+    const strs = Hash.strings(b, { limit: 160 });
+    const scan = Math.min(len, 2 * 1024 * 1024);
+    out += '<details class="fc-card fc-strings"><summary>Readable text (strings) — ' + strs.length + ' found in the first ' + Hash.size(scan) + '</summary>';
+    if (strs.length) out += '<pre class="fc-strlist">' + strs.map((s) => ('00000000' + s.offset.toString(16).toUpperCase()).slice(-8) + '  ' + esc(s.text)).join('\n') + '</pre>';
+    else out += '<p class="fc-dim">No runs of 4 or more readable characters in the first ' + Hash.size(scan) + '.</p>';
+    out += '</details>';
+    return out;
+  }
+  function hexHTML(entry) {
+    if (entry.error) return '<div class="fc-card fc-msg bad">This file could not be read: ' + esc(entry.error) + '</div>';
+    return hexPageHTML(entry) + '<p class="fc-note">Hex shows the raw bytes: offset, 16 bytes in hex, then the same bytes as characters (· means not printable).</p>';
+  }
+
+  /* ---------- convert list ---------- */
+  const READER_KIND = {};
+  ['docx', 'docm', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'sxw', 'rtf', 'doc', 'dot', 'wps', 'wpd', 'wri', 'abw', 'fb2', 'mht', 'mhtml', 'eml', 'vcf', 'ics', 'epub'].forEach((e) => { READER_KIND[e] = 'doc'; });
+  ['xlsx', 'xlsm', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'sxc', 'xls', 'xlt', 'wks', 'xlr', 'wk1', 'wk3', 'wk4', '123', 'slk', 'sylk', 'dif'].forEach((e) => { READER_KIND[e] = 'sheet'; });
+  ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'odp', 'otp', 'fodp', 'sxi', 'ppt', 'pps', 'pot'].forEach((e) => { READER_KIND[e] = 'slides'; });
+  READER_KIND.cbz = 'comic';
+  const IMG_DECODABLE = ['png', 'jpg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif'];
+  const BROWSER_IMAGE = ['png', 'jpg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'jxl'];
+
+  function viewerKind(entry) {
+    const v = entry.verdict;
+    if (v.kind === 'image' && !((v.ext === 'kra' || v.ext === 'ora') && entry.zip)) return 'image';
+    if (v.ext === 'pdf') return 'pdf';
+    if (v.kind === 'audio' || v.kind === 'video') return 'media';
+    if (v.kind === 'font') return 'font';
+    if (READER_KIND[v.ext]) return 'reader';
+    if (Zip.isZip(entry.bytes)) return entry.zip ? 'zip' : 'none';
+    if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') return 'text';
+    return 'none';
+  }
+  function isTabularText(entry) {
+    const v = entry.verdict;
+    if (v.kind !== 'text' && v.kind !== 'code') return false;
+    if (['csv', 'tsv'].includes(v.ext)) return true;
+    if (v.ext === 'html' || v.ext === 'md' || v.ext === 'json') return false;
+    const d = decodeText(entry, state.enc[entry.id] || 'auto');
+    const t = Tables.parseAuto(d.text);
+    return t.rowCount > 1 && t.colCount > 1 && t.rowCount <= 50000;
+  }
+  function conversionsFor(entry) {
+    const v = entry.verdict, out = [];
+    const add = (group, id, label, desc) => out.push({ group, id, label, desc });
+    if (v.ext && v.nameMatches !== true) {
+      add('Name', 'rename', 'Save with the right name (.' + v.ext + ')', 'Saves a copy named ' + baseName(entry.name) + '.' + v.ext + ' — the type the bytes really are.');
+    }
+    if (v.kind === 'image' && IMG_DECODABLE.includes(v.ext)) {
+      add('Image', 'png', 'PNG image (.png)', 'Decoded and saved again as PNG. Keeps transparency.');
+      add('Image', 'jpg', 'JPEG image (.jpg)', 'Decoded and saved again as JPEG. Clear parts turn white.');
+      add('Image', 'webp', 'WebP image (.webp)', 'Decoded and saved again as WebP. Good for the web.');
+    }
+    const t = v.kind === 'text' || v.kind === 'code' || v.kind === 'mail';
+    if (t) {
+      const d = decodeText(entry, state.enc[entry.id] || 'auto');
+      add('Text', 'txt', 'Plain text (.txt)', 'Saved as UTF-8 text' + (d.enc !== 'utf-8' ? ' (converted from ' + encName(d.enc) + ')' : '') + '.');
+      if (isTabularText(entry)) {
+        add('Table', 'csv', 'CSV table (.csv)', 'Rows with commas. Opens in Excel, Calc and any table tool.');
+        add('Table', 'tsv', 'TSV table (.tsv)', 'Rows with tabs, for pasting into a sheet.');
+        add('Table', 'table-json', 'JSON data (.json)', 'Rows as a list of records (the first row is the header).');
+        add('Table', 'table-html', 'HTML table (.html)', 'A small web page with the table.');
+      }
+      if (v.family === 'JSON data' || v.ext === 'json' || v.ext === 'geojson') {
+        add('JSON', 'json-pretty', 'Formatted JSON (.json)', 'Indented, so a person can read it.');
+        add('JSON', 'json-min', 'Compact JSON (.json)', 'All extra space removed.');
+        add('JSON', 'json-csv', 'CSV table from JSON (.csv)', 'A list of objects or lists becomes rows.');
+      }
+      if (v.ext === 'html') {
+        add('Page', 'html-clean', 'Clean HTML (.html)', 'Scripts, forms and other unsafe tags are removed.');
+        add('Page', 'html-txt', 'Plain text from HTML (.txt)', 'Only the words, no tags.');
+      }
+      if (v.ext === 'md') add('Page', 'md-html', 'HTML page (.html)', 'Markdown turned into a clean web page.');
+    }
+    if (entry.zip && !READER_KIND[v.ext]) {
+      add('Archive', 'zip-extract', 'Unpack all files to a new ZIP (.zip)', 'Every file in the archive, written into a fresh ZIP with the folder names kept.');
+    }
+    if (v.ext === 'gz') add('Archive', 'gunzip', 'Unpack the gzip data', 'The one file inside the .gz, saved under its own name.');
+    if (READER_KIND[v.ext]) {
+      const rk = READER_KIND[v.ext];
+      if (rk === 'doc') {
+        add('Document', 'doc-txt', 'Plain text (.txt)', 'The words of the document, without styling.');
+        add('Document', 'doc-html', 'Clean HTML (.html)', 'The document as a web page with headings, lists and tables.');
+      } else if (rk === 'sheet') {
+        add('Sheet', 'sheet-csv', 'CSV table (.csv)', 'The cells of the sheet as a comma-separated table.');
+        add('Sheet', 'sheet-json', 'JSON data (.json)', 'The cells as a list of records.');
+      } else if (rk === 'slides') {
+        add('Slides', 'slides-txt', 'Slide outline (.txt)', 'The title and words of every slide, one after the other.');
+      }
+    }
+    if (v.ext === 'pdf') {
+      add('PDF', 'pdf-txt', 'Plain text from PDF (.txt)', 'The words of every page, in page order.');
+      add('PDF', 'pdf-png', 'Page pictures (PNG files in a ZIP)', 'Each page drawn at 108 DPI and saved as a PNG image.');
+    }
+    add('Any file', 'base64', 'Base64 text (.txt)', 'The bytes written as Base64 text, for email, code or a data URL.');
+    return out;
+  }
+  function convertHTML(entry) {
+    let groups = [], cur = null;
+    for (const c of conversionsFor(entry)) {
+      if (!cur || cur.name !== c.group) { cur = { name: c.group, items: [] }; groups.push(cur); }
+      cur.items.push(c);
+    }
+    if (entry.error) return '<div class="fc-card fc-msg bad">This file could not be read: ' + esc(entry.error) + '</div>';
+    let out = '<div class="fc-card fc-conv-card"><h3>Make a usable copy</h3><p class="fc-dim">Pick a format. The copy is made here in the browser and goes to your Downloads folder. The original file never changes.</p>';
+    if (!groups.length) out += '<p class="fc-dim">No conversions are offered for this type.</p>';
+    for (const g of groups) {
+      out += '<h4>' + esc(g.name) + '</h4><div class="fc-convs">';
+      for (const c of g.items) {
+        out += '<button class="fc-conv" data-action="convert" data-conv="' + esc(c.id) + '"><span class="fc-conv-name">' + esc(c.label) + '</span><span class="fc-conv-desc">' + esc(c.desc) + '</span></button>';
+      }
+      out += '</div>';
+    }
+    out += '<div class="fc-conv-status" id="fc-conv-status" role="status">' + lastConvHTML(entry) + '</div></div>';
+    return out;
+  }
+  function lastConvHTML(entry) {
+    const lc = state.lastConv[entry.id];
+    if (!lc) return '<span class="fc-dim">Nothing converted yet.</span>';
+    if (lc.error) return '<span class="fc-bad">Could not convert: ' + esc(lc.error) + '</span>';
+    return '<span class="fc-ok">Saved ' + esc(lc.name) + ' (' + Hash.size(lc.size) + ') to your Downloads folder.</span> <button class="btn sm" data-action="again">Download it again</button>';
+  }
+
+  /* ---------- preview shells ---------- */
+  function previewShellHTML(entry) {
+    const kind = viewerKind(entry);
+    if (entry.error) return '<div class="fc-card fc-msg bad">This file could not be read: ' + esc(entry.error) + '</div>';
+    if (kind === 'image') {
+      return '<div class="fc-pv-bar"><span class="fc-dim" id="fc-pv-note">Loading picture…</span></div><div class="fc-imgwrap fit" id="fc-pv-body"></div>';
+    }
+    if (kind === 'pdf') {
+      return '<div class="fc-pv-bar"><button class="btn sm" data-action="pdf-prev">◀ Back</button><span class="fc-pv-page" id="fc-pv-note">Loading PDF…</span><button class="btn sm" data-action="pdf-next">Next ▶</button></div><div class="fc-pv-pad" id="fc-pv-body"></div>';
+    }
+    if (kind === 'zip') {
+      const z = entry.zip;
+      const rows = z.entries.map((e) => {
+        const clickable = !e.dir && !e.encrypted;
+        return '<tr>' +
+          '<td class="fc-zname"><button class="fc-zbtn" data-action="zip-peek" data-i="' + e.i + '"' + (clickable ? '' : ' disabled') + '>' + esc(e.name) + '</button></td>' +
+          '<td class="fc-num">' + (e.dir ? '' : Hash.size(e.size)) + '</td>' +
+          '<td class="fc-num">' + (e.dir ? '' : (e.method === 0 ? 'stored' : e.method === 8 ? 'deflated' : 'method ' + e.method)) + '</td>' +
+          '<td class="fc-num">' + (e.dir ? '' : esc(fmtDate(e.date.getTime()))) + '</td>' +
+          '<td>' + (e.dir ? '' : e.encrypted ? '<span class="fc-pill bad">locked</span>' : '<button class="btn sm" data-action="zip-save" data-i="' + e.i + '">Save</button>') + '</td>' +
+          '</tr>';
+      }).join('');
+      return '<div class="fc-pv-bar"><span class="fc-dim">' + z.entries.length + ' entries · press a file to look inside, or Save to keep it.</span></div>' +
+        '<div class="fc-zipcard"><table class="fc-ztable"><thead><tr><th>File</th><th>Size</th><th>Packed</th><th>Date</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<div class="fc-entry-view" id="fc-entry-view" hidden></div>';
+    }
+    if (kind === 'media') {
+      const isVideo = entry.verdict.kind === 'video';
+      const tag = isVideo ? 'video' : 'audio';
+      return '<div class="fc-pv-bar"><span class="fc-dim" id="fc-pv-note">' + esc(entry.verdict.family) + '</span></div>' +
+        '<div class="fc-media"><' + tag + ' controls preload="metadata" id="fc-media"></' + tag + '><p class="fc-dim" id="fc-media-note"></p></div>';
+    }
+    if (kind === 'font') {
+      return '<div class="fc-pv-bar"><label class="fc-fontlab">Sample text <input type="text" id="fc-font-text" value="Handgloves 0123" maxlength="60"></label><span class="fc-dim" id="fc-pv-note">Loading font…</span></div>' +
+        '<div class="fc-pv-pad fc-fontspec" id="fc-pv-body"><div class="fs" style="font-size:20px">Handgloves 0123</div><div class="fs" style="font-size:36px">Handgloves 0123</div><div class="fs" style="font-size:60px">Handgloves 0123</div></div>';
+    }
+    if (kind === 'reader') {
+      return '<div class="fc-pv-bar"><span class="fc-dim" id="fc-pv-note">Reading document…</span></div><div class="fc-pv-pad" id="fc-pv-body"></div>';
+    }
+    if (kind === 'text') {
+      const v = entry.verdict;
+      const modes = textModes(entry);
+      const cur = state.pmode[entry.id] || defaultTextMode(entry);
+      const d = decodeText(entry, state.enc[entry.id] || 'auto');
+      let bar = '';
+      if (modes.length) bar += '<span class="fc-seg">' + modes.map(([m, lab]) => '<button class="fc-segbtn' + (m === cur ? ' on' : '') + '" data-action="pmode" data-mode="' + m + '">' + lab + '</button>').join('') + '</span>';
+      if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
+        bar += '<label class="fc-enclab">Encoding <select data-change="enc" id="fc-enc">' + ['auto', 'utf-8', 'windows-1252', 'iso88591', 'utf-16le', 'utf-16be'].map((k) => '<option value="' + k + '"' + ((state.enc[entry.id] || 'auto') === k ? ' selected' : '') + '>' + (k === 'auto' ? 'Automatic (' + encName(d.enc) + ')' : encName(k) === k ? encName(k) : k === 'iso88591' ? 'ISO-8859-1' : encName(k)) + '</option>').join('') + '</select></label>';
+      }
+      bar += '<span class="fc-dim">' + Hash.size(entry.size) + '</span>';
+      return '<div class="fc-pv-bar">' + bar + '</div><div class="fc-pv-pad" id="fc-pv-body"></div>';
+    }
+    // no picture view
+    let hx = '';
+    const b = entry.bytes, n = Math.min(b.length, 512);
+    for (let i = 0; i < n; i += 16) {
+      let line = ('00000000' + i.toString(16).toUpperCase()).slice(-8) + '  ', asc = '';
+      for (let j = 0; j < 16; j++) {
+        if (i + j < n) { const c = b[i + j]; line += (c < 16 ? '0' : '') + c.toString(16) + ' '; asc += c >= 32 && c < 127 ? (c === 38 ? '&amp;' : c === 60 ? '&lt;' : c === 62 ? '&gt;' : String.fromCharCode(c)) : '·'; }
+        else { line += '   '; asc += ' '; }
+        if (j === 7) line += ' ';
+      }
+      hx += line + ' <span class="fc-asc">|' + asc + '|</span>\n';
+    }
+    return '<div class="fc-card fc-msg"><strong>No picture view for this type.</strong> FileCraft still names it, fingerprints it and reads its bytes. Here are the first 512 bytes; the <em>Hex &amp; text</em> tab has all of them.<pre class="fc-hex" style="margin-top:12px">' + hx + '</pre></div>';
+  }
+  function textModes(entry) {
+    const ext = entry.verdict.ext;
+    if (ext === 'csv' || ext === 'tsv') return [['table', 'Table'], ['text', 'Text']];
+    if (ext === 'html') return [['page', 'Page'], ['text', 'Source']];
+    if (ext === 'md') return [['render', 'Rendered'], ['text', 'Source']];
+    return [];
+  }
+  function defaultTextMode(entry) {
+    const ext = entry.verdict.ext;
+    if (ext === 'csv' || ext === 'tsv') return 'table';
+    if (ext === 'html') return 'page';
+    if (ext === 'md') return 'render';
+    return 'text';
+  }
+
+  /* ---------- preview mounts ---------- */
+  async function mountPreview(entry, token) {
+    const kind = viewerKind(entry);
+    if (kind === 'image') return mountImage(entry, token);
+    if (kind === 'pdf') return mountPdf(entry, token);
+    if (kind === 'zip') return;
+    if (kind === 'media') return mountMedia(entry, token);
+    if (kind === 'font') return mountFont(entry, token);
+    if (kind === 'reader') return mountReader(entry, token);
+    if (kind === 'text') return mountText(entry, token);
+    return;
+  }
+
+  async function mountImage(entry, token) {
+    const body = $('fc-pv-body'), note = $('fc-pv-note');
+    if (!body) return;
+    if (!BROWSER_IMAGE.includes(entry.verdict.ext)) {
+      body.innerHTML = '<div class="fc-msg bad">This browser cannot draw ' + esc(entry.verdict.family) + ' files. Try the Convert tab or the Hex tab.</div>';
+      if (note) note.textContent = '';
+      return;
+    }
+    const url = trackUrl(URL.createObjectURL(new Blob([entry.bytes], { type: entry.verdict.mime || 'application/octet-stream' })));
+    const img = new Image();
+    img.alt = 'Preview of ' + entry.name;
+    img.onload = () => {
+      if (token !== state.renderToken) return;
+      const w = img.naturalWidth, h = img.naturalHeight;
+      if (note) note.textContent = (w && h ? w + ' × ' + h + ' pixels · ' : '') + 'shown ' + (entry.name);
+    };
+    img.onerror = () => {
+      if (token !== state.renderToken) return;
+      body.innerHTML = '<div class="fc-msg bad">The browser could not draw this image. The bytes are ' + esc(entry.verdict.family) + ', but this browser has no decoder for it.</div>';
+      if (note) note.textContent = '';
+    };
+    img.src = url;
+    body.innerHTML = '';
+    body.classList.toggle('fit', state.pzoom[entry.id] !== '100');
+    body.appendChild(img);
+    const bar = body.previousElementSibling;
+    if (bar) {
+      const b = document.createElement('button');
+      b.className = 'btn sm fc-zoomb';
+      b.dataset.action = 'img-zoom';
+      b.textContent = state.pzoom[entry.id] === '100' ? 'Fit to window' : 'Actual size (100%)';
+      bar.appendChild(b);
+    }
+  }
+
+  function textPre(lines, capLines) {
+    const total = lines.length;
+    const shown = lines.slice(0, capLines);
+    const wrap = document.createElement('div');
+    wrap.className = 'fc-code';
+    const gut = document.createElement('pre');
+    gut.className = 'fc-gutter';
+    gut.setAttribute('aria-hidden', 'true');
+    gut.textContent = shown.map((_, i) => i + 1).join('\n');
+    const pre = document.createElement('pre');
+    pre.className = 'fc-pre';
+    pre.textContent = shown.join('\n');
+    wrap.appendChild(gut);
+    wrap.appendChild(pre);
+    return { wrap, total, shown: shown.length };
+  }
+
+  async function mountText(entry, token) {
+    const body = $('fc-pv-body');
+    if (!body) return;
+    const v = entry.verdict;
+    const mode = textModes(entry).length ? (state.pmode[entry.id] || defaultTextMode(entry)) : 'text';
+    const d = decodeText(entry, state.enc[entry.id] || 'auto');
+    const text = d.text;
+    body.innerHTML = '';
+    if (v.ext === 'html' && mode === 'page') {
+      const inner = Doc.cleanHtml(text);
+      const page = '<!doctype html><html><head><meta charset="utf-8"><style>body{font:15px/1.5 system-ui,sans-serif;padding:16px;color:#1b2430;background:#fff;margin:0}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 6px}</style></head><body>' + inner + '</body></html>';
+      const frame = document.createElement('iframe');
+      frame.className = 'fc-frame';
+      frame.setAttribute('sandbox', '');
+      frame.setAttribute('title', 'Web page preview (scripts are off)');
+      frame.srcdoc = page;
+      body.appendChild(frame);
+      return;
+    }
+    if (v.ext === 'md' && mode === 'render') {
+      const div = document.createElement('div');
+      div.className = 'fc-doc';
+      div.innerHTML = Doc.cleanHtml(Doc.mdToHtml(text));
+      body.appendChild(div);
+      return;
+    }
+    if (mode === 'table') {
+      const t = Tables.parseAuto(text);
+      if (!t.rows.length) { body.innerHTML = '<p class="fc-dim">No rows found.</p>'; return; }
+      const info = document.createElement('p');
+      info.className = 'fc-note';
+      info.textContent = t.rowCount + ' rows × ' + t.colCount + ' columns' + (t.truncated ? ' (cut at ' + Tables.MAX_ROWS.toLocaleString('en-US') + ' rows)' : '') + (t.rowCount > 300 ? ' — showing the first 300 rows' : '') + '.';
+      const wrap = document.createElement('div');
+      wrap.className = 'fc-tablewrap';
+      wrap.innerHTML = Tables.htmlTable(t.rows, { maxRows: 300, maxCols: 40 });
+      body.appendChild(info);
+      body.appendChild(wrap);
+      return;
+    }
+    let showText = text;
+    let lead = null;
+    if (v.family === 'JSON data' && mode === 'text') {
+      try { showText = JSON.stringify(JSON.parse(text), null, 2); lead = 'Formatted for reading. The file itself is unchanged.'; } catch (e) { lead = 'This looks like JSON but does not parse: ' + e.message; }
+    }
+    const lines = showText.split(/\r\n|\r|\n/);
+    const cap = 5000;
+    const { wrap, total, shown } = textPre(lines, cap);
+    if (lead) { const p = document.createElement('p'); p.className = 'fc-note'; p.textContent = lead; body.appendChild(p); }
+    if (total > shown) { const p = document.createElement('p'); p.className = 'fc-note'; p.textContent = 'Showing the first ' + shown.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + ' lines. The Convert tab takes the whole file.'; body.appendChild(p); }
+    body.appendChild(wrap);
+  }
+
+  /* ---------- document reader ---------- */
+  function readerFile(entry) {
+    const ext = entry.verdict.ext || 'bin';
+    return new File([entry.bytes], baseName(entry.name) + '.' + ext, { type: entry.verdict.mime || 'application/octet-stream' });
+  }
+  function readDoc(entry) {
+    if (!entry.docPromise) {
+      entry.docPromise = (async () => {
+        if (!Doc) throw new Error('The document reader is not loaded.');
+        const res = await Doc.read(readerFile(entry));
+        if (!res) throw new Error('The reader has no support for .' + (entry.verdict.ext || '?') + ' files.');
+        return res;
+      })();
+      entry.docPromise.catch(() => { entry.docPromise = null; });
+    }
+    return entry.docPromise;
+  }
+  async function mountReader(entry, token) {
+    const body = $('fc-pv-body'), note = $('fc-pv-note');
+    if (!body) return;
+    let res;
+    try { res = await readDoc(entry); }
+    catch (e) {
+      if (token !== state.renderToken) return;
+      body.innerHTML = '<div class="fc-msg bad">' + esc(e.message || 'The document could not be read.') + '</div>';
+      if (note) note.textContent = '';
+      return;
+    }
+    if (token !== state.renderToken) return;
+    body.innerHTML = '';
+    if (note) note.textContent = entry.verdict.family + (res.warnings && res.warnings.length ? ' · ' + res.warnings.join(' ') : '');
+    if (res.kind === 'sheet') {
+      const rows = Tables.cellsToRows(res.cells);
+      if (!rows.length) { body.innerHTML = '<p class="fc-dim">The sheet is empty, or its cells could not be read.</p>'; return; }
+      const wrap = document.createElement('div'); wrap.className = 'fc-tablewrap';
+      wrap.innerHTML = Tables.htmlTable(rows, { maxRows: 300, maxCols: 40 });
+      body.appendChild(wrap);
+      return;
+    }
+    if (res.kind === 'slides') {
+      const div = document.createElement('div'); div.className = 'fc-slides';
+      (res.slides || []).forEach((s, i) => {
+        const sec = document.createElement('section'); sec.className = 'fc-slide';
+        const h = document.createElement('h4'); h.textContent = 'Slide ' + (i + 1) + ' · ' + (s.title || '');
+        sec.appendChild(h);
+        const p = document.createElement('pre'); p.textContent = [s.subtitle, s.body].filter(Boolean).join('\n');
+        sec.appendChild(p);
+        div.appendChild(sec);
+      });
+      body.appendChild(div);
+      return;
+    }
+    if (res.kind === 'comic' || (res.pictures && res.pictures.length && !res.html)) {
+      const grid = document.createElement('div'); grid.className = 'fc-comic';
+      (res.pictures || []).slice(0, 60).forEach((pic) => {
+        const url = trackUrl(URL.createObjectURL(new Blob([pic.bytes], { type: pic.mime || 'image/jpeg' })));
+        const fig = document.createElement('figure');
+        const img = document.createElement('img'); img.src = url; img.alt = pic.name || 'page'; img.loading = 'lazy';
+        const cap = document.createElement('figcaption'); cap.textContent = pic.name || '';
+        fig.appendChild(img); fig.appendChild(cap); grid.appendChild(fig);
+      });
+      body.appendChild(grid);
+      return;
+    }
+    if (res.html) {
+      const div = document.createElement('div'); div.className = 'fc-doc';
+      div.innerHTML = Doc.cleanHtml(res.html);
+      body.appendChild(div);
+      return;
+    }
+    const pre = document.createElement('pre'); pre.className = 'fc-pre pad'; pre.textContent = res.text || '(No readable text came out of this file.)';
+    body.appendChild(pre);
+  }
+
+  /* ---------- PDF ---------- */
+  async function pdfLoad(entry) {
+    const lib = window.pdfjsLib;
+    if (!lib) throw new Error('The PDF reader (pdf.js) did not load.');
+    try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', window.location.href).href; } catch (e) { /* default worker path */ }
+    let rec = state.pdf.get(entry.id);
+    if (!rec) {
+      const doc = await lib.getDocument({ data: entry.bytes.slice() }).promise;
+      rec = { doc, page: 1 };
+      state.pdf.set(entry.id, rec);
+    }
+    return rec;
+  }
+  async function pdfRenderPage(rec, pageNo, scale, dpr) {
+    const page = await rec.doc.getPage(pageNo);
+    const vp = page.getViewport({ scale: scale * (dpr || 1) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(vp.width);
+    canvas.height = Math.ceil(vp.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return { canvas, page, vp };
+  }
+  async function mountPdf(entry, token) {
+    const body = $('fc-pv-body'), note = $('fc-pv-note');
+    if (!body) return;
+    let rec;
+    try { rec = await pdfLoad(entry); }
+    catch (e) {
+      if (token !== state.renderToken) return;
+      body.innerHTML = '<div class="fc-msg bad">The PDF could not be opened: ' + esc(e.message || String(e)) + '</div>';
+      if (note) note.textContent = '';
+      return;
+    }
+    if (token !== state.renderToken) return;
+    if (rec.page < 1) rec.page = 1;
+    if (rec.page > rec.doc.numPages) rec.page = rec.doc.numPages;
+    if (note) note.textContent = 'Page ' + rec.page + ' of ' + rec.doc.numPages;
+    try {
+      const wrapW = Math.max(200, (body.clientWidth || 720) - 8);
+      const probe = await rec.doc.getPage(rec.page);
+      const base = probe.getViewport({ scale: 1 });
+      const scale = Math.max(0.25, Math.min(2.5, wrapW / base.width));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const { canvas } = await pdfRenderPage(rec, rec.page, scale, dpr);
+      if (token !== state.renderToken) return;
+      canvas.className = 'fc-pdfcanvas';
+      canvas.style.width = Math.round(canvas.width / dpr) + 'px';
+      canvas.style.height = Math.round(canvas.height / dpr) + 'px';
+      body.innerHTML = '';
+      body.appendChild(canvas);
+    } catch (e) {
+      if (token !== state.renderToken) return;
+      body.innerHTML = '<div class="fc-msg bad">This page could not be drawn: ' + esc(e.message || String(e)) + '</div>';
+    }
+  }
+
+  /* ---------- media + font ---------- */
+  function mountMedia(entry, token) {
+    const m = $('fc-media');
+    if (!m) return;
+    const url = trackUrl(URL.createObjectURL(new Blob([entry.bytes], { type: entry.verdict.mime })));
+    m.src = url;
+    const note = $('fc-media-note');
+    const onMeta = () => {
+      if (token !== state.renderToken || !note) return;
+      const parts = [];
+      if (isFinite(m.duration)) {
+        const s = Math.round(m.duration);
+        parts.push(Math.floor(s / 3600) + ':' + ('0' + (Math.floor(s / 60) % 60)).slice(-2) + ':' + ('0' + (s % 60)).slice(-2));
+      }
+      if (m.videoWidth) parts.push(m.videoWidth + ' × ' + m.videoHeight + ' pixels');
+      note.textContent = parts.length ? 'Length ' + parts[0] + (parts[1] ? ' · ' + parts[1] : '') : 'Length unknown until it plays.';
+    };
+    m.addEventListener('loadedmetadata', onMeta);
+    m.addEventListener('error', () => { if (note) note.textContent = 'This browser cannot play ' + entry.verdict.family + '. The bytes still open in the Hex tab or save with the right name.'; });
+  }
+  async function mountFont(entry, token) {
+    const note = $('fc-pv-note'), body = $('fc-pv-body');
+    if (!body) return;
+    try {
+      const face = new FontFace('FCPreview' + entry.id, entry.bytes.slice().buffer);
+      await face.load();
+      document.fonts.add(face);
+      if (token !== state.renderToken) return;
+      if (note) note.textContent = entry.verdict.family + ' · loaded for preview';
+      const input = $('fc-font-text');
+      const apply = () => {
+        body.style.fontFamily = '"FCPreview' + entry.id + '"';
+        if (input) body.querySelectorAll('.fs').forEach((el) => { el.textContent = input.value || 'Handgloves 0123'; });
+      };
+      body.querySelectorAll('.fs').forEach((el) => { el.style.fontFamily = '"FCPreview' + entry.id + '"'; });
+      if (input) input.addEventListener('input', apply);
+    } catch (e) {
+      if (token !== state.renderToken) return;
+      body.innerHTML = '<div class="fc-msg bad">The font could not be loaded for preview: ' + esc(e.message || String(e)) + '</div>';
+      if (note) note.textContent = '';
+    }
+  }
+
+  /* ---------- zip peek / save ---------- */
+  async function zipPeek(entry, i) {
+    const view = $('fc-entry-view');
+    if (!view) return;
+    const e = entry.zip.entries[i];
+    if (!e) return;
+    view.hidden = false;
+    view.innerHTML = '<p class="fc-dim">Reading ' + esc(e.name) + '…</p>';
+    try {
+      const data = await Zip.extract(entry.bytes, e, 8 * 1024 * 1024);
+      const v = Identify.identify(data, e.name);
+      let head = '<div class="fc-entry-head"><strong>' + esc(e.name) + '</strong> <span class="fc-dim">· ' + Hash.size(e.size) + ' · ' + esc(v.family) + '</span> <button class="btn sm" data-action="zip-close">Close</button></div>';
+      view.innerHTML = head;
+      const pad = document.createElement('div'); pad.className = 'fc-pv-pad';
+      if (v.kind === 'image' && BROWSER_IMAGE.includes(v.ext)) {
+        const url = trackUrl(URL.createObjectURL(new Blob([data], { type: v.mime })));
+        const img = document.createElement('img'); img.className = 'fc-entry-img'; img.src = url; img.alt = e.name;
+        pad.appendChild(img);
+      } else if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
+        const d = decodeWith(v.text || Identify.detectText(data) ? (v.text || Identify.detectText(data).enc) : 'utf-8', data);
+        const pre = document.createElement('pre'); pre.className = 'fc-pre pad';
+        pre.textContent = d.length > 200000 ? d.slice(0, 200000) + '\n… (cut for preview)' : d;
+        pad.appendChild(pre);
+      } else {
+        const pre = document.createElement('pre'); pre.className = 'fc-hex';
+        let hx = ''; const n = Math.min(data.length, 512);
+        for (let k = 0; k < n; k += 16) {
+          let line = ('00000000' + k.toString(16).toUpperCase()).slice(-8) + '  ', asc = '';
+          for (let j = 0; j < 16; j++) {
+            if (k + j < n) { const c = data[k + j]; line += (c < 16 ? '0' : '') + c.toString(16) + ' '; asc += c >= 32 && c < 127 ? String.fromCharCode(c) : '·'; }
+            else { line += '   '; asc += ' '; }
+          }
+          hx += line + ' |' + asc.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '|\n';
+        }
+        pre.innerHTML = hx;
+        pad.appendChild(pre);
+      }
+      view.appendChild(pad);
+    } catch (err) {
+      view.innerHTML = '<div class="fc-msg bad">' + esc(err.message || String(err)) + '</div>';
+    }
+  }
+  async function zipSave(entry, i) {
+    const e = entry.zip.entries[i];
+    if (!e) return;
+    try {
+      const data = await Zip.extract(entry.bytes, e);
+      download(e.name.replace(/^.*\//, '') || 'file', data, 'application/octet-stream');
+      toast('Saved ' + (e.name.replace(/^.*\//, '') || e.name));
+    } catch (err) { toast('Could not save: ' + (err.message || err)); }
+  }
+
+  /* ---------- conversions ---------- */
+  function pageWrap(title, inner) {
+    return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font:16px/1.5 Georgia,serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1b2430}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}code,pre{font-family:ui-monospace,monospace}</style></head><body>\n' + inner + '\n</body></html>\n';
+  }
+  function wrapText(s, width) {
+    let out = '';
+    for (let i = 0; i < s.length; i += width) out += s.slice(i, i + width) + '\n';
+    return out;
+  }
+  function docTextFromHtml(raw) {
+    const inner = Doc.cleanHtml(String(raw || ''));
+    return Doc.htmlToPlainText ? Doc.htmlToPlainText(inner) : inner.replace(/<[^>]+>/g, '');
+  }
+  async function imageConvert(entry, fmt) {
+    const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[fmt];
+    const url = URL.createObjectURL(new Blob([entry.bytes], { type: entry.verdict.mime || 'application/octet-stream' }));
+    try {
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('This browser cannot decode this image type.')); img.src = url; });
+      let w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+      if (!w || !h) { w = 1024; h = 1024; }
+      const cap = 6000;
+      if (Math.max(w, h) > cap) { const k = cap / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, w); c.height = Math.max(1, h);
+      const ctx = c.getContext('2d');
+      if (fmt === 'jpg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height); }
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise((res) => c.toBlob(res, mime, fmt === 'png' ? undefined : 0.92));
+      if (!blob) throw new Error('The browser could not encode ' + fmt.toUpperCase() + '.');
+      return { name: baseName(entry.name) + '.' + fmt, bytes: new Uint8Array(await blob.arrayBuffer()), mime };
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function pdfTextConvert(entry) {
+    const rec = await pdfLoad(entry);
+    const pages = Math.min(rec.doc.numPages, 400);
+    const out = [];
+    for (let p = 1; p <= pages; p++) {
+      const page = await rec.doc.getPage(p);
+      const content = await page.getTextContent();
+      let line = '', lastY = null, text = '';
+      for (const item of (content.items || [])) {
+        const y = item.transform ? Math.round(item.transform[5]) : 0;
+        if (lastY !== null && Math.abs(y - lastY) > 2) { text += line.replace(/\s+$/, '') + '\n'; line = ''; }
+        line += String(item.str || '') + (item.hasEOL ? '\n' : '');
+        lastY = y;
+      }
+      text += line;
+      out.push(text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());
+    }
+    const joined = out.join('\n\n' + '—'.repeat(8) + ' page break ' + '—'.repeat(8) + '\n\n') + '\n';
+    return { name: baseName(entry.name) + '.txt', text: joined, mime: 'text/plain;charset=utf-8', note: pages < rec.doc.numPages ? 'First ' + pages + ' pages of ' + rec.doc.numPages + '.' : '' };
+  }
+  async function pdfPngConvert(entry) {
+    const rec = await pdfLoad(entry);
+    const maxPages = Math.min(rec.doc.numPages, 60);
+    const files = [];
+    for (let p = 1; p <= maxPages; p++) {
+      const { canvas } = await pdfRenderPage(rec, p, 1.5, 1);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+      if (!blob) throw new Error('Page ' + p + ' could not be drawn to a picture.');
+      files.push({ name: 'page-' + ('0' + p).slice(-2) + '.png', data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    const zipped = await Zip.make(files);
+    return { name: baseName(entry.name) + '-pages.zip', bytes: zipped, mime: 'application/zip', note: maxPages < rec.doc.numPages ? 'First ' + maxPages + ' pages of ' + rec.doc.numPages + '.' : '' };
+  }
+  async function zipExtractConvert(entry) {
+    if (!entry.zip) throw new Error('The ZIP structure could not be read.');
+    const files = []; let total = 0, skipped = 0;
+    const list = entry.zip.entries.filter((e) => !e.dir);
+    for (const e of list) {
+      if (files.length >= 400 || total >= 200 * 1024 * 1024) { skipped++; continue; }
+      if (e.encrypted) { skipped++; continue; }
+      try {
+        const data = await Zip.extract(entry.bytes, e, Math.min(Zip.MAX_ENTRY, 200 * 1024 * 1024 - total));
+        total += data.length;
+        files.push({ name: e.name, data });
+      } catch (err) { skipped++; }
+    }
+    if (!files.length) throw new Error('No file could be unpacked from this archive.');
+    const zipped = await Zip.make(files, { deflate: true });
+    return { name: baseName(entry.name) + '-files.zip', bytes: zipped, mime: 'application/zip', note: files.length + ' of ' + list.length + ' files unpacked' + (skipped ? ', ' + skipped + ' left out' : '') + '.' };
+  }
+  async function runConvert(entry, id) {
+    const v = entry.verdict, base = baseName(entry.name);
+    const d = () => decodeText(entry, state.enc[entry.id] || 'auto');
+    switch (id) {
+      case 'rename': return { name: base + '.' + (v.ext || 'bin'), bytes: entry.bytes, mime: v.mime };
+      case 'base64': return { name: base + '-base64.txt', text: wrapText(Hash.base64(entry.bytes), 76), mime: 'text/plain;charset=utf-8' };
+      case 'png': case 'jpg': case 'webp': return imageConvert(entry, id);
+      case 'txt': return { name: base + '.txt', text: d().text, mime: 'text/plain;charset=utf-8' };
+      case 'csv': { const t = Tables.parseAuto(d().text); return { name: base + '.csv', text: Tables.toCSV(t.rows), mime: 'text/csv;charset=utf-8' }; }
+      case 'tsv': { const t = Tables.parseAuto(d().text); return { name: base + '.tsv', text: Tables.toTSV(t.rows), mime: 'text/tab-separated-values;charset=utf-8' }; }
+      case 'table-json': { const t = Tables.parseAuto(d().text); return { name: base + '.json', text: Tables.rowsToJSON(t.rows) + '\n', mime: 'application/json' }; }
+      case 'table-html': { const t = Tables.parseAuto(d().text); return { name: base + '.html', text: pageWrap('Table', Tables.htmlTable(t.rows, { maxRows: 50000 })), mime: 'text/html;charset=utf-8' }; }
+      case 'json-pretty': { let data; try { data = JSON.parse(d().text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); } return { name: base + '.json', text: JSON.stringify(data, null, 2) + '\n', mime: 'application/json' }; }
+      case 'json-min': { let data; try { data = JSON.parse(d().text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); } return { name: base + '.json', text: JSON.stringify(data), mime: 'application/json' }; }
+      case 'json-csv': { const r = Tables.jsonToRows(d().text); if (r.error) throw new Error(r.error); return { name: base + '.csv', text: Tables.toCSV(r.rows), mime: 'text/csv;charset=utf-8' }; }
+      case 'html-clean': { const inner = Doc.cleanHtml(d().text); return { name: base + '.html', text: pageWrap('Clean page', inner), mime: 'text/html;charset=utf-8' }; }
+      case 'html-txt': return { name: base + '.txt', text: docTextFromHtml(d().text) + '\n', mime: 'text/plain;charset=utf-8' };
+      case 'md-html': { const html = Doc.cleanHtml(Doc.mdToHtml(d().text)); return { name: base + '.html', text: pageWrap('Page', html), mime: 'text/html;charset=utf-8' }; }
+      case 'doc-txt': { const res = await readDoc(entry); return { name: base + '.txt', text: (res.text || '') + '\n', mime: 'text/plain;charset=utf-8' }; }
+      case 'doc-html': { const res = await readDoc(entry); const inner = res.html ? Doc.cleanHtml(res.html) : Doc.plainToHtml(res.text || ''); return { name: base + '.html', text: pageWrap(entry.verdict.family, inner), mime: 'text/html;charset=utf-8' }; }
+      case 'sheet-csv': { const res = await readDoc(entry); return { name: base + '.csv', text: Tables.toCSV(Tables.cellsToRows(res.cells)), mime: 'text/csv;charset=utf-8' }; }
+      case 'sheet-json': { const res = await readDoc(entry); return { name: base + '.json', text: Tables.rowsToJSON(Tables.cellsToRows(res.cells)) + '\n', mime: 'application/json' }; }
+      case 'slides-txt': {
+        const res = await readDoc(entry);
+        const text = (res.slides || []).map((s, i) => 'Slide ' + (i + 1) + ': ' + (s.title || '') + (s.subtitle ? '\n  ' + s.subtitle : '') + (s.body ? '\n' + s.body.split('\n').map((l) => '  ' + l).join('\n') : '')).join('\n\n') + '\n';
+        return { name: base + '.txt', text, mime: 'text/plain;charset=utf-8' };
+      }
+      case 'pdf-txt': return pdfTextConvert(entry);
+      case 'pdf-png': return pdfPngConvert(entry);
+      case 'zip-extract': return zipExtractConvert(entry);
+      case 'gunzip': {
+        const out = await Zip.gunzip(entry.bytes);
+        const nm = /\.gz$/i.test(entry.name) ? entry.name.replace(/\.gz$/i, '') : base + '.out';
+        return { name: nm.replace(/^.*[\\/]/, ''), bytes: out, mime: 'application/octet-stream' };
+      }
+      default: throw new Error('Unknown conversion.');
+    }
+  }
+  function download(name, data, mime) {
+    const blob = data instanceof Blob ? data : new Blob([typeof data === 'string' ? data : data], { type: mime || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    return blob.size;
+  }
+  async function doConvert(entry, id) {
+    const status = $('fc-conv-status');
+    if (status) status.innerHTML = '<span class="fc-dim">Working…</span>';
+    try {
+      const res = await runConvert(entry, id);
+      const size = download(res.name, res.text !== undefined ? res.text : res.bytes, res.mime);
+      state.lastConv[entry.id] = { name: res.name, size, bytes: res.bytes, text: res.text, mime: res.mime, note: res.note };
+      if (status && entry.id === state.active) status.innerHTML = lastConvHTML(entry);
+      toast('Saved ' + res.name);
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      state.lastConv[entry.id] = { error: msg };
+      if (status && entry.id === state.active) status.innerHTML = lastConvHTML(entry);
+      toast('Could not convert: ' + msg);
+    }
+  }
+
+  /* ---------- render ---------- */
+  function render() {
+    const has = state.entries.length > 0;
+    $('fc-empty').hidden = has;
+    $('fc-app').hidden = !has;
+    renderSidebar();
+    if (!has) { state.active = null; return; }
+    if (!activeEntry()) state.active = state.entries[0].id;
+    renderMain();
+  }
+  function renderMain() {
+    const entry = activeEntry();
+    if (!entry) return;
+    const token = ++state.renderToken;
+    $('fc-verdict').innerHTML = verdictHTML(entry);
+    document.querySelectorAll('.fc-tab').forEach((b) => {
+      const on = b.dataset.tab === state.tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const panel = $('fc-panel');
+    panel.innerHTML = '';
+    if (state.tab === 'overview') panel.innerHTML = overviewHTML(entry);
+    else if (state.tab === 'convert') panel.innerHTML = convertHTML(entry);
+    else if (state.tab === 'hex') panel.innerHTML = hexHTML(entry);
+    else { panel.innerHTML = previewShellHTML(entry); mountPreview(entry, token); }
+    panel.scrollTop = 0;
+  }
+
+  /* ---------- sample files ---------- */
+  function drawPng(w, h, bg1, bg2) {
+    return new Promise((resolve, reject) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, bg1); g.addColorStop(1, bg2);
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+      x.fillStyle = 'rgba(255,255,255,0.85)'; x.beginPath(); x.arc(w * 0.76, h * 0.28, Math.min(w, h) * 0.11, 0, Math.PI * 2); x.fill();
+      x.fillStyle = 'rgba(0,0,0,0.25)'; x.beginPath(); x.moveTo(0, h); x.lineTo(w * 0.28, h * 0.52); x.lineTo(w * 0.55, h * 0.82); x.lineTo(w * 0.78, h * 0.6); x.lineTo(w, h * 0.85); x.lineTo(w, h); x.closePath(); x.fill();
+      c.toBlob((blob) => { if (!blob) return reject(new Error('canvas failed')); blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject); }, 'image/png');
+    });
+  }
+  function samplePdf() {
+    const lines = [['FileCraft sample invoice', 20, 720], ['Invoice 2026-0042 · 29 December 2026', 11, 690], ['Paper, 12 reams ............ $48.00', 12, 640], ['Ink, 4 bottles .............. $36.00', 12, 620], ['Total ....................... $84.00', 12, 590], ['This small PDF was made in the browser as a sample file.', 10, 540]];
+    let content = '';
+    for (const [t, size, y] of lines) content += 'BT /F1 ' + size + ' Tf 72 ' + y + ' Td (' + t.replace(/[\\()]/g, '\\$&') + ') Tj ET\n';
+    const objs = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream',
+    ];
+    let pdf = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';
+    const offs = [];
+    objs.forEach((o, i) => { offs.push(pdf.length); pdf += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+    const xref = pdf.length;
+    pdf += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n';
+    for (const o of offs) pdf += ('0000000000' + o).slice(-10) + ' 00000 n \n';
+    pdf += 'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+    const out = new Uint8Array(pdf.length);
+    for (let i = 0; i < pdf.length; i++) out[i] = pdf.charCodeAt(i) & 255;
+    return out;
+  }
+  function sampleDocx() {
+    const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const p = (t, style) => '<w:p>' + (style ? '<w:pPr><w:pStyle w:val="' + style + '"/></w:pPr>' : '') + '<w:r><w:t>' + t + '</w:t></w:r></w:p>';
+    const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + w + '><w:body>' +
+      p('FileCraft sample letter', 'Heading1') +
+      p('Dear reader, this small Word file was built inside the browser to show the document reader.') +
+      p('It carries a heading, two paragraphs and a short list:') +
+      '<w:p><w:r><w:t>Open any file</w:t></w:r></w:p><w:p><w:r><w:t>See what it really is</w:t></w:r></w:p><w:p><w:r><w:t>Convert it to a usable copy</w:t></w:r></w:p>' +
+      p('Regards, FileCraft') + '</w:body></w:document>';
+    const files = [
+      { name: '[Content_Types].xml', data: enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>') },
+      { name: '_rels/.rels', data: enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>') },
+      { name: 'word/document.xml', data: enc(doc) },
+    ];
+    return Zip.make(files);
+  }
+  async function makeSamples() {
+    const files = [];
+    files.push(new File([await drawPng(480, 300, '#2563eb', '#bfdbfe')], 'holiday-photo.png', { type: 'image/png', lastModified: Date.now() }));
+    files.push(new File(['FileCraft garden notes\n\n1. Water the tomatoes every second morning.\n2. Move the basil out of the full sun at noon.\n3. Order more compost before the weekend.\n\nThis file was written for the sample set.\n'], 'garden-notes.txt', { type: 'text/plain' }));
+    files.push(new File(['Name,Type,Depth cm,Season\nBasil,Herb,1,Spring\nTomato,Vegetable,3,Spring\nCarrot,Root,2,Summer\nLettuce,Leaf,0.5,Autumn\n'], 'seed-list.csv', { type: 'text/csv' }));
+    files.push(new File([JSON.stringify({ name: 'Home library', shelves: [{ name: 'Fiction', books: 148 }, { name: 'History', books: 61 }, { name: 'Science', books: 87 }], updated: '2026-12-29' }, null, 2)], 'library.json', { type: 'application/json' }));
+    files.push(new File([await drawPng(140, 100, '#d97706', '#fde68a')], 'mystery.jpg', { type: 'image/jpeg' }));
+    files.push(new File([await sampleDocx()], 'sample-letter.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+    files.push(new File([samplePdf()], 'sample-invoice.pdf', { type: 'application/pdf' }));
+    files.push(new File([await Zip.make([{ name: 'notes.txt', data: enc('Old records box 3\n\n- lamp\n- radio\n- photo album\n') }, { name: 'list.csv', data: enc('Item,Box,Year\nLamp,3,1978\nRadio,3,1981\nAlbum,3,1969\n') }])], 'old-records.zip', { type: 'application/zip' }));
+    return files;
+  }
+  async function addSamples() {
+    if (state.busy) return;
+    state.busy = true;
+    $('fc-sample').disabled = true;
+    try { await addFiles(await makeSamples()); }
+    catch (e) { toast('Could not make the sample files: ' + (e.message || e)); }
+    finally { state.busy = false; $('fc-sample').disabled = false; }
+  }
+
+  /* ---------- events ---------- */
+  function clearAll() {
+    for (const rec of state.pdf.values()) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } }
+    state.pdf.clear();
+    for (const url of state.urls) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }
+    state.urls = [];
+    state.entries = [];
+    state.active = null;
+    state.docs.clear();
+    state.lastConv = {};
+    render();
+  }
+  function removeEntry(id) {
+    const i = state.entries.findIndex((e) => e.id === id);
+    if (i < 0) return;
+    const rec = state.pdf.get(id);
+    if (rec) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } state.pdf.delete(id); }
+    state.entries.splice(i, 1);
+    if (state.active === id) state.active = state.entries.length ? state.entries[Math.min(i, state.entries.length - 1)].id : null;
+    render();
+  }
+  /* ---------- extension list ---------- */
+  const Types = (typeof window !== 'undefined' && window.FileCraftTypes) ? window.FileCraftTypes : null;
+  const HOW_LABEL = { bytes: 'Found from bytes', text: 'Found from text', alias: 'Alias of', name: 'Name only' };
+  const TYPES_ABOUT = {
+    supported: '<article class="fc-tacard ok"><h3>✓ Supported extensions</h3>' +
+      '<p><b>What this section is for:</b> These types are found from the file itself. FileCraft reads the bytes (a signature or the file structure) or the readable text, then checks the file name. Each one has a made test file in the automated tests.</p>' +
+      '<p>Each row shows how FileCraft finds the type, what it does with the file (view → convert), and, where known, apps that open it. You only need to act if a test fails or a real file gets the wrong name.</p></article>',
+    unsupported: '<article class="fc-tacard warn"><h3>— Unsupported extensions</h3>' +
+      '<p><b>What this section is for:</b> These types are known by name only. FileCraft has no byte check for them yet. For these files it says "Only the name says …" and marks them <b>Name only</b>; the bytes are not proof.</p>' +
+      '<p><b>This is the to-do list.</b> Each row shows apps that open the file and the next step to add a real check. When a check is added and passes, the row moves to Supported.</p></article>',
+  };
+  function openTypes() {
+    const m = $('fc-types'); if (!m) return;
+    m.hidden = false;
+    renderTypes();
+    const s = $('fc-types-search'); if (s) setTimeout(() => { try { s.focus(); } catch (e) { /* ignore */ } }, 30);
+  }
+  function closeTypes() { const m = $('fc-types'); if (m) m.hidden = true; }
+  function renderTypes() {
+    const list = $('fc-types-list'); if (!list) return;
+    const all = Types ? Types.types : [];
+    const q = (state.types.q || '').trim().toLowerCase();
+    const st = ['all', 'supported', 'unsupported'].includes(state.types.state) ? state.types.state : 'all';
+    const grp = state.types.group;
+    const c = Types ? Types.counts() : { total: all.length, checked: 0, name: 0 };
+    const setCount = (id, n) => { const el = $(id); if (el) el.textContent = String(n); };
+    setCount('fc-tsw-all', c.total); setCount('fc-tsw-sup', c.checked); setCount('fc-tsw-uns', c.name);
+    document.querySelectorAll('[data-action="types-state"]').forEach((b) => {
+      const on = b.dataset.state === st;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const rows = all.filter((t) => {
+      if (grp !== 'all' && t.group !== grp) return false;
+      if (st === 'supported' && !t.v) return false;
+      if (st === 'unsupported' && t.v) return false;
+      if (!q) return true;
+      return ('.' + t.ext + ' ' + t.name + ' ' + t.mime + ' ' + t.group + ' ' + (t.aliasOf ? '.' + t.aliasOf : '') + ' ' + (t.note || '') + ' ' + (t.app || '') + ' ' + (t.todo || '')).toLowerCase().indexOf(q) >= 0;
+    });
+    const sub = $('fc-types-sub');
+    if (sub) sub.textContent = c.total + ' extensions · ' + c.checked + ' supported · ' + c.name + ' unsupported · showing ' + rows.length;
+    const about = $('fc-types-about');
+    if (about) {
+      about.innerHTML = st === 'supported' ? TYPES_ABOUT.supported : st === 'unsupported' ? TYPES_ABOUT.unsupported : TYPES_ABOUT.supported + TYPES_ABOUT.unsupported;
+      about.dataset.mode = st === 'all' ? 'two' : 'one';
+    }
+    const html = [];
+    let last = '';
+    for (const t of rows) {
+      if (grp === 'all' && t.group !== last) { last = t.group; html.push('<div class="fc-tgroup">' + esc(t.group) + '</div>'); }
+      let how = HOW_LABEL[t.how] || t.how;
+      if (t.aliasOf) how = 'Alias of .' + t.aliasOf;
+      const info = esc(t.mime) + (t.note ? ' · ' + esc(t.note) : '');
+      const tools = esc(t.pv) + (t.cv && t.cv !== '—' ? ' → ' + esc(t.cv) : ' · no conversion');
+      const extra = (t.app ? '<i class="fc-tapp"><b>Apps that open it:</b> ' + esc(t.app) + '</i>' : '') + (!t.v && t.todo ? '<i class="fc-todo"><b>Next step:</b> ' + esc(t.todo) + '</i>' : '');
+      html.push('<div class="fc-trow' + (t.v ? ' is-on' : '') + '">' +
+        '<span class="fc-text">.' + esc(t.ext) + '</span>' +
+        '<span class="fc-tinfo"><b>' + esc(t.name) + '</b><i>' + info + '</i>' + extra + '</span>' +
+        '<span class="fc-thow">' + esc(how) + '<i>' + (t.v ? 'FileCraft: ' : '') + tools + '</i></span>' +
+        (t.v ? '<span class="fc-tyes" title="Supported: FileCraft finds this type from the bytes or text, and a made test file passes">✓ Supported</span>' : '<span class="fc-tno" title="Unsupported: name only, no byte test yet">— Unsupported</span>') +
+        '</div>');
+    }
+    const none = '<div class="fc-msg">No extensions match that search. ' + (st === 'supported' ? 'Press Unsupported to look at the name-only list.' : st === 'unsupported' ? 'Press Supported to look at the checked list.' : '') + '</div>';
+    list.innerHTML = html.length ? html.join('') : none;
+  }
+
+  function onAction(btn, ev) {
+    const a = btn.dataset.action;
+    const entry = activeEntry();
+    if (a === 'types') { openTypes(); return; }
+    if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
+    if (a === 'types-close') { closeTypes(); return; }
+    if (a === 'open') { $('fc-file').click(); return; }
+    if (a === 'sample') { addSamples(); return; }
+    if (a === 'clear') { clearAll(); return; }
+    if (a === 'select') { state.active = Number(btn.dataset.id); render(); return; }
+    if (a === 'remove') { removeEntry(Number(btn.dataset.id)); return; }
+    if (a === 'tab') { state.tab = btn.dataset.tab; renderMain(); return; }
+    if (a === 'copy') {
+      const text = btn.dataset.copy || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => toast('Copy failed'));
+      else toast('Copy is not available here');
+      return;
+    }
+    if (a === 'pmode') { if (entry) { state.pmode[entry.id] = btn.dataset.mode; renderMain(); } return; }
+    if (a === 'img-zoom') {
+      if (!entry) return;
+      state.pzoom[entry.id] = state.pzoom[entry.id] === '100' ? 'fit' : '100';
+      renderMain();
+      return;
+    }
+    if (a === 'pdf-prev' || a === 'pdf-next') {
+      if (!entry) return;
+      const rec = state.pdf.get(entry.id);
+      if (!rec) return;
+      rec.page += a === 'pdf-next' ? 1 : -1;
+      renderMain();
+      return;
+    }
+    if (a === 'zip-peek') { if (entry && entry.zip) zipPeek(entry, Number(btn.dataset.i)); return; }
+    if (a === 'zip-save') { if (entry && entry.zip) zipSave(entry, Number(btn.dataset.i)); return; }
+    if (a === 'zip-close') { const v = $('fc-entry-view'); if (v) { v.hidden = true; v.innerHTML = ''; } return; }
+    if (a === 'convert') { if (entry) doConvert(entry, btn.dataset.conv); return; }
+    if (a === 'again') {
+      if (!entry) return;
+      const lc = state.lastConv[entry.id];
+      if (lc && !lc.error) {
+        download(lc.name, lc.text !== undefined ? lc.text : lc.bytes, lc.mime);
+        toast('Saved ' + lc.name);
+      }
+      return;
+    }
+    if (a && a.startsWith('hex-')) {
+      if (!entry) return;
+      const len = entry.bytes.length;
+      const pages = Math.max(1, Math.ceil(len / HEX_PER));
+      let off = entry.hexOff || 0;
+      if (a === 'hex-first') off = 0;
+      else if (a === 'hex-prev') off = Math.max(0, off - HEX_PER);
+      else if (a === 'hex-next') off = Math.min((pages - 1) * HEX_PER, off + HEX_PER);
+      else if (a === 'hex-last') off = (pages - 1) * HEX_PER;
+      else if (a === 'hex-go') {
+        const inp = $('fc-hex-input');
+        let n = Number(inp && inp.value);
+        if (!isFinite(n)) n = 0;
+        n = Math.max(0, Math.min(Math.max(0, len - 1), Math.floor(n)));
+        off = Math.floor(n / HEX_PER) * HEX_PER;
+      }
+      entry.hexOff = off;
+      renderMain();
+      return;
+    }
+  }
+
+  function init() {
+    const badge = $('fc-build');
+    if (badge) badge.textContent = 'Build ' + BUILD;
+    $('fc-file').addEventListener('change', (e) => {
+      const files = e.target.files;
+      if (files && files.length) addFiles(files);
+      e.target.value = '';
+    });
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      if (btn.disabled) return;
+      onAction(btn, e);
+    });
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t && t.dataset && t.dataset.change === 'enc') {
+        const entry = activeEntry();
+        if (entry) { state.enc[entry.id] = t.value; renderMain(); }
+      }
+    });
+    const empty = $('fc-dropzone');
+    if (empty) {
+      empty.addEventListener('click', (e) => { if (!e.target.closest('button')) $('fc-file').click(); });
+      empty.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fc-file').click(); } });
+    }
+    // extension list
+    const typesBadge = $('fc-types-count');
+    if (Types && typesBadge) typesBadge.textContent = String(Types.counts().total);
+    const gsel = $('fc-types-group');
+    if (gsel && Types) {
+      for (const g of Types.groups) { const o = document.createElement('option'); o.value = g; o.textContent = g; gsel.appendChild(o); }
+    }
+    const tsearch = $('fc-types-search');
+    if (tsearch) tsearch.addEventListener('input', () => { state.types.q = tsearch.value; renderTypes(); });
+    if (gsel) gsel.addEventListener('change', () => { state.types.group = gsel.value; renderTypes(); });
+    const tmodal = $('fc-types');
+    if (tmodal) tmodal.addEventListener('mousedown', (e) => { if (e.target === tmodal) closeTypes(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { const m = $('fc-types'); if (m && !m.hidden) closeTypes(); }
+    });
+    // drag and drop anywhere in the window
+    let dragDepth = 0;
+    const overlay = $('fc-drop');
+    const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; overlay.hidden = false; });
+    window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.hidden = true; });
+    window.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth = 0; overlay.hidden = true;
+      if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    });
+    render();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

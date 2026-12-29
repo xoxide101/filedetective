@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileCraft — the file detective</title>
+<meta name="description" content="Open any file in the browser. See what it really is, preview it, read its bytes and convert it to a usable format.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f2740'/%3E%3Cg fill='none' stroke='%23f5a524' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='14' cy='14' r='7'/%3E%3Cpath d='M19 19l7 7M11 14h6M14 11v6'/%3E%3C/g%3E%3C/svg%3E">
+<meta name="theme-color" content="#0f2740">
+<meta property="og:type" content="website">
+<meta property="og:title" content="FileCraft — the file detective">
+<meta property="og:description" content="Open any file in the browser. See what it really is, preview it, read its bytes and convert it. No upload: files stay on your device.">
+<meta property="og:url" content="https://xoxide101.github.io/filedetective/">
+<meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="./app.css?v=14">
+</head>
+<body>
+
+<header class="fc-top">
+  <div class="fc-brand">
+    <span class="fc-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="13.5" cy="13.5" r="8"></circle><path d="M19.8 19.8 28 28"></path><path d="M10 13.5h7M13.5 10v7"></path>
+      </svg>
+    </span>
+    <div class="fc-brand-text">
+      <h1>FileCraft</h1>
+      <p>File detective · viewer · converter</p>
+    </div>
+  </div>
+  <div class="fc-top-actions">
+    <input type="file" id="fc-file" multiple hidden>
+    <button class="btn primary" id="fc-open" data-action="open">Open files…</button>
+    <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
+    <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
+    <span class="fc-build" id="fc-build">Build 14</span>
+  </div>
+</header>
+
+<main class="fc-empty" id="fc-empty">
+  <div class="fc-dropzone" id="fc-dropzone" role="button" tabindex="0" aria-label="Open files or drop them here">
+    <div class="fc-bigmark" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M16 8h22l12 12v34a2 2 0 0 1-2 2H16a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z"></path>
+        <path d="M38 8v12h12"></path>
+        <circle cx="28" cy="36" r="8"></circle><path d="M34 42l7 7"></path>
+      </svg>
+    </div>
+    <h2>Drop a file here. Any file.</h2>
+    <p>FileCraft reads the bytes, not just the name. It tells you what the file really is, shows its facts, hashes, a preview and a hex view, and converts it to something usable.</p>
+    <div class="fc-empty-actions">
+      <button class="btn primary big" data-action="open">Open files…</button>
+      <button class="btn ghost big" data-action="sample">Try sample files</button>
+    </div>
+    <p class="fc-privacy">Files stay in this browser. Nothing is uploaded. No account, no server.</p>
+  </div>
+  <section class="fc-about">
+    <article>
+      <h3>Detect</h3>
+      <p>Signatures, structure and text patterns name the real type: images, PDF, Office, ebooks, archives, audio, video, fonts, programs, databases and more. A mislabeled file is called out.</p>
+    </article>
+    <article>
+      <h3>Inspect</h3>
+      <p>Facts, SHA-256, SHA-1, MD5, CRC32, entropy, readable strings and a paged hex view. Preview pictures, text, PDF pages, ZIP contents, documents, sheets, slides, EPUB, comics, sound, video and fonts.</p>
+    </article>
+    <article>
+      <h3>Convert</h3>
+      <p>Make a copy that is easy to use: PNG, JPEG or WebP pictures; UTF-8 text; CSV, TSV, JSON or HTML tables; clean HTML; PDF text; page pictures; unpacked archives; Base64. Download and go.</p>
+    </article>
+  </section>
+</main>
+
+<main class="fc-app" id="fc-app" hidden>
+  <aside class="fc-side" aria-label="Opened files">
+    <div class="fc-side-head">
+      <span class="fc-side-title">Case files <span id="fc-count" class="fc-dim"></span></span>
+      <button class="btn sm" id="fc-clear" data-action="clear">Clear all</button>
+    </div>
+    <ul class="fc-list" id="fc-list"></ul>
+    <p class="fc-side-foot">Files stay in this browser. Nothing is uploaded.</p>
+  </aside>
+  <section class="fc-main" aria-label="File report">
+    <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
+    <nav class="fc-tabs" role="tablist" aria-label="File views">
+      <button class="fc-tab on" role="tab" data-action="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button class="fc-tab" role="tab" data-action="tab" data-tab="preview" aria-selected="false">Preview</button>
+      <button class="fc-tab" role="tab" data-action="tab" data-tab="convert" aria-selected="false">Convert</button>
+      <button class="fc-tab" role="tab" data-action="tab" data-tab="hex" aria-selected="false">Hex &amp; text</button>
+      <button class="btn sm fc-addmore" data-action="open">+ Add files</button>
+    </nav>
+    <div class="fc-panel" id="fc-panel" role="tabpanel"></div>
+  </section>
+</main>
+
+<div class="fc-modal" id="fc-types" hidden role="dialog" aria-modal="true" aria-labelledby="fc-types-title">
+  <div class="fc-modal-box">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-types-title">Extension list</h2>
+        <p id="fc-types-sub"></p>
+      </div>
+      <button class="btn sm" data-action="types-close" id="fc-types-close">Close</button>
+    </div>
+    <div class="fc-types-bar">
+      <div class="fc-tsw" role="group" aria-label="Show extensions by support">
+        <button class="fc-tswbtn" data-action="types-state" data-state="all" aria-pressed="false">All <span class="fc-tswn" id="fc-tsw-all">—</span></button>
+        <button class="fc-tswbtn" data-action="types-state" data-state="supported" aria-pressed="false">✓ Supported <span class="fc-tswn" id="fc-tsw-sup">—</span></button>
+        <button class="fc-tswbtn" data-action="types-state" data-state="unsupported" aria-pressed="false">— Unsupported <span class="fc-tswn" id="fc-tsw-uns">—</span></button>
+      </div>
+      <input type="search" id="fc-types-search" placeholder="Search extension, type, MIME type, app…" aria-label="Search extensions" autocomplete="off">
+      <select id="fc-types-group" aria-label="Group"><option value="all">All groups</option></select>
+    </div>
+    <div class="fc-tabout" id="fc-types-about"></div>
+    <div class="fc-types-list" id="fc-types-list"></div>
+    <p class="fc-types-foot"><b>✓ Supported</b> = FileCraft finds this type from the bytes or the text, and a made test file of it passes in the automated tests (<code>tools/check-types.js</code>). <b>— Unsupported</b> = name only; there is no byte test yet, so FileCraft marks such files <b>Name only</b>. Apps that open a file come from the public gist <a href="https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536" target="_blank" rel="noopener noreferrer">“Interactive Guide to File Extensions”</a> by madhurimarawat and the GeeksforGeeks page <a href="https://www.geeksforgeeks.org/techtips/list-of-file-formats/" target="_blank" rel="noopener noreferrer">“File Formats with Types and Extensions”</a>, the Wikipedia page <a href="https://en.wikipedia.org/wiki/List_of_file_formats" target="_blank" rel="noopener noreferrer">“List of file formats”</a> and the Library of Congress page <a href="https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml" target="_blank" rel="noopener noreferrer">“Alphabetical List of Format Descriptions”</a> and the file-extensions.org <a href="https://www.file-extensions.org/file-types" target="_blank" rel="noopener noreferrer">file-type lists</a> (names and short notes), with our own picks where they have no row. The list is also in <code>docs/EXTENSIONS.md</code>. The source code is on <a href="https://github.com/xoxide101/filedetective" target="_blank" rel="noopener noreferrer">GitHub</a> (MIT license).</p>
+  </div>
+</div>
+
+<div class="fc-drop" id="fc-drop" hidden><div class="fc-drop-box">Drop files to inspect them</div></div>
+<div class="fc-toast" id="fc-toast" role="status" aria-live="polite"></div>
+
+<script src="./js/vendor/pdf.min.js?v=1"></script>
+<!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
+<script src="./js/vendor/craftworks-import.js?v=1"></script>
+<script src="./js/types.js?v=14"></script>
+<script src="./js/identify.js?v=14"></script>
+<script src="./js/hash.js?v=14"></script>
+<script src="./js/zip.js?v=14"></script>
+<script src="./js/tables.js?v=14"></script>
+<script src="./js/app.js?v=14"></script>
+</body>
+</html>

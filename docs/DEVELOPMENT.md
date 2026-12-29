@@ -1,0 +1,613 @@
+# FileCraft — the file detective
+
+![FileCraft showing a PDF in its Preview tab](docs/screenshot.png)
+
+![The FileCraft extension list window](docs/types-list.png)
+
+Open any file in the browser. FileCraft reads the bytes, not only the name.
+It says what the file really is, shows its facts, checksums, strings, a preview
+and a hex view, and converts it to a copy that is easy to use.
+
+No account, no server, no upload. Every file stays in the browser on this
+computer.
+
+**Build 13** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+
+## Run it
+
+Static files, no build step and no dependencies:
+
+```
+cd apps/filecraft
+python3 -m http.server 3000
+```
+
+Open `http://localhost:3000/`. Use a local server, not a double-click on
+`index.html`: the PDF reader loads its worker from the page address.
+
+## What it does
+
+### 1. Detect the real type
+
+FileCraft looks at signatures, container structure and text patterns, then
+compares the result with the name:
+
+- **Images:** PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, SVG, AVIF, HEIC, PSD,
+  DDS, EXR, XCF, JPEG 2000/XL, PNM, TGA (2.0 footer, else by name), JPEG Network
+  Graphic (JNG), Photoshop PSB, Canon CRW, camera RAW (CR2, ORF, RAF, and
+  NEF/ARW/PEF/3FR/DNG/IIQ from the TIFF Make or DNG tag), XPM, XBM, HDR, WBMP,
+  and compressed SVG (SVGZ, by name).
+- **Documents:** PDF, RTF, PostScript/EPS/PFA, DjVu, Word/Excel/PowerPoint (old
+  and new), OpenDocument text, sheets and slides (also flat XML FODT/FODS/FODP),
+  XPS, HTML, Markdown, XML (and RSS, Atom, OPML, KML, GPX, NZB, XSD, XSL), JSON,
+  CSV/TSV, MHT/MHTML saved pages, AbiWord (ABW, plain XML or gzip), email
+  (EML), contacts (VCF), calendar (ICS), and the 70+ reader formats of the
+  bundled CraftWorks reader.
+- **Ebooks and comics:** EPUB, MOBI/AZW, PalmDOC, CHM, LIT, CBZ.
+- **Archives:** ZIP, GZIP, BZIP2, XZ, 7z, RAR, TAR, CAB, WIM, CPIO, ARJ, LZH/LHA,
+  LZMA, PAR2, XAR, CRX, GEM, RPM, DEB-area archives, and ZIP packages (APK, AAR,
+  XPI, IPA, APPX/MSIX, NUPKG, VSIX, WHL, EGG, KRA, ORA, 3MF, USDZ).
+- **Audio and video:** MP3, WAV, FLAC, OGG/Opus, M4A, AAC, AC-3, DTS, WMA, ASF,
+  AIFF, AMR, DSF, XM/IT/S3M/MOD music modules, TAK, TTA, OptimFROG, VOC, MIDI,
+  MP4, F4V, MOV, MKV, WebM, AVI, DivX, FLV, MPEG (MPG, VOB, M2V), TS, MTS/M2TS,
+  OGM, WTV, 3GP, SWF.
+- **Fonts:** TTF, OTF, WOFF, WOFF2, TTC, EOT, PFB, PFA, PCF, FON, FNT, and AFM,
+  BDF and SFD files from their text.
+- **Programs:** Windows EXE/DLL (with machine type), EFI, MSI, SCR, OCX, DRV,
+  SYS, FON; ELF (bits, byte order, machine), AppImage, .ko and .o objects;
+  Mach-O and universal binaries, Java class (version), WebAssembly, Android DEX,
+  Lua bytecode, Python bytecode (PYC).
+- **Data and disks:** SQLite, Parquet, Avro, Arrow, Feather, HDF5, NetCDF, DBF,
+  PCAP/PCAPNG, Torrent, PEM, CRT/CER/DER/P12/PFX certificates, JKS, KeePass
+  KDBX, Access MDB/ACCDB, SQL Server MDF/LDF, SAS7BDAT, MATLAB MAT, FITS, LDIF,
+  plists, Registry hives, PDB, ISO/UDF, VHD/VHDX, VMDK, QCOW2, DMG, NRG, E01,
+  AFF.
+- **Text:** UTF-8, UTF-16 LE/BE, Windows-1252 (best guess); JSON, HTML, SVG,
+  XML, CSV/TSV (separator found from the text), shell/Python/JavaScript scripts
+  with a `#!` line, source code by name (also Pascal, Fortran, COBOL, Ada, D and
+  SystemVerilog from their text), and clear-text 3D/CAD models found by content
+  (OBJ, STL, PLY, glTF, DAE, X3D, USDA, VRML, DXF, STEP, IGES).
+
+If the name says one type and the bytes say another (for example `mystery.jpg`
+that is really a PNG), FileCraft says so in red: **Name disagrees**.
+
+A file with no known signature is still shown, with its entropy, strings, hex
+and a Base64 copy. An extension that has no byte signature (`.cbr`, `.raw`, `.kfx`) is shown as
+a guess marked **Name only**.
+
+Build 2 adds more signatures (BMP, CUR, ICNS, PCX, QOI, MNG, WMF, EMF, JPEG
+2000 codestream, GLB, X3F, RW2, WavPack, Monkey's Audio, Musepack, AU, CAF,
+RealMedia, MXF, AAC, MPEG-TS/M2TS, VirtualBox VDI, ICC profiles, Canon CR3),
+FictionBook (FB2), JSON lines, web app manifests, PostScript/EPS and more text
+and code names. `.ts` is read as TypeScript when the bytes are text and as an
+MPEG transport stream when the bytes are video.
+
+Build 3 adds byte and text detection for 134 more names, so 457 of 491 are
+checked and only 34 are name only: TGA 2.0 footer, PSB, JNG, CRW,
+NEF/ARW/PEF/3FR/DNG, EOT, PFB, PFA, PCF, FON, PYC, EFI, MSI, SCR, OCX, DRV, SYS,
+AppImage, .ko, .o, HWP, VOB, M2V, MTS, OGM, DivX, F4V, WTV, AC-3, DTS, DSF, XM,
+IT, S3M, MOD, TAK, TTA, OptimFROG, VOC, LRF, ARJ, LZH/LHA, LZMA, PAR2, XAR, CRX,
+GEM, E01, AFF, NRG, KDBX, JKS, MDB/ACCDB, MDF/LDF, SAS7BDAT, Feather, Arrow,
+NetCDF, CRT/CER/DER/P12/PFX, MAT, DWG, 3DS, Blend, FBX, LWO, USD/USDZ, 3MF,
+KRA/ORA, XPI, IPA, APPX/MSIX, NUPKG, VSIX, WHL, EGG, AAR; and from text: RSS,
+Atom, OPML, KML, GPX, NZB, XSD, XSL, flat ODF, MHT/MHTML, glTF, OBJ, STL, PLY,
+DAE, X3D, USDA, VRML, DXF, STEP, IGES, AFM, BDF, SFD, VMX, FITS, LDIF, XPM,
+XBM, HDR. Krita (KRA) and OpenRaster (ORA) open as ZIP entry lists, like 3MF.
+Name-assisted matches: ELF type 1 named `.ko` or `.o`; PE files named `.scr`,
+.ocx`, `.drv` or `.sys`; `.vob`/`.m2v`/`.mts`/`.divx`/`.lha`/`.ldf`/`.msix` on
+the right container; `.crt`/`.cer`/`.der`/`.p12`/`.pfx` on ASN.1 DER. EFI is
+found from the PE subsystem alone (10–13).
+
+Build 4 adds byte checks for 9 more names: DBF (dBASE header), WBMP (header
+and pixel size), FNT (Windows bitmap font header), Phase One IIQ (TIFF Make
+tag), plain AbiWord XML, and compressed data by name: SVGZ, compressed
+AbiWord, and R data (.rdata, .rds, .orc in gzip, XZ, bzip2 or Zstandard).
+
+Build 5 adds checks for 11 more names: Apple iWork packages found from their
+ZIP entries (Pages: Index/Document.iwa, Numbers: Index/CalculationEngine.iwa,
+Keynote: Index/Presentation.iwa or Index/Slide.iwa), iBooks (EPUB package with
+the .ibooks name), ZPAQ (7kSt or zPQ), StuffIt SIT (SIT!) and SITX (StuffIt
+header), and OpenPGP armor text (-----BEGIN PGP ...). Four checks use the name
+with the bytes: Matroska audio (.mka over an EBML Matroska header), WPS Writer
+(.wps over an OLE compound file), Sony SR2 (.sr2 over the TIFF Make tag SONY),
+and SIT when a StuffIt header has a .sit name.
+72 names are still name only: the 14 from before (com, rom, pfm, kfx, skp,
+max, c4d, raw, img, ima, vmem, hdd, toast, br), 43 added in Build 9, 7 added in
+Build 10, 7 added in Build 11 and 1 added in Build 12 (one). FileCraft has no
+byte test for these yet, so it shows them as a guess marked **Name only**.
+
+Build 8 adds 7 names from the GeeksforGeeks page [File Formats with Types and
+Extensions](https://www.geeksforgeeks.org/techtips/list-of-file-formats/):
+ASP and ASPX server pages (text with `<%` and an ASP or ASP.NET directive or
+call), BinHex (HQX, text starting with the BinHex 4.0 line), ARC archive
+(0x1A then a method byte 1–9), RealAudio (RA, `.ra` 0xFD), Sound audio (SND,
+the AU `.snd` header picked by the `.snd` name) and Stata data (DTA,
+`<stata_dta>`). 498 extensions are listed and 484 are supported.
+
+Build 9 adds 67 names from the Wikipedia page [List of file formats](https://en.wikipedia.org/wiki/List_of_file_formats):
+24 with a real check and 43 name only. New byte checks: Windows shortcut (LNK),
+DICOM medical image (DCM, `DICM` at byte 128), ESRI Shapefile (SHP, `00 00 27
+0A` and version 1000), Windows event log (EVTX, `ElfFile`), Outlook data files
+(PST and OST, `!BDN`, picked by the name), animated cursor (ANI,
+`RIFF....ACON`), SoundFont 2 bank (SF2, `RIFF....sfbk`), ICC colour profile
+(ICM, the `.icm` name over `acsp`) and BAM alignment (gzip data with a `.bam`
+name). New text checks: PuTTY private key (PPK), CUE sheet, Linux desktop entry,
+Internet shortcut (URL), RIS bibliography, Quicken QIF, OFX (SGML or XML),
+FASTA, FASTQ, Molfile (V2000), SAM, JSON-LD and JavaServer Pages (JSP, by a
+JSP directive, a `java` page directive or the `.jsp` name; ASP and ASPX now
+check JSP first). AutoHotkey, AppleScript, AutoIt, BASIC, ERB, Fortran `.for`
+and `.f77` now count as code by name. 43 more names are name only, each with
+an app and a next step: ace, alz, lz, lzo, pea, par, pkg, vpk, wad, ai, indd,
+cdr, qxd, sla, vsdx, drawio, mpp, aup3, als, flp, ptx, rpp, braw, bik, aaf, 3dm,
+3dxml, brep, amf, fcstd, catpart, dgn, dwf, abc, uasset, esp, esm, hdf, mxd,
+kdb, dib, clip, aseprite. 565 extensions are listed and 508 are supported.
+
+Build 10 adds 30 names from the Library of Congress page [Alphabetical List of
+Format Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml):
+23 with a real check and 7 name only. New byte checks: DPX film frame
+(`SDPX`/`XPDS`), E57 point cloud (`ASTM-E57` at byte 8), LAS point cloud
+(`LASF`), Universal 3D (U3D, `U3D`), WOZ disk image (`WOZ1`/`WOZ2`), Apple II
+flux image A2R (`A2R2`/`A2R3`), NSV video (`NSVf`), Shorten audio (`ajkg`), SPSS
+data SAV (`$FL2@(#)`/`$FL3@(#)`), TNEF winmail.dat (78 9F 3E 22), GeoPackage
+GPKG (SQLite with `GPKG` at byte 68), NetCDF CDF (the netCDF header with a
+`.cdf` name), VRM avatar (GLB with a `.vrm` name), Minolta MRW (TIFF Make
+MINOLTA with a `.mrw` name) and Excel XLSB (ZIP with `xl/workbook.bin`). JPX
+is an alias of JPEG 2000 (JP2) and EMLX is an alias of EML. New text checks:
+WARC (`WARC/1.0`), SAS XPORT (the SAS library header record), IFC (STEP text
+with an IFC schema or the `.ifc` name), MusicXML (`score-partwise` or
+`score-timewise` root), TTML, SMIL, MODS and MEI XML roots. 7 more names are
+name only: dtb, fla, dv, adm, mxl, musx, mif, each with an app and a next
+step. 595 extensions are listed and 531 are supported.
+
+Build 11 adds 20 names from the file-extensions.org page [System
+file](https://www.file-extensions.org/file-types/system-files): 13 with a real
+check and 7 name only. New byte checks: classic Windows event log EVT (30 00 00
+00 and `LfLe` at byte 4), Windows Prefetch PF (`SCCA` at byte 4), Windows
+minidump MDMP (`MDMP`), heap dump HDMP (the same MDMP header with the `.hdmp`
+name), kernel crash dump KDMP (`PAGEDU64`/`PAGEDUMP`), Windows Help HLP (`?_`
+03 00), macOS bill of materials BOM (`BOMStore`), Vim swap file SWP (`b0VIM`),
+Interface Builder NIB (binary plist `bplist00` with the `.nib` name), boot
+configuration BCD and NT registry hive HIV (the `regf` hive header with the
+`.bcd` or `.hiv` name), OLE type library TLB and Shell Scrap Object SHS (OLE
+compound files with those names). 7 more names are name only: nls, mui, etl,
+gadget, msc, vxd, cat, each with an app and a next step. 615 extensions are
+listed and 544 are supported.
+
+Build 12 moves to the other file-extensions.org [file-type
+lists](https://www.file-extensions.org/file-types): 40 new names (39 with a
+real check, 1 name only). New byte checks: Zeiss CZI microscopy image
+(`ZISRAWFILE`), Nikon NRW, Samsung SRW, Epson ERF and Leica RWL (TIFF RAW
+files that use the Make tag with the `.nrw`, `.srw`, `.erf` or `.rwl` name),
+AMR-WB audio (`#!AMR-WB`), Dolby Digital Plus EAC3 (the AC-3 sync word with
+the `.eac3` name), Amiga 8SVX (`FORM` + `8SVX`), RIFF MIDI RMID (`RIFF` +
+`RMID`), IVF video (`DKIF`), Unix ar archive (`!<arch>`), Android App Bundle
+AAB (ZIP with `BundleConfig.pb` and `AndroidManifest.xml`), Windows app bundle
+APPXBUNDLE (ZIP with `AppxMetadata/AppxBundleManifest.xml`), NES ROM (`NES`
+1A), Nintendo 64 ROM z64, v64 and n64 (the three byte orders), Amiga disk
+image ADF (`DOS` 00), MAME disk image CHD (`MComprHD`), compressed ISO CSO
+(`CISO` and header size 24 at byte 8) and Safari web link WEBLOC (binary plist
+with the `.webloc` name). New text checks: VobSub index IDX, EPUB package OPF
+(XML `package` with `unique-identifier` or the `idpf.org` namespace),
+FictionBook 3 FB3 (`fictionbook.org` root), CloneCD control CCD
+(`[CloneCD]`), Visio XML drawing, stencil and template VDX, VSX and VTX
+(`VisioDocument` root; the name picks the row), and Mozilla address book MAB
+(`<mdb:mork:z` header). New alias names: POTX, POTM, SLDX, SLDM and PPAM
+(PowerPoint, as PPTX), XLAM (Excel add-in, as XLSX), ACCDA (Access, as ACCDB),
+MDA and MDW (Access, as MDB), KF8 (Kindle, as MOBI) and VCARD (as VCF). One
+more name is name only: one, Microsoft OneNote, with an app and a next step.
+655 extensions are listed and 583 are supported.
+
+Build 13 adds 27 more names from the same file-extensions.org file-type lists,
+all with a real check. New byte checks: DSDIFF DSD audio DFF (`FRM8`), Amiga
+DiskMasher DMS (`DMS!`), CAPS IPF disk image (`CAPS`), Apple II 2IMG disk image
+(`2IMG`), ZX Spectrum tape TZX (`ZXTape!` 1A), Game Boy Advance ROM (Nintendo
+logo at byte 4), ESRI Shapefile SHP (00 00 27 0A and version 1000 at byte 28)
+and shape index SHX (the same header with the `.shx` name), KMZ map archive
+(ZIP with a `.kml` file), QCOW v1 disk image (`QFI FB` and version 1 at byte
+4), Windows split image SWM and ESD (the `MSWIM` header with those names),
+Outlook template OFT (OLE with Outlook streams and the `.oft` name), Visio
+stencil VSS and template VST (OLE with a `VisioDocument` stream and those
+names), and four camera RAW files that use the TIFF Make tag with the `.kdc`,
+`.dcr` (EASTMAN KODAK), `.mef` (Mamiya) or `.fff` (Hasselblad) name. New text
+checks: Alcohol disc description MDS (`MEDIA DESCRIPTOR`), ASX playlist
+(`<asx>` root), XSPF playlist (`<playlist>` root with the xspf.org namespace),
+OpenStreetMap data (`<osm>` root), setup information INF (`[Version]` first
+line and the `.inf` name), PKCS#7 bundle P7B (`BEGIN PKCS7` armor),
+certificate request CSR (`BEGIN CERTIFICATE REQUEST` armor) and OpenPGP PGP
+(PGP armor with the `.pgp` name). 682 extensions are listed and 610 are
+supported.
+
+### 2. Inspect it
+
+The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
+modified date, entropy (with a plain meaning), first bytes, SHA-256, SHA-1, MD5,
+CRC32 (each with a Copy button), and type facts: pixel size, text lines, words
+and encoding, table rows and columns, archive size and compression, binary
+machine type and so on.
+
+The **Hex & text** tab shows the raw bytes in pages of 1,024 bytes, with
+First/Back/Next/Last and "Go to offset", plus the readable strings found in the
+first 2 MB.
+
+### 3. Preview it
+
+| Kind | Preview |
+| --- | --- |
+| Picture the browser can decode | the picture, Fit or 100 % zoom, pixel size |
+| Text and code | line-numbered text, line cap 5,000; encoding picker (Auto, UTF-8, Windows-1252, ISO-8859-1, UTF-16 LE/BE) |
+| JSON | formatted view (the file does not change) |
+| CSV / TSV | table view, or the raw text |
+| HTML | the page in a sandboxed frame (scripts off), or the source |
+| Markdown | rendered page, or the source |
+| PDF | page by page with Back/Next (pdf.js) |
+| Word, ODT, RTF, EPUB, FB2, EML, VCF, ICS… | the document as clean HTML (CraftWorks reader) |
+| Excel, OpenDocument sheet… | the cells as a table |
+| PowerPoint, OpenDocument slides… | one card for each slide |
+| CBZ comic | contact sheet of the pages |
+| ZIP (and APK, JAR, XPS, KRA, ORA, 3MF, WHL…) | the entry list with sizes and dates; press a file to look inside it, or Save to keep it |
+| Sound, video | a player |
+| Font | a specimen at 20, 36 and 60 px with your own sample text |
+| Everything else | name, facts and the first 512 bytes in hex |
+
+### 4. Convert it
+
+Each conversion makes a new copy in the Downloads folder; the original file is
+never changed. The button list only shows what fits the file:
+
+- **Name:** save a copy with the right extension (`.png`, `.pdf`, `.txt`…).
+- **Picture:** PNG, JPEG or WebP. Clear parts stay clear in PNG/WebP and turn
+  white in JPEG. Long side is capped at 6,000 px.
+- **Text:** UTF-8 text (from the picked encoding); Base64 text for any file.
+- **Table:** CSV, TSV, JSON records, a small HTML table.
+- **JSON:** formatted, compact, or CSV rows (a list, or a list of objects; a
+  wrapper object with one array uses that array).
+- **HTML / Markdown:** clean HTML, plain text from HTML, Markdown to HTML.
+- **Documents:** plain text and clean HTML.
+- **Sheets:** CSV and JSON.
+- **Slides:** a text outline of every slide.
+- **PDF:** plain text of every page (first 400 pages), or one PNG per page in
+  a ZIP at 108 DPI (first 60 pages).
+- **ZIP:** every file unpacked into a fresh ZIP (new archive is deflated again).
+- **GZIP:** the file inside, under its own name.
+
+### 5. See the extension list
+
+The **Extension list** button in the top bar opens the list: 682 extensions in
+14 groups (Images, Documents, Text, Code, Ebooks & comics, Archives, Sound,
+Video, 3D & CAD, Fonts, Programs, Data, Disks, Email & contacts). The window
+has three buttons: **All**, **✓ Supported** and **— Unsupported**. Each button
+shows a card that says what the section is for:
+
+- **✓ Supported** (610): FileCraft finds the type from the file itself (bytes,
+  text, or an alias of a checked type), and a made test file of it passes in
+  the automated tests. Each row shows how FileCraft finds it and what it does
+  with the file: view → convert. 322 are found from bytes, 195 from text, 93
+  are alias names (`.jpeg`, `.docm`, `.cbr`, `.potx`…).
+- **— Unsupported** (72): name only; FileCraft has no byte check yet and marks
+  such files **Name only**. This is the to-do list: each row shows apps that
+  open the file and the next step to add a real check.
+
+Rows also show **Apps that open it** where known: 407 of 682 rows have this
+line (335 supported, 72 unsupported). Supported rows get apps from the public
+gist [Interactive Guide to File Extensions: Descriptions & Tools](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
+by madhurimarawat (159 entries; emoji and backticks removed, alias names use
+the apps of their type; `.mod`, `.json`, `.tar` and video `.ts` are left out
+because the gist rows are for other types). The 72 unsupported rows and the names
+added in Builds 8, 9, 10, 11, 12 and 13 use a short pick of apps where the gist
+has no row. The gist still lists 70 names FileCraft does not have; the 7 names from
+the GeeksforGeeks list are covered. The Wikipedia list has about 1640
+extensions: 340 were in FileCraft before Build 9, and Build 9 adds 67 of the
+missing names. The other ~1230 are niche, game-specific or ambiguous names,
+so they are not added. The Library of Congress list has 340 format groups;
+many are codecs or formats FileCraft already knows under another name
+(.wav, .tif, .jpg), Build 10 adds 30 of the useful missing names, and the
+other groups are codecs, old cameras or niche data formats. The
+file-extensions.org "System file" list has 472 extensions: 18 were in
+FileCraft, and Build 11 adds 20 of the missing names. Most of the other ~434
+are internal cache, device, font and installer files with no fixed header, or
+plain text that shares a name with another type, so they are not added. The
+other file-extensions.org file-type lists (40 pages) have 9694 distinct
+extensions: 438 were in FileCraft before Build 12, Build 12 adds 40 of the
+missing names, and Build 13 adds 27 more from across the lists (including .shp
+and .shx, which had a check already but no row). Most of the other ~9189 are
+rare, vendor or unclear names, so they are not added.
+
+Search by extension, type, MIME type, app or next step; filter by section or
+group. The same data is in `docs/EXTENSIONS.md` (grouped tables with an Apps
+column, plus the unsupported to-do table) and `docs/extensions.csv` (one row
+per extension, for spreadsheets). `node tools/check-types.js` checks every row
+again, updates the tick marks in `js/types.js` and rewrites both files.
+`npm test` runs the checker too.
+
+## Safety and limits
+
+- All work is local. Nothing is sent anywhere.
+- Hex pages are 1,024 bytes. Strings scan the first 2 MB and list up to 160.
+- Text preview stops at 5,000 lines and 200 KB per ZIP entry; the Convert tab
+  always works on the whole file.
+- ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
+  "Unpack all". A larger result stops with a clear message.
+- **Not supported:** password-protected files (ZIP entries say "locked"; Office
+  files say "Password-locked"), unpacking RAR/7z/BZIP2/XZ (they are named, not
+  opened), writing back to Office/PDF/EPUB, OCR of scanned PDFs.
+- Old binary Office formats (.doc, .xls, .ppt) give their text only, as in the
+  bundled reader.
+- Preview of HEIC, TIFF, PSD and camera RAW depends on the browser's own image
+  decoder; when the browser cannot draw it, FileCraft says so and still offers
+  the hex view and Base64 copy.
+
+## Files
+
+```
+index.html, app.css        the page and its look
+js/types.js                the extension list: name, MIME, group, how it is found, preview, convert, tick, app and next step (unsupported)
+js/identify.js             signatures, container sniffing, text and name checks
+js/hash.js                 CRC32, MD5, SHA-1/256 (Web Crypto), entropy, strings, Base64
+js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream)
+js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
+js/app.js                  screen, previews, conversions, samples, extension list, events
+js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
+js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
+test/*.test.js             39 node:test tests (identify, hash, zip, tables, types)
+tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
+docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
+docs/extensions.csv        the same list as a spreadsheet (made by the checker)
+```
+
+The bundled readers are copies from `apps/syncraft/js/vendor/` in the craft
+workspace, made by the same author. They are unchanged.
+
+## Tests and checks
+
+```
+npm test                  # 39 pass, 0 fail (includes the type checker)
+node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
+```
+
+Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
+
+- "Try sample files" makes 8 files in the page (PNG, text, CSV, JSON, a
+  mislabeled PNG named `.jpg`, DOCX, PDF, ZIP); all open, no page errors.
+- Real files uploaded: a 38 KB PDF, a PDF named `.txt`, Markdown, EPUB, GZIP,
+  a text file named `.jpg`, random `mystery-unknown.dat`, a 13 MB 3200 × 3200
+  PNG, a minimal XLSX workbook, a Windows-1252 text file and a 5 KB text file
+  dropped on the window.
+- Previews seen working: picture (with pixel size), text with line numbers,
+  CSV table, formatted JSON, Markdown rendered and source, HTML sandbox shell,
+  DOCX, XLSX table, EPUB, PDF page with drawn text, ZIP list and entry peek.
+- Conversions checked from the saved bytes: text, CSV → JSON/CSV, JSON → CSV,
+  rename (`.png`, `.pdf`, `.txt`), PNG → JPEG/WebP, DOCX → TXT/HTML, EPUB →
+  TXT, PDF → TXT and PNG ZIP, ZIP unpack, GZIP unpack, XLSX → CSV/JSON, Base64.
+- Encoding picker: Windows-1252 file shows `café` on Automatic and a
+  replacement mark when forced to UTF-8.
+- Hex pages, offset jump and strings list; remove one file, Clear all.
+- No sideways scroll at 1280 × 800 or 600 × 900.
+- Build 2, extension list: the button shows 491; the window lists 491 rows
+  in 14 groups, 323 checked and 168 name only. Search `sqlite` → 3 rows, `gif` → 1,
+  `zzzz` → "No extensions match that search", group 3D & CAD → 25 rows
+  (`.glb` checked, 24 name only); Checked filter → 323 rows, 0 name only;
+  Disks group → 7 checked and 10 name only; Escape, Close and a click on the
+  dark backdrop close it. No row overflow at 600 × 900, no page errors.
+- Build 2, name-only guesses and `.ts`: a random `plan.dwg` → "AutoCAD
+  drawing (DWG)", "Only the name says …", Name only; a random `hero.cbr` →
+  "Comic book RAR archive (CBR)", Name only; `stream.ts` with transport
+  stream bytes → MPEG transport stream; `types.ts` with text → TypeScript;
+  `photo.JPEG` with PNG bytes → Name disagrees; `poster.eps` → EPS image.
+- Build 3: badge `Build 3`; extension list shows `491 extensions · 457 checked
+  with a made test file · 34 name only`. 12 made files were given to the file
+  input in the page (made in script, not real files from other apps):
+  `paint.kra` → Krita document (ZIP package), `part.3mf` → 3MF 3D print model,
+  `setup.msi` → Windows installer (MSI), `bootx64.efi` → EFI firmware program,
+  `plan.dwg` → AutoCAD drawing (DWG), `module.pyc` → Python bytecode,
+  `page.mht` → MIME HTML web page (MHT), `doc.fodt` → Flat OpenDocument text,
+  `scene.gltf` → glTF 3D model (JSON), `cam.nef` → Nikon RAW photo,
+  `stream.mts` → AVCHD video stream (MTS), `trail.obj` → Wavefront OBJ 3D
+  model. All show "Name agrees" and the evidence line in the Overview tab.
+  Preview: `paint.kra` and `part.3mf` give the ZIP entry list; `page.mht` gives
+  text; `doc.fodt` opens in the reader (says "Empty OpenDocument" for the empty
+  made file); `scene.gltf` and `trail.obj` give the hex fallback. No page
+  errors (only a `favicon.ico` 404); no sideways scroll at 1280 × 800.
+  Screenshot `shots/filecraft-13-build3-1280.png`; `docs/types-list.png` was
+  taken again.
+- Build 4: badge `Build 4`; extension list shows `491 extensions · 466 checked
+  with a made test file · 25 name only`. 10 made files were given to the file
+  input in the page (made in script): `people.dbf` → dBASE table (DBF),
+  `pic.wbmp` → Wireless Bitmap (WBMP), `screen.fnt` → Windows bitmap font (FNT),
+  `shot.iiq` → Phase One RAW photo, `doc.abw` → AbiWord document,
+  `pic.svgz` → Compressed SVG image, `x.rds` → R data file (RDS), `x.rdata` →
+  R data file, `x.orc` → R object cache, `plain.gz` → Gzip archive. All show
+  "Name agrees" and the evidence line. No page errors (only the old
+  `favicon.ico` 404); no sideways scroll at 1280 × 800. Screenshot
+  `shots/filecraft-14-build4-1280.png`; `docs/types-list.png` was taken again.
+- Build 5: badge `Build 5`; extension list shows `491 extensions · 477 checked
+  with a made test file · 14 name only`. 11 made files were given to the file
+  input in the page (made in script; the ZIP packages were made with the app's
+  own ZIP maker): `track.mka` → Matroska audio, `report.pages` → Apple Pages
+  document (ZIP package), `budget.numbers` → Apple Numbers spreadsheet (ZIP
+  package), `talk.key` → Apple Keynote presentation (ZIP package),
+  `book.ibooks` → Apple iBooks ebook, `letter.wps` → WPS Writer document,
+  `shot.sr2` → Sony RAW photo (SR2), `backup.zpaq` → ZPAQ archive, `old.sit` →
+  StuffIt archive, `new.sitx` → StuffIt X archive, `note.gpg` → OpenPGP data
+  (GPG). All show "Name agrees" and the evidence line. No page errors except
+  one 404 in the console (the old favicon fetch); no sideways scroll at
+  1280 × 800. Screenshot `shots/filecraft-15-build5-1280.png`;
+  `docs/types-list.png` was taken again.
+- Build 6: badge `Build 6`; the Extension list window has All (491), ✓ Supported
+  (477) and — Unsupported (14) buttons. All shows both section cards and 491
+  rows; Supported shows the Supported card and 477 rows; Unsupported shows the
+  Unsupported card and 14 rows. Every unsupported row shows an app that opens
+  it and a next step (14 apps, 14 next steps). Search `sketchup` in Unsupported
+  gives 1 row (`.skp`); group Disks gives 6 rows; `zzzz` gives the empty
+  message. No sideways scroll, clipped button or row overflow at 1280 × 800 or
+  600 × 900; all local assets 200; the console has only the old `favicon.ico`
+  404 (plus a 401 from the browser extension, not the app). Screenshots
+  `shots/filecraft-16-build6-all-1280.png`,
+  `shots/filecraft-16-build6-unsupported-1280.png`,
+  `shots/filecraft-16-build6-all-600.png` and
+  `shots/filecraft-16-build6-unsupported-600.png`; `docs/types-list.png` was
+  taken again (viewed: All at 1280, Unsupported at 1280 and 600).
+- Build 7: badge `Build 7`; Extension list shows 216 "Apps that open it" lines
+  (202 in Supported, 14 in Unsupported). `.png` → Photoshop, GIMP, Figma;
+  `.jpeg` and `.tif` get the apps of their type; `.ts` TypeScript shows VS
+  Code, Angular, Deno while `.ts` video has no app line; `.mod`, `.json` and
+  `.tar` have no app line. Search `photoshop` in Supported gives 13 rows.
+  Unsupported still shows 14 apps and 14 next steps. Footer links to the gist.
+  No overflow at 1280 × 800 or 600 × 900; console only the old `favicon.ico`
+  404. Screenshots `shots/filecraft-17-build7-supported-1280.png`,
+  `shots/filecraft-17-build7-search-1280.png`,
+  `shots/filecraft-17-build7-unsupported-1280.png` and
+  `shots/filecraft-17-build7-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: Supported 1280, search 1280, Unsupported 600).
+- Build 8: badge `Build 8`; extension list shows `498 extensions · 484
+  supported · 14 unsupported`; 223 "Apps that open it" lines in All (209 in
+  Supported, 14 in Unsupported). 7 made files were given to the file input:
+  `page.asp` → Active Server Page (ASP), `site.aspx` → ASP.NET page (ASPX),
+  `old.arc` → ARC archive, `mail.hqx` → BinHex archive (HQX), `clip.ra` →
+  RealAudio, `beep.snd` → Sound audio (SND), `survey.dta` → Stata data file
+  (DTA). All show the right type and "Name agrees"; the ASP evidence reads
+  "Text with <% server code and an ASP directive or a Response/Request call".
+  Search `stata` finds `.dta`. No overflow at 1280 × 800 or 600 × 900; only
+  the old `favicon.ico` 404 in the console. Screenshots
+  `shots/filecraft-18-build8-asp-1280.png` and
+  `shots/filecraft-18-build8-all-600.png`; `docs/types-list.png` retaken
+  (viewed: ASP overview 1280, extension list 1280, All 600).
+
+- Build 9: badge `Build 9`; extension list shows `565 extensions · 508
+  supported · 57 unsupported`; 290 "Apps that open it" lines in All (233 in
+  Supported, 57 in Unsupported), 57 next steps in Unsupported. 30 made files
+  were given to the file input: 10 byte files (wink.lnk, scan.dcm, map.shp,
+  boot.evtx, mail.pst, mail.ost, cursor.ani, bank.sf2, align.bam, prof.icm)
+  and 20 text files (key.ppk, disc.cue, files.desktop, site.url, refs.ris,
+  money.qif, bank.ofx, gene.fasta, reads.fastq, water.mol, reads.sam,
+  data.jsonld, hotkeys.ahk, app.applescript, tool.au3, old.bas, page.erb,
+  site.jsp, prog.for, prog.f77). All 30 show the right type and "The name
+  agrees". Search `vpk` shows the Valve pak row with its app and next step.
+  No overflow at 1280 × 800 or 600 × 900; no console messages seen in the
+  Build 9 checks. Screenshots `shots/filecraft-19-build9-all-1280.png`,
+  `shots/filecraft-19-build9-unsupported-1280.png`,
+  `shots/filecraft-19-build9-unsupported-600.png` and
+  `shots/filecraft-19-build9-all-600.png`; `docs/types-list.png` retaken
+  (viewed: extension list 1280, Unsupported 600).
+
+- Build 10: badge `Build 10`; extension list shows `595 extensions · 531
+  supported · 64 unsupported`; 320 "Apps that open it" lines in All (256 in
+  Supported, 64 in Unsupported), 64 next steps in Unsupported. 24 made files
+  were given to the file input (frame.dpx, cloud.e57, scan.las, model.u3d,
+  game.woz, apple.a2r, stream.nsv, old.shn, survey.sav, winmail.tnef,
+  map.gpkg, data.cdf, avatar.vrm, photo.mrw, book.xlsb, image.jpx,
+  note.emlx, page.warc, lib.xpt, score.musicxml, subs.ttml, show.smil,
+  record.mods, score2.mei). All 24 show the right type and "The name
+  agrees". Search `mxl` shows the Compressed MusicXML row with its app and
+  next step. No overflow at 1280 × 800 or 600 × 900; console only the old
+  `favicon.ico` 404. Screenshots `shots/filecraft-20-build10-all-1280.png`,
+  `shots/filecraft-20-build10-unsupported-1280.png` and
+  `shots/filecraft-20-build10-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 600).
+
+- Build 11: badge `Build 11`; extension list shows `615 extensions · 544
+  supported · 71 unsupported`; 340 "Apps that open it" lines in All (269 in
+  Supported, 71 in Unsupported), 71 next steps in Unsupported. 13 made files
+  were given to the file input (boot.evt, app.pf, crash.mdmp, heap.hdmp,
+  dump.kdmp, help.hlp, bill.bom, edit.swp, view.nib, store.bcd, ntuser.hiv,
+  lib.tlb, scrap.shs). All 13 show the right type and "The name agrees".
+  Search `msc` shows the console row with its app and next step. No overflow
+  at 1280 × 800 or 600 × 900; console only the old `favicon.ico` 404.
+  Screenshots `shots/filecraft-21-build11-all-1280.png`,
+  `shots/filecraft-21-build11-unsupported-1280.png` and
+  `shots/filecraft-21-build11-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 600).
+
+- Build 12: badge `Build 12`; extension list shows `655 extensions · 583
+  supported · 72 unsupported`; 380 "Apps that open it" lines in All (308 in
+  Supported, 72 in Unsupported), 72 next steps in Unsupported. 41 made files
+  were given to the file input: 40 new supported names (for example zeiss.czi,
+  coolpix.nrw, galaxy.srw, epson.erf, leica.rwl, call.awb, movie.eac3,
+  sample.8svx, song.rmid, clip.ivf, lib.ar, app.aab, pkg.appxbundle, game.nes,
+  game.z64, game.v64, game.n64, disk.adf, disk.chd, game.cso, site.webloc,
+  subs.idx, book.opf, book.fb3, disc.ccd, draw.vdx, sten.vsx, tmpl.vtx,
+  addr.mab, deck.potx, deck.potm, slide.sldx, slide.sldm, addin.ppam,
+  book.xlam, db.accda, users.mda, users.mdw, contacts.vcard, book.kf8) and
+  notes.one. The 40 new supported names show the right type and "The name
+  agrees"; notes.one shows the OneNote row as "Only the name says ..." (Name
+  only). Search `OneNote` shows that row with its app and next step. No
+  overflow at 1280 × 800 or 600 × 900; console had no errors. Screenshots
+  `shots/filecraft-22-build12-all-1280.png`,
+  `shots/filecraft-22-build12-unsupported-1280.png` and
+  `shots/filecraft-22-build12-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 1280 and 600).
+
+- Build 13: badge `Build 13`; extension list shows `682 extensions · 610
+  supported · 72 unsupported`; 407 "Apps that open it" lines in All (335 in
+  Supported, 72 in Unsupported), 72 next steps in Unsupported. 27 made files
+  were given to the file input (track.dff, disk.dms, game.ipf, disk.2mg,
+  tape.tzx, game.gba, map.shp, map.shx, map.kmz, old.qcow, install.swm,
+  install.esd, mail.oft, draw.vss, draw.vst, kodak.kdc, kodak.dcr, mamiya.mef,
+  hassy.fff, disc.mds, list.asx, list.xspf, map.osm, setup.inf, chain.p7b,
+  req.csr, msg.pgp). All 27 show the right type and "The name agrees". No
+  overflow at 1280 × 800 or 600 × 900; console had no errors. Screenshots
+  `shots/filecraft-23-build13-all-1280.png`, `-all-600.png`,
+  `-unsupported-1280.png` and `-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 1280 and 600).
+
+Not checked: the native file-picker dialog (files were given to the input
+directly); opening `index.html` with `file://` (use the local server); other
+browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
+shared CraftWorks reader handles them, but only DOCX, XLSX and EPUB were tried);
+very large files over a few hundred MB; encrypted ZIPs and Office files. For
+Build 3, real files made by other apps (Krita, Nikon, AVCHD) were not tried, and
+the 600 × 900 layout was not checked again. For Build 8, real files from
+ASP/ASP.NET, Stata, RealPlayer, BinHex and ARC tools were not tried, and the
+app picks for the 7 added names were not checked with those apps. For
+Build 9, real files from Outlook, DICOM, Rhino, CATIA, Ableton, FL Studio,
+Audacity and other tools were not tried; the Build 9 files were made in the
+browser from the test samples, and the app picks for the 67 added names were
+not checked with those apps. For Build 10, real files from SPSS, Minolta
+cameras, QGIS, Finale, FL Studio and other tools were not tried; the Build 10
+files were made in the browser from the test samples (the XLSB file was a
+small stored ZIP), and the app picks for the 30 added names were not checked
+with those apps. For Build 11, real Windows, macOS and Vim system files were
+not tried; the Build 11 files were made in the browser from the test samples,
+and the app picks for the 20 added names were not checked with those apps. For
+Build 12, real camera RAW files, game ROMs, Amiga and MAME disk images, OneNote
+files and files from Visio or Thunderbird were not tried; the Build 12 files
+were made in the browser from the test samples, and the app picks for the 40
+added names were not checked with those apps. For Build 13, real Kodak,
+Mamiya and Hasselblad RAW files, game ROMs, Amiga/Apple II/ZX Spectrum disk
+images, Outlook templates, Visio stencils and Shapefiles were not tried; the
+Build 13 files were made in the browser from the test samples, and the app
+picks for the 27 added names were not checked with those apps.
+
+## Credits
+
+- `js/vendor/craftworks-import.js` — CraftWorks Standalone File Readers v1.9
+  (MIT), by the author of this workspace. Unchanged copy.
+- Apps that open each type (supported rows): the public gist [Interactive
+  Guide to File Extensions: Descriptions & Tools](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
+  by madhurimarawat. Data only; cleaned (no emoji, no backticks).
+- 7 added names and their descriptions (ASP, ASPX, ARC, HQX, RA, SND, DTA): the
+  GeeksforGeeks page [File Formats with Types and
+  Extensions](https://www.geeksforgeeks.org/techtips/list-of-file-formats/).
+  The signatures were checked with `file(1)` in this workspace.
+- 67 added names and their short notes (Build 9): the Wikipedia page [List of
+  file formats](https://en.wikipedia.org/wiki/List_of_file_formats). The
+  signatures for LNK, DCM, SHP, EVTX, PST/OST, ANI, SF2, ICM and BAM were
+  checked with `file(1)` in this workspace.
+- 30 added names and their short notes (Build 10): the Library of Congress
+  page [Alphabetical List of Format Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml).
+  The signatures for DPX, LAS, U3D, NSV, SAV and TNEF were checked with
+  `file(1)` in this workspace.
+- 20 added names and their short descriptions (Build 11): the file-extensions.org
+  page [System file](https://www.file-extensions.org/file-types/system-files).
+  The signatures for PF, MDMP, KDMP, BOM, SWP, regf, bplist and OLE were
+  checked with `file(1)` in this workspace.
+- 40 added names and their short descriptions (Build 12): the file-extensions.org
+  [file-type lists](https://www.file-extensions.org/file-types). The signatures
+  for 8SVX, RMID, IVF, NES, ADF, CHD, AAB, APPXBUNDLE and MAB, and the text
+  headers for CCD, IDX and ar, were checked with `file(1)` in this workspace.
+- 27 added names and their short descriptions (Build 13): the same
+  file-extensions.org [file-type lists](https://www.file-extensions.org/file-types).
+  The signatures for DSDIFF, DMS, 2IMG, TZX, GBA, QCOW v1, WIM and Shapefile
+  were checked with `file(1)` in this workspace.
+- `js/vendor/pdf.min.js`, `js/vendor/pdf.worker.min.js` — pdf.js
+  (Apache-2.0), Mozilla Foundation. Unchanged copy.
+- Everything else in this folder is new for FileCraft.
