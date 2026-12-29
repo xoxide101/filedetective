@@ -22,11 +22,15 @@ computer.
   checksums.
 - **Preview common files.** Images, PDF (with page controls), plain text,
   CSV and JSON tables, audio, video, DOCX, XLSX, EPUB, ZIP lists and more.
-  Inside a ZIP, images, text and **PDF** open in place, with **Save file** for
-  the entry you are looking at, and **Unpack all files** makes a new ZIP.
+  **HTML pages** show as the page itself in a sandboxed frame (its own
+  styles kept, scripts and forms off), plus a Clean view and the source.
+  Inside a ZIP, images, text, **HTML pages** and **PDF** open in place, with
+  **Save file** for the entry you are looking at, and **Unpack all files**
+  makes a new ZIP.
 - **Read the hex and the text.** A hex view and a strings view with encodings.
 - **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
-  tables to CSV, and unpack ZIP archives. The original file is never changed.
+  tables to CSV, HTML pages to a safe page that keeps its styles, and unpack
+  ZIP archives. The original file is never changed.
 - **See the whole extension list.** 682 extensions in 14 groups, with
   **All / ✓ Supported / — Unsupported** filters and search by extension, type,
   MIME type, app or next step.

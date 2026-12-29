@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 15;
+  const BUILD = 16;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -384,7 +384,8 @@
         add('JSON', 'json-csv', 'CSV table from JSON (.csv)', 'A list of objects or lists becomes rows.');
       }
       if (v.ext === 'html') {
-        add('Page', 'html-clean', 'Clean HTML (.html)', 'Scripts, forms and other unsafe tags are removed.');
+        add('Page', 'html-safe', 'Web page with styles (.html)', 'The page as it looks: styles kept, scripts and forms removed.');
+        add('Page', 'html-clean', 'Clean HTML (.html)', 'Scripts, styles, forms and other unsafe tags are removed.');
         add('Page', 'html-txt', 'Plain text from HTML (.txt)', 'Only the words, no tags.');
       }
       if (v.ext === 'md') add('Page', 'md-html', 'HTML page (.html)', 'Markdown turned into a clean web page.');
@@ -504,10 +505,31 @@
     }
     return '<div class="fc-card fc-msg"><strong>No picture view for this type.</strong> FileCraft still names it, fingerprints it and reads its bytes. Here are the first 512 bytes; the <em>Hex &amp; text</em> tab has all of them.<pre class="fc-hex" style="margin-top:12px">' + hx + '</pre></div>';
   }
+  /* Safe, styled copy of an HTML page: styles stay, active content goes. */
+  function safePageHTML(text) {
+    const doc = new DOMParser().parseFromString(String(text || ''), 'text/html');
+    doc.querySelectorAll('script, iframe, frame, frameset, object, embed, applet, base').forEach((n) => n.remove());
+    doc.querySelectorAll('meta[http-equiv]').forEach((n) => { if (/refresh/i.test(n.getAttribute('http-equiv') || '')) n.remove(); });
+    doc.querySelectorAll('link').forEach((n) => {
+      const href = (n.getAttribute('href') || '').trim();
+      const rel = (n.getAttribute('rel') || '').toLowerCase();
+      if (!/^https?:\/\//i.test(href) || !/(^|\s)stylesheet(\s|$)/i.test(rel)) n.remove();
+    });
+    doc.querySelectorAll('form').forEach((f) => f.replaceWith(...f.childNodes));
+    const BAD_ATTR = new Set(['action', 'formaction', 'formmethod', 'formtarget', 'form', 'ping', 'target']);
+    for (const el of doc.querySelectorAll('*')) {
+      for (const at of [...el.attributes]) {
+        const nm = at.name.toLowerCase();
+        if (nm.startsWith('on') || BAD_ATTR.has(nm)) el.removeAttribute(at.name);
+        else if ((nm === 'href' || nm === 'src' || nm === 'xlink:href' || nm === 'srcset' || nm === 'data') && /^\s*(javascript:|vbscript:|data:text\/html)/i.test(at.value)) el.removeAttribute(at.name);
+      }
+    }
+    return '<!doctype html>\n' + doc.documentElement.outerHTML;
+  }
   function textModes(entry) {
     const ext = entry.verdict.ext;
     if (ext === 'csv' || ext === 'tsv') return [['table', 'Table'], ['text', 'Text']];
-    if (ext === 'html') return [['page', 'Page'], ['text', 'Source']];
+    if (ext === 'html') return [['page', 'Page'], ['clean', 'Clean'], ['text', 'Source']];
     if (ext === 'md') return [['render', 'Rendered'], ['text', 'Source']];
     return [];
   }
@@ -592,14 +614,22 @@
     const d = decodeText(entry, state.enc[entry.id] || 'auto');
     const text = d.text;
     body.innerHTML = '';
-    if (v.ext === 'html' && mode === 'page') {
-      const inner = Doc.cleanHtml(text);
-      const page = '<!doctype html><html><head><meta charset="utf-8"><style>body{font:15px/1.5 system-ui,sans-serif;padding:16px;color:#1b2430;background:#fff;margin:0}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 6px}</style></head><body>' + inner + '</body></html>';
+    if (v.ext === 'html' && (mode === 'page' || mode === 'clean')) {
+      const clean = mode === 'clean';
+      const info = document.createElement('p');
+      info.className = 'fc-note';
+      info.textContent = clean
+        ? 'Clean preview: only the words, headings, lists, tables and links of the page. Styles, scripts and forms are removed.'
+        : 'Page preview: the page shows with its own styles. Scripts, forms and pop-ups are off. Pictures and style sheets that point to the web load from the web.';
       const frame = document.createElement('iframe');
       frame.className = 'fc-frame';
       frame.setAttribute('sandbox', '');
-      frame.setAttribute('title', 'Web page preview (scripts are off)');
-      frame.srcdoc = page;
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.setAttribute('title', clean ? 'Clean page preview (no styles or scripts)' : 'Web page preview (scripts are off)');
+      frame.srcdoc = clean
+        ? '<!doctype html><html><head><meta charset="utf-8"><style>body{font:15px/1.5 system-ui,sans-serif;padding:16px;color:#1b2430;background:#fff;margin:0}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3px 6px}</style></head><body>' + Doc.cleanHtml(text) + '</body></html>'
+        : safePageHTML(text);
+      body.appendChild(info);
       body.appendChild(frame);
       return;
     }
@@ -840,7 +870,14 @@
         pre.innerHTML = hx;
         return pre;
       };
-      if (v.mime === 'application/pdf' || v.ext === 'pdf') {
+      if (v.ext === 'html' || v.mime === 'text/html') {
+        const dt = Identify.detectText(data);
+        const pageText = decodeWith(dt ? dt.enc : 'utf-8', data);
+        const info = document.createElement('p'); info.className = 'fc-note';
+        info.textContent = 'Page preview: the page shows with its own styles. Scripts and forms are off.';
+        const frame = document.createElement('iframe'); frame.className = 'fc-frame'; frame.setAttribute('sandbox', ''); frame.setAttribute('referrerpolicy', 'no-referrer'); frame.setAttribute('title', 'Web page preview (scripts are off)'); frame.srcdoc = safePageHTML(pageText);
+        pad.appendChild(info); pad.appendChild(frame);
+      } else if (v.mime === 'application/pdf' || v.ext === 'pdf') {
         pad.innerHTML = '<div class="fc-pv-bar"><button class="btn sm" disabled>◀ Back</button><span class="fc-pv-page">Loading PDF…</span><button class="btn sm" disabled>Next ▶</button></div><div class="fc-zpdf"></div>';
         const note = pad.querySelector('.fc-pv-page'), btns = pad.querySelectorAll('.fc-pv-bar .btn'), holder = pad.querySelector('.fc-zpdf');
         const prevB = btns[0], nextB = btns[1];
@@ -996,6 +1033,7 @@
       case 'json-pretty': { let data; try { data = JSON.parse(d().text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); } return { name: base + '.json', text: JSON.stringify(data, null, 2) + '\n', mime: 'application/json' }; }
       case 'json-min': { let data; try { data = JSON.parse(d().text); } catch (e) { throw new Error('This is not valid JSON: ' + e.message); } return { name: base + '.json', text: JSON.stringify(data), mime: 'application/json' }; }
       case 'json-csv': { const r = Tables.jsonToRows(d().text); if (r.error) throw new Error(r.error); return { name: base + '.csv', text: Tables.toCSV(r.rows), mime: 'text/csv;charset=utf-8' }; }
+      case 'html-safe': return { name: base + '-safe.html', text: safePageHTML(d().text), mime: 'text/html;charset=utf-8' };
       case 'html-clean': { const inner = Doc.cleanHtml(d().text); return { name: base + '.html', text: pageWrap('Clean page', inner), mime: 'text/html;charset=utf-8' }; }
       case 'html-txt': return { name: base + '.txt', text: docTextFromHtml(d().text) + '\n', mime: 'text/plain;charset=utf-8' };
       case 'md-html': { const html = Doc.cleanHtml(Doc.mdToHtml(d().text)); return { name: base + '.html', text: pageWrap('Page', html), mime: 'text/html;charset=utf-8' }; }

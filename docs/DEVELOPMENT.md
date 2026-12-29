@@ -11,7 +11,7 @@ and a hex view, and converts it to a copy that is easy to use.
 No account, no server, no upload. Every file stays in the browser on this
 computer.
 
-**Build 15** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 16** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -239,6 +239,27 @@ page drawing; the JPG peek shows the 2625 × 3375 image; **Save file** gives a
 byte-identical PDF and JPG; "Unpack all files" gives a ZIP with both files
 byte-identical. 682 extensions are listed and 610 are supported.
 
+Build 16 makes the HTML page preview look like the real page. Before, the
+"Page" view ran the page through the clean-HTML filter, so its styles were
+lost and it looked like plain text. Now **Page** shows the page in a sandboxed
+frame with its own `<style>` blocks and inline styles kept, and pictures in
+the file (for example data-URI images) show too. Scripts, iframes, forms,
+meta-refresh, event handlers and `javascript:` links are removed before the
+frame gets the page, and the frame has `sandbox=""`, so scripts cannot run and
+forms cannot send. A style sheet or picture that points to the web loads from
+the web (the note above the frame says so). The preview has three modes:
+**Page** (styled), **Clean** (the old clean view: words, headings, lists,
+tables and links only) and **Source**. The Convert tab has a new **Web page
+with styles (.html)** copy (`name-safe.html`): same safe page, saved so you can
+keep it. An HTML file inside a ZIP also shows as a page in the ZIP viewer,
+next to **Save file**. Checked with a made page (`bakery.html`, 3.1 KB, with
+an inline style block, a data-URI SVG picture, a form and a script that would
+change the heading): the Page view shows the orange header, the two-column
+hero, the bread picture and the table, and the heading stays "Sunny Bakery"
+(the script did not run); Clean shows the plain page; the saved
+`bakery-safe.html` has the styles and the input but no `<script>`, `<form>`,
+`action` or event handler. 682 extensions are listed and 610 are supported.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -259,14 +280,14 @@ first 2 MB.
 | Text and code | line-numbered text, line cap 5,000; encoding picker (Auto, UTF-8, Windows-1252, ISO-8859-1, UTF-16 LE/BE) |
 | JSON | formatted view (the file does not change) |
 | CSV / TSV | table view, or the raw text |
-| HTML | the page in a sandboxed frame (scripts off), or the source |
+| HTML | the page as it looks in a sandboxed frame (own styles kept, scripts and forms off), the clean page (no styles), or the source |
 | Markdown | rendered page, or the source |
 | PDF | page by page with Back/Next (pdf.js) |
 | Word, ODT, RTF, EPUB, FB2, EML, VCF, ICS… | the document as clean HTML (CraftWorks reader) |
 | Excel, OpenDocument sheet… | the cells as a table |
 | PowerPoint, OpenDocument slides… | one card for each slide |
 | CBZ comic | contact sheet of the pages |
-| ZIP (and APK, JAR, XPS, KRA, ORA, 3MF, WHL…) | the entry list with sizes and dates; press a file to look inside it, or Save to keep it |
+| ZIP (and APK, JAR, XPS, KRA, ORA, 3MF, WHL…) | the entry list with sizes and dates; press a file to look inside it (pictures, text, HTML pages and PDF show in place), or Save to keep it |
 | Sound, video | a player |
 | Font | a specimen at 20, 36 and 60 px with your own sample text |
 | Everything else | name, facts and the first 512 bytes in hex |
@@ -283,7 +304,8 @@ never changed. The button list only shows what fits the file:
 - **Table:** CSV, TSV, JSON records, a small HTML table.
 - **JSON:** formatted, compact, or CSV rows (a list, or a list of objects; a
   wrapper object with one array uses that array).
-- **HTML / Markdown:** clean HTML, plain text from HTML, Markdown to HTML.
+- **HTML:** the page with its styles and no scripts or forms, clean HTML, plain
+text from HTML. **Markdown:** HTML page.
 - **Documents:** plain text and clean HTML.
 - **Sheets:** CSV and JSON.
 - **Slides:** a text outline of every slide.
@@ -582,6 +604,18 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
   shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
+- Build 16 (made page `bakery.html`): badge `Build 16`; Overview shows the
+  file facts; Preview has Page / Clean / Source; Page renders the styled page
+  in a 518 px sandboxed frame (orange header, hero grid, data-URI picture,
+  table; script did not run); Clean has no page styles; Convert -> "Web page
+  with styles (.html)" saves `bakery-safe.html` (no `<script>`, `<form>`,
+  `action` or event handler; styles and the input kept). A ZIP holding the
+  same page (`pagepack.zip`): press the entry -> page preview in the ZIP
+  viewer with `Save file` + `Close`. No console errors. Screenshots
+  `shots/filecraft-27-build16-html-page-1280.png`,
+  `shots/filecraft-27-build16-html-clean-1280.png` and
+  `shots/filecraft-27-build16-zip-html-page-1280.png` (viewed).
+
 - Build 13: badge `Build 13`; extension list shows `682 extensions · 610
   supported · 72 unsupported`; 407 "Apps that open it" lines in All (335 in
   Supported, 72 in Unsupported), 72 next steps in Unsupported. 27 made files
@@ -645,7 +679,9 @@ added names were not checked with those apps. For Build 13, real Kodak,
 Mamiya and Hasselblad RAW files, game ROMs, Amiga/Apple II/ZX Spectrum disk
 images, Outlook templates, Visio stencils and Shapefiles were not tried; the
 Build 13 files were made in the browser from the test samples, and the app
-picks for the 27 added names were not checked with those apps.
+picks for the 27 added names were not checked with those apps. For Build 16,
+only made HTML pages were tried; HTML pages that get styles or pictures from
+the web were not tried, and real pages saved from browsers were not tried.
 
 ## Credits
 

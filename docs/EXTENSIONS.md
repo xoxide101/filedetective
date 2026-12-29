@@ -353,7 +353,7 @@ These extensions have no byte test yet. FileCraft knows the name only and marks 
 | `.bib` | BibTeX bibliography | Text | Text | Text | — | ✓ |
 | `.csv` | CSV table | Text | Table | CSV · TSV · JSON · HTML | Pandas, Excel, CSVKit, OpenRefine | ✓ |
 | `.tsv` | TSV table | Text | Table | CSV · TSV · JSON · HTML | Pandas, Excel, Notepad++ | ✓ |
-| `.html` | HTML page | Text | HTML page | Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
+| `.html` | HTML page | Text | HTML page | Page · Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
 | `.xml` | XML data | Text | Text | Text | Notepad++, XML Notepad | ✓ |
 | `.json` | JSON data | Text | JSON | Pretty · Compact · CSV | — | ✓ |
 | `.jsonl` | JSON lines | Text | Text | Text | — | ✓ |
@@ -385,8 +385,8 @@ These extensions have no byte test yet. FileCraft knows the name only and marks 
 | `.conf` | Configuration file | Alias (.ini) | Text | Text | Vim, Nano, VS Code | ✓ |
 | `.cfg` | Configuration file | Alias (.ini) | Text | Text | Any text editor | ✓ |
 | `.tab` | TSV table | Alias (.tsv) | Table | CSV · TSV · JSON · HTML | Pandas, Excel, Notepad++ | ✓ |
-| `.htm` | HTML page | Alias (.html) | HTML page | Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
-| `.xhtml` | XHTML page | Alias (.html) | HTML page | Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
+| `.htm` | HTML page | Alias (.html) | HTML page | Page · Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
+| `.xhtml` | XHTML page | Alias (.html) | HTML page | Page · Clean HTML · Text | VS Code, Chrome DevTools | ✓ |
 | `.rss` | RSS feed (XML) | Text | Text | Text | — | ✓ |
 | `.atom` | Atom feed (XML) | Text | Text | Text | — | ✓ |
 | `.opml` | OPML outline (XML) | Text | Text | Text | — | ✓ |
