@@ -578,7 +578,9 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
   files, byte-identical after unzip. No console errors. Screenshots
   `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
-  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed).
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed). The same ZIP
+  on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
+  shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
 - Build 13: badge `Build 13`; extension list shows `682 extensions · 610
   supported · 72 unsupported`; 407 "Apps that open it" lines in All (335 in
@@ -613,7 +615,9 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
   files, byte-identical after unzip. No console errors. Screenshots
   `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
-  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed).
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed). The same ZIP
+  on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
+  shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
