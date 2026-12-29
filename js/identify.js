@@ -1147,7 +1147,9 @@
     if (t.startsWith('#!')) {
       const line = t.split(/\r?\n/, 1)[0].toLowerCase();
       const lang = /python/.test(line) ? ['py', 'Python script'] : /node|deno|bun/.test(line) ? ['js', 'Node.js script'] : /ruby/.test(line) ? ['rb', 'Ruby script'] : /perl/.test(line) ? ['pl', 'Perl script'] : /php/.test(line) ? ['php', 'PHP script'] : /lua/.test(line) ? ['lua', 'Lua script'] : /(ba|z|k)?sh\b/.test(line) ? ['sh', 'Shell script'] : ['', 'Script'];
-      return { ext: lang[0] || (TEXT_EXTS.has(canonExt(nameExt)) ? canonExt(nameExt) : 'sh'), mime: 'text/x-script', kind: 'code', family: lang[1], desc: lang[1] + ' with a #! line', evidence: 'Shebang line "' + esc(line.slice(0, 60)) + '" at byte 0', via: 'content', confidence: 'certain' };
+      const shellName = ['sh', 'bash', 'zsh', 'ksh', 'fish'].includes(canonExt(nameExt)) ? canonExt(nameExt) : '';
+      const langExt = lang[0] === 'sh' && shellName ? shellName : (lang[0] || (TEXT_EXTS.has(canonExt(nameExt)) ? canonExt(nameExt) : 'sh'));
+      return { ext: langExt, mime: 'text/x-script', kind: 'code', family: lang[1], desc: lang[1] + ' with a #! line', evidence: 'Shebang line "' + esc(line.slice(0, 60)) + '" at byte 0', via: 'content', confidence: 'certain' };
     }
     // Name extension: structured text and code
     const ne = canonExt(nameExt);
@@ -1236,23 +1238,41 @@
   /* ---------- name check ---------- */
   /* Generic extensions that say nothing about the type. */
   const GENERIC_EXTS = new Set(['bin', 'dat', 'raw', 'tmp', 'temp', 'dmp', 'dump', 'img', 'ole', 'riff', 'iff', 'out', 'bak', 'file', 'part', 'crdownload', 'download']);
+  /* Text names that do not claim one strict format: any readable text may use them. */
+  const GENERIC_TEXT_EXTS = new Set(['txt', 'text', 'log', 'nfo', 'readme', 'md', 'markdown', 'rst', 'adoc', 'org', 'tex', 'bib']);
+  /* Formats that are stored inside XML: an .xml name fits them. */
+  const XML_FORMATS = new Set(['rss', 'atom', 'ofx', 'opml', 'kml', 'gpx', 'osm', 'xspf', 'nzb', 'fb2', 'fb3', 'abw', 'dae', 'x3d', 'xsd', 'xsl', 'fodt', 'fods', 'fodp', 'musicxml', 'ttml', 'smil', 'mods', 'mei', 'opf', 'vdx', 'vsx', 'vtx', 'svg']);
+  function isKnownExt(ne) {
+    if (TEXT_EXTS.has(ne) || BINARY_KNOWN.has(ne)) return true;
+    const cat = getCatalog();
+    return !!(cat && cat.byExt && cat.byExt[ne]);
+  }
+  /* A catalog alias name, mapped to the type it is another name for. */
+  function nameAliasTarget(ne) {
+    const cat = getCatalog();
+    const t = cat && cat.byExt && cat.byExt[ne];
+    if (t && t.how === 'alias' && t.aliasOf) return canonExt(t.aliasOf);
+    return null;
+  }
   function matchesName(v, nameExt) {
     const ne = canonExt(nameExt);
     if (!ne) return null;
     if (GENERIC_EXTS.has(ne)) return null;
     const de = canonExt(v.ext);
+    if (de && ne === de) return true;
+    if (de && nameAliasTarget(ne) === de) return true;
+    if (de && ne === 'xml' && XML_FORMATS.has(de)) return true;
     const textish = v.kind === 'text' || v.kind === 'code' || v.kind === 'mail';
     if (textish) {
-      if (TEXT_EXTS.has(ne) || ne === de) return true;
-      if (BINARY_KNOWN.has(ne)) return false;
+      if (GENERIC_TEXT_EXTS.has(ne)) return true;
+      if (isKnownExt(ne)) return false;
       return null;
     }
-    if (de && ne === de) return true;
     // same family groups
     const groups = [['zip', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'cbz', 'jar', 'apk', 'xps'], ['doc', 'xls', 'ppt', 'msg', 'ole', 'vsd', 'pub']];
-    for (const g of groups) if (g.includes(de) && g.includes(ne)) return de === ne || de === 'zip' || de === 'ole' ? de === ne : false;
-    // a binary type named with a text extension, or with another known binary extension
-    if (BINARY_KNOWN.has(ne) || TEXT_EXTS.has(ne)) return false;
+    for (const g of groups) if (g.includes(de) && g.includes(ne)) return false;
+    // another known type with a different name: the name is wrong
+    if (isKnownExt(ne)) return false;
     return null;
   }
 

@@ -11,7 +11,7 @@ and a hex view, and converts it to a copy that is easy to use.
 No account, no server, no upload. Every file stays in the browser on this
 computer.
 
-**Build 16** · 39 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 17** · 40 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -259,6 +259,22 @@ hero, the bread picture and the table, and the heading stays "Sunny Bakery"
 (the script did not run); Clean shows the plain page; the saved
 `bakery-safe.html` has the styles and the input but no `<script>`, `<form>`,
 `action` or event handler. 682 extensions are listed and 610 are supported.
+
+Build 17 makes the wrong-name callout work for every listed format. Before,
+the check used two fixed lists of extensions, so some names fell through with
+"gives no clue" (for example an RSS feed named `.rss`, or JSON bytes named
+`.html` said "the name agrees" because both were "text"). Now the check uses
+the whole catalog: when the bytes prove one type and the name is another known
+type, the file is marked **mislabeled** (and an alias name such as `.asc` or
+`.emlx` still fits its type, and XML formats still accept `.xml`). The verdict
+now also names the right extension ("Use the .png name."), the case list
+shows **mislabeled** in red, the Overview name check says which extension the
+bytes point to, and the verdict bar has a **Save as .png** button that saves a
+copy with the right extension (the same copy as Convert -> "Save with the
+right name"). `npm test` adds a test that gives PNG bytes every one of the 682
+catalog names and asserts the wrong ones are flagged (all but `.png`, `.apng`
+and the generic names `.bin`, `.dat` and so on, which stay "gives no clue").
+682 extensions are listed and 610 are supported.
 
 ### 2. Inspect it
 
@@ -604,6 +620,24 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
   shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
+- Build 17 (made files): badge `Build 17`; `mystery.jpg` (PNG bytes) -> verdict
+  "The bytes say PNG image … the file is mislabeled. Use the .png name.",
+  `Name disagrees` pill, `Save as .png` button, Overview name check "Does not
+  agree with the bytes — the bytes say .png"; press `Save as .png` -> toast
+  `Saved mystery.png`, download byte-identical to the source (73 bytes).
+  `data.html` (JSON bytes) -> JSON data, `.json`; `table.json` (CSV bytes) ->
+  CSV table, `.csv`; `page.png` (HTML bytes) -> HTML page, `.html`; each shows
+  **mislabeled** in the case list and the matching `Save as .ext` button, and
+  `data.html` Convert tab lists "Save with the right name (.json)". `run.bash`
+  with `#!/bin/bash` -> Shell script, "The name agrees (.bash)". No console
+  errors. Screenshot `shots/filecraft-28-build17-mislabeled-1280.png` (viewed).
+  A script also ran 13,982 sample/name pairs (each of the made test files
+  against 23 wrong names): every pair that names another proven type is
+  flagged, except ZIP containers named `.zip`, gzip data named `.gz`, PE
+  programs named `.exe`, SQLite data named `.sqlite`, XML formats named
+  `.xml`, text named with a generic text name (`.txt`, `.md`, `.csv`, `.py`
+  and so on by name) and alias names.
+
 - Build 16 (made page `bakery.html`): badge `Build 16`; Overview shows the
   file facts; Preview has Page / Clean / Source; Page renders the styled page
   in a 518 px sandboxed frame (orange header, hero grid, data-URI picture,
@@ -681,7 +715,10 @@ images, Outlook templates, Visio stencils and Shapefiles were not tried; the
 Build 13 files were made in the browser from the test samples, and the app
 picks for the 27 added names were not checked with those apps. For Build 16,
 only made HTML pages were tried; HTML pages that get styles or pictures from
-the web were not tried, and real pages saved from browsers were not tried.
+the web were not tried, and real pages saved from browsers were not tried. For
+Build 17, the wrong-name check was tried with made samples for every catalog
+name and 13,982 sample/name pairs; real files renamed to a wrong type in
+other apps were not tried.
 
 ## Credits
 

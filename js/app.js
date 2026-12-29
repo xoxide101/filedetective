@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 16;
+  const BUILD = 17;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -185,7 +185,7 @@
     }
     const say = 'The bytes say ' + v.family + ' (' + v.mime + ').';
     if (v.nameMatches === true) return say + ' The name agrees (.' + ne + ').';
-    if (v.nameMatches === false) return say + ' The name ends in .' + ne + ', so the name is wrong: the file is mislabeled.';
+    if (v.nameMatches === false) return say + ' The name ends in .' + ne + ', so the name is wrong: the file is mislabeled.' + (v.ext ? ' Use the .' + v.ext + ' name.' : '');
     if (ne) return say + ' The name ends in .' + ne + ', which gives no clue.';
     return say + ' The name has no extension.';
   }
@@ -194,13 +194,14 @@
     const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
     const pill = v.nameMatches === true ? ['ok', 'Name agrees'] : v.nameMatches === false ? ['bad', 'Name disagrees'] : ['dim', v.nameExt ? 'Name gives no clue' : 'No extension'];
     const guess = v.confidence === 'guess' ? '<span class="fc-pill warn" title="Only the file name suggests this type">Name only</span>' : '';
+    const fixBtn = v.mismatch && v.ext ? '<button class="btn sm" data-action="convert" data-conv="rename" title="Save a copy with the right extension">Save as .' + esc(v.ext) + '</button>' : '';
     return '<span class="fc-chip" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
       '<div class="fc-vtext">' +
       '<h2 title="' + esc(entry.name) + '">' + esc(entry.name) + '</h2>' +
       '<p class="fc-vline"><strong>' + esc(v.family) + '</strong> · ' + esc(v.mime) + ' · ' + Hash.size(entry.size) + '</p>' +
       '<p class="fc-say' + (v.mismatch ? ' bad' : '') + '">' + esc(verdictSentence(v)) + '</p>' +
       '</div>' +
-      '<div class="fc-vflags"><span class="fc-pill ' + pill[0] + '">' + pill[1] + '</span>' + guess + '</div>';
+      '<div class="fc-vflags"><span class="fc-pill ' + pill[0] + '">' + pill[1] + '</span>' + guess + fixBtn + '</div>';
   }
 
   /* ---------- sidebar ---------- */
@@ -216,7 +217,7 @@
         '<button class="fc-item-main" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
         '<span class="fc-chip sm" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
-        '<span class="fc-item-meta">' + esc(v.family) + ' · ' + Hash.size(e.size) + '</span></span>' +
+        '<span class="fc-item-meta">' + (v.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(v.family) + ' · ' + Hash.size(e.size) + '</span></span>' +
         '</button>' +
         '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button>' +
         '</li>';
@@ -232,7 +233,7 @@
   }
   function nameCheckText(v) {
     if (v.nameMatches === true) return 'Agrees with the bytes';
-    if (v.nameMatches === false) return 'Does not agree with the bytes';
+    if (v.nameMatches === false) return 'Does not agree with the bytes' + (v.ext ? ' — the bytes say .' + v.ext : '');
     return v.nameExt ? 'Extension gives no clue' : 'No extension in the name';
   }
   function firstHex(b, n) {

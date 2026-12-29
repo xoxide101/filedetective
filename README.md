@@ -19,7 +19,9 @@ computer.
   when a file lies about its name (for example a PNG named `.jpg`).
 - **Explain the result.** Each file gets a short verdict, the evidence, the
   MIME type, size, dates, entropy, first bytes and the SHA-256, SHA-1 and MD5
-  checksums.
+  checksums. When the bytes prove a different type than the name, the file is
+  marked **mislabeled**, the verdict names the right extension, and a
+  **Save as .png** button (for example) saves a copy with the right name.
 - **Preview common files.** Images, PDF (with page controls), plain text,
   CSV and JSON tables, audio, video, DOCX, XLSX, EPUB, ZIP lists and more.
   **HTML pages** show as the page itself in a sandboxed frame (its own

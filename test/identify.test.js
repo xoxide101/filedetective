@@ -247,6 +247,39 @@ test('name mismatch and name checks', () => {
   assert.equal(empty.kind, 'other');
 });
 
+test('wrong-name check works for every known format', () => {
+  const T = require('../js/types.js');
+  const png = B('\x89PNG\r\n\x1a\n', new Array(30).fill(0));
+  const generic = new Set(['bin', 'dat', 'raw', 'tmp', 'temp', 'dmp', 'dump', 'img', 'ole', 'riff', 'iff', 'out', 'bak', 'file', 'part', 'crdownload', 'download']);
+  let flagged = 0;
+  for (const t of T.types) {
+    const v = I.identify(png, 'mystery.' + t.ext);
+    if (t.ext === 'png' || t.ext === 'apng') { assert.equal(v.mismatch, false, t.ext); continue; }
+    if (generic.has(t.ext)) { assert.equal(v.nameMatches, null, t.ext); continue; }
+    assert.equal(v.mismatch, true, 'a PNG named .' + t.ext + ' must be flagged');
+    flagged++;
+  }
+  assert.ok(flagged > 600);
+  // text formats that prove another type
+  const html = '<!DOCTYPE html><html><body><h1>Hi</h1></body></html>';
+  assert.equal(I.identify(B(html), 'page.json').mismatch, true);
+  assert.equal(I.identify(B('{"a":1}'), 'page.html').mismatch, true);
+  assert.equal(I.identify(B('a,b\n1,2\n'), 'page.html').mismatch, true);
+  assert.equal(I.identify(B('just words with no markup at all\n'), 'page.html').mismatch, true);
+  assert.equal(I.identify(B(html), 'page.md').mismatch, false);
+  // XML formats accept the .xml name
+  assert.equal(I.identify(B('<rss version="2.0"><channel><title>x</title></channel></rss>'), 'feed.xml').mismatch, false);
+  assert.equal(I.identify(B('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'), 'pic.xml').mismatch, false);
+  // a shell script keeps its shell name with a shebang
+  for (const ext of ['sh', 'bash', 'zsh', 'fish']) {
+    const v = I.identify(B('#!/bin/bash\necho hi\n'), 'run.' + ext);
+    assert.equal(v.mismatch, false, ext);
+    assert.equal(v.ext, ext);
+  }
+  // a catalog alias name fits the type it is another name for
+  assert.equal(I.identify(B('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'), 'key.asc').mismatch, false);
+});
+
 test('quickZipNames reads local headers of a stored zip', () => {
   // build a tiny stored zip by hand
   const crc = require('../js/hash.js').crc32(Buffer.from('hi'));
