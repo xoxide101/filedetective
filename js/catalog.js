@@ -73,6 +73,7 @@
     pal: { open: false, q: '', items: [], active: 0, token: 0, timer: 0 },
     qp: { open: false, id: 0, rows: [], index: 0, url: '', token: 0 },
     cmp: null, cmpToken: 0,
+    dl: { items: [], settings: null, loading: false, loaded: false, timer: 0, err: '', form: { url: '', filename: '', sha256: '', target: '' } },
   };
   function modeDbKey() { return L.storeMode === 'browser' ? 'fc-lib-db-browser' : 'fc-lib-db'; }
   try {
@@ -479,7 +480,7 @@
     renderSources(); renderSourceBar(); renderWorkTabs(); renderPins(); renderViewBtns(); renderProgress(); renderTabs();
     if (L.needLoad) {
       L.needLoad = false;
-      if (L.activeId === 0) { L.tab = 'search'; renderTabs(); }
+      if (L.activeId === 0 && L.tab !== 'downloads') { L.tab = 'search'; renderTabs(); }
       const lib = activeLib();
       L.activeWasBusy = lib ? isBusy(lib) : false;
       if (L.open) await loadActive();
@@ -516,12 +517,14 @@
     if (L.tab === 'search') return loadSearch(true);
     if (L.tab === 'analysis') return loadAnalysis();
     if (L.tab === 'storage') return loadStorage();
+    if (L.tab === 'downloads') return loadDownloads();
   }
   function setTab(tab, load) {
     if (tab === 'browse' && L.activeId === 0 && L.libs.length) {
       L.activeId = L.libs[0].id; L.path = '';
       renderSources(); renderSourceBar();
     }
+    if (tab !== 'downloads') stopDlPoll();
     L.tab = tab;
     syncTab();
     renderTabs(); renderWorkTabs(); renderCrumbs();
@@ -529,7 +532,8 @@
     if (tab === 'browse') { if (L.activeId > 0) loadBrowse(L.path, true); else showNoSource(); }
     else if (tab === 'search') loadSearch(true);
     else if (tab === 'analysis') loadAnalysis();
-    else loadStorage();
+    else if (tab === 'storage') loadStorage();
+    else if (tab === 'downloads') loadDownloads();
   }
 
   /* ---------- database file manager (Master DB + folder DB files) ---------- */
@@ -966,7 +970,7 @@
     for (const t of L.tabs) {
       if (t.activeId > 0 && !L.libs.some((l) => l.id === t.activeId)) { t.activeId = 0; t.path = ''; }
       if (!t.activeId) { t.activeId = 0; t.path = ''; if (t.tab === 'browse') t.tab = 'search'; }
-      if (['browse', 'search', 'analysis', 'storage'].indexOf(t.tab) < 0) t.tab = 'browse';
+      if (['browse', 'search', 'analysis', 'storage', 'downloads'].indexOf(t.tab) < 0) t.tab = 'browse';
     }
   }
   function loadTabsFor(key) {
@@ -976,7 +980,7 @@
     if (saved && Array.isArray(saved.tabs) && saved.tabs.length) {
       L.tabs = saved.tabs.filter((t) => t && t.id).map((t) => ({
         id: String(t.id), activeId: Number(t.activeId) || 0, path: String(t.path || ''),
-        tab: ['browse', 'search', 'analysis', 'storage'].indexOf(t.tab) >= 0 ? t.tab : 'browse',
+        tab: ['browse', 'search', 'analysis', 'storage', 'downloads'].indexOf(t.tab) >= 0 ? t.tab : 'browse',
         label: String(t.label || ''), custom: Boolean(t.custom), pinned: Boolean(t.pinned),
       }));
       L.curTab = L.tabs.some((t) => t.id === saved.curTab) ? saved.curTab : L.tabs[0].id;
@@ -998,6 +1002,7 @@
     L.activeId = t.activeId || 0; L.path = t.path || ''; L.tab = t.tab || 'browse';
     L.crumbs = []; L.folders = []; L.browseFiles = []; L.rows = []; L.totalFiles = 0; L.total = 0; L.analysis = null; L.anCompare = null; L.storage = null; L.loading = false;
     L.loadToken++;
+    if (L.tab !== 'downloads') stopDlPoll();
     L.sel.clear(); L.selTo = ''; hideCtx(); syncChecks(); updateSelBar();
     const lib = activeLib(); L.activeWasBusy = lib ? isBusy(lib) : false;
     renderSources(); renderSourceBar(); renderWorkTabs(); renderTabs(); renderCrumbs(); renderViewBtns();
@@ -1136,6 +1141,7 @@
     { id: 'search', label: 'Go to Search', hint: 'Search names, folders and text' },
     { id: 'analysis', label: 'Go to Analysis', hint: 'Treemap, folder sizes, snapshots' },
     { id: 'storage', label: 'Go to Storage', hint: 'Largest files and duplicates' },
+    { id: 'downloads', label: 'Go to Downloads', hint: 'Download files from HTTP links' },
     { id: 'files', label: 'Database files…', hint: 'Master DB and folder DB files' },
     { id: 'newtab', label: 'New tab', hint: 'Open another tab' },
     { id: 'pin', label: 'Pin current folder', hint: 'Add to Quick access' },
@@ -1227,6 +1233,7 @@
     if (id === 'search') { setTab('search', true); return; }
     if (id === 'analysis') { setTab('analysis', true); return; }
     if (id === 'storage') { setTab('storage', true); return; }
+    if (id === 'downloads') { setTab('downloads', true); return; }
     if (id === 'files') { openFilesModal(); return; }
     if (id === 'newtab') { addTab(); return; }
     if (id === 'pin') { pinCurrent(); return; }
@@ -1533,6 +1540,211 @@
     }
     $('fc-lib-body').innerHTML = html.join('');
     $('fc-lib-more').innerHTML = '';
+  }
+
+  /* ---------- Build 34: downloads manager (local server) ---------- */
+  const DL_STATUS = { queued: 'Queued', downloading: 'Downloading', paused: 'Paused', complete: 'Complete', error: 'Error', cancelled: 'Cancelled' };
+  function stopDlPoll() { if (L.dl) { clearTimeout(L.dl.timer); L.dl.timer = 0; } }
+  function fmtEta(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return s + ' s';
+    if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+  }
+  function dlReadForm() {
+    const val = (id) => { const el = $(id); return el ? el.value : ''; };
+    if ($('fc-dl-url')) {
+      L.dl.form.url = val('fc-dl-url');
+      L.dl.form.filename = val('fc-dl-name');
+      L.dl.form.sha256 = val('fc-dl-sha');
+    }
+    if ($('fc-dl-target')) L.dl.form.target = val('fc-dl-target');
+  }
+  function dlMetaText() {
+    const items = L.dl.items || [];
+    const active = items.filter((d) => d.status === 'downloading' || d.status === 'queued').length;
+    return 'Downloads · ' + items.length + ' item' + (items.length === 1 ? '' : 's') + (active ? ' · ' + active + ' active' : '');
+  }
+  function dlBrowserHTML() {
+    return '<div class="fc-lib-empty"><b>Downloads need the local server.</b> The browser can open this page, but it cannot write downloaded files to a folder on this computer or keep partial files after a reload. Start the local server (<code>node server/server.js</code> in <code>apps/filecraft</code>), open <code>http://127.0.0.1:4318/</code>, then use Local server.</div>' +
+      (L.serverAvailable ? '<p style="margin-top:8px"><button class="btn primary sm" type="button" data-action="lib-mode" data-mode="server">Use Local server</button></p>' : '');
+  }
+  function dlRowHTML(d) {
+    const st = DL_STATUS[d.status] || d.status;
+    const pct = Math.max(0, Math.min(100, Number(d.percent) || 0));
+    const indet = d.status === 'downloading' && !d.size;
+    const showBar = d.status !== 'cancelled';
+    const prog = showBar ? '<div class="fc-lib-dlbar' + (indet ? ' indet' : '') + '" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pct) + '"><i style="width:' + pct + '%"></i></div>' : '';
+    const meta = [];
+    if (d.status === 'complete') meta.push(fmtBytes(d.received) + (d.size ? ' of ' + fmtBytes(d.size) : '') + ' · 100%');
+    else if (d.size) meta.push(fmtBytes(d.received) + ' of ' + fmtBytes(d.size) + ' · ' + pct.toFixed(1) + '%');
+    else meta.push(fmtBytes(d.received) + ' received');
+    if (d.status === 'downloading') meta.push(d.speed ? fmtBytes(d.speed) + '/s' + (d.etaSeconds ? ' · ' + fmtEta(d.etaSeconds) + ' left' : '') : 'Starting…');
+    meta.push((d.parts || 1) + (d.parts === 1 ? ' connection' : ' connections'));
+    meta.push(d.target === 'downloads' ? 'Downloads folder' : 'Source: ' + (d.libraryName || ('#' + d.libraryId)));
+    let checksum = '';
+    if (d.expectedSha256) {
+      if (d.status === 'complete') checksum = d.sha256Ok ? '<span class="fc-lib-dlok">SHA-256 matches</span> <code>' + esc(String(d.sha256 || '').slice(0, 16)) + '…</code>' : '<span class="fc-lib-dlstale">SHA-256 does not match</span>';
+      else if (d.sha256 && d.sha256Ok === false) checksum = '<span class="fc-lib-dlstale">SHA-256 does not match the expected value</span> <code>' + esc(String(d.sha256).slice(0, 16)) + '…</code>';
+      else checksum = 'SHA-256 will be checked at the end';
+    } else if (d.sha256) checksum = 'SHA-256 <code>' + esc(String(d.sha256).slice(0, 16)) + '…</code>';
+    const dest = d.finalPath || d.dir;
+    const acts = [];
+    const b = (act, label) => '<button class="btn sm" type="button" data-action="lib-dl-' + act + '" data-id="' + Number(d.id) + '">' + esc(label) + '</button>';
+    if (d.status === 'downloading' || d.status === 'queued') acts.push(b('pause', 'Pause'));
+    if (d.status === 'paused') acts.push(b('resume', 'Resume'));
+    if (d.status === 'error' && !d.finalPath) { acts.push(b('resume', 'Resume')); acts.push(b('retry', 'Retry')); }
+    if (d.status === 'cancelled' || (d.status === 'error' && d.finalPath)) acts.push(b('retry', 'Retry'));
+    if (d.status === 'downloading' || d.status === 'queued' || d.status === 'paused') acts.push(b('cancel', 'Cancel'));
+    acts.push(b('remove', d.finalPath ? 'Remove record' : 'Remove'));
+    return '<div class="fc-lib-dlitem" data-dl-id="' + Number(d.id) + '">' +
+      '<div class="fc-lib-dlitem-top"><div class="fc-lib-dlname"><b>' + esc(d.filename) + '</b><small>' + esc(d.url) + '</small></div><span class="fc-lib-dlstatus ' + esc(d.status) + '">' + esc(st) + '</span></div>' +
+      prog +
+      '<div class="fc-lib-dlmeta"><span>' + esc(meta.join(' · ')) + '</span>' + (dest ? '<span>Saved: <code>' + esc(dest) + '</code></span>' : '') + (checksum ? '<span>' + checksum + '</span>' : '') + '</div>' +
+      (d.error ? '<p class="fc-lib-dlerr">' + esc(d.error) + '</p>' : '') +
+      '<div class="fc-lib-dlacts">' + acts.join('') + '</div></div>';
+  }
+  function renderDownloadsList() {
+    const list = $('fc-lib-dl-list');
+    if (!list) return;
+    const items = L.dl.items || [];
+    if (!items.length) { list.innerHTML = '<div class="fc-lib-empty">No downloads yet. Paste an http or https link above and press <b>Download</b>.</div>'; return; }
+    list.innerHTML = items.map(dlRowHTML).join('');
+  }
+  function renderDownloads() {
+    $('fc-lib-crumbs').innerHTML = '';
+    $('fc-lib-more').innerHTML = '';
+    if (L.storeMode === 'browser') {
+      stopDlPoll();
+      setMeta('Downloads · local server needed');
+      $('fc-lib-body').innerHTML = dlBrowserHTML();
+      return;
+    }
+    setMeta(dlMetaText());
+    const st = L.dl.settings;
+    if (!st) { $('fc-lib-body').innerHTML = '<div class="fc-lib-empty">Loading downloads…</div>'; return; }
+    const f = L.dl.form || {};
+    const targets = L.libs.filter((l) => l.source !== 'pull' && l.rootPath);
+    const targetVal = f.target || '';
+    const html = [];
+    html.push('<div class="fc-lib-dlwrap">');
+    html.push('<div class="fc-lib-dlhead"><b>Download files</b><small>http and https links, up to ' + st.connections + ' connections per file. Partial files stay on disk for pause and resume. Magnet links and torrent files are not supported.</small></div>');
+    html.push('<div class="fc-lib-dlform">' +
+      '<label class="grow">Link <input type="url" id="fc-dl-url" placeholder="https://example.com/file.zip" autocomplete="off" spellcheck="false" value="' + esc(f.url || '') + '"></label>' +
+      '<label>File name (optional)<input type="text" id="fc-dl-name" maxlength="180" placeholder="from the link" autocomplete="off" value="' + esc(f.filename || '') + '"></label>' +
+      '<label>Save in <select id="fc-dl-target"><option value="">Downloads folder (' + esc(st.downloadDir) + ')</option>' + targets.map((l) => '<option value="library:' + l.id + '"' + (targetVal === 'library:' + l.id ? ' selected' : '') + '>' + esc(l.name) + ' (' + esc(l.rootPath) + ')</option>').join('') + '</select></label>' +
+      '<label>Expected SHA-256 (optional)<input type="text" id="fc-dl-sha" maxlength="64" placeholder="64 hex characters" autocomplete="off" spellcheck="false" value="' + esc(f.sha256 || '') + '"></label>' +
+      '<button class="btn primary sm" type="button" data-action="lib-dl-add">Download</button>' +
+      '</div>');
+    html.push('<p class="fc-lib-err" id="fc-dl-err" role="alert">' + esc(L.dl.err || '') + '</p>');
+    html.push('<details class="fc-lib-dlsettings"><summary>Download settings</summary><div class="fc-lib-dlsetrow">' +
+      '<label>Download folder <input type="text" id="fc-dl-dir" value="' + esc(st.downloadDir || '') + '" autocomplete="off" spellcheck="false"></label>' +
+      '<label>At the same time <select id="fc-dl-max">' + [1, 2, 3, 4, 5].map((n) => '<option value="' + n + '"' + (n === st.maxActive ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
+      '<label>Connections per file <select id="fc-dl-conn">' + [1, 2, 3, 4, 5, 6, 7, 8].map((n) => '<option value="' + n + '"' + (n === st.connections ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
+      '<button class="btn sm" type="button" data-action="lib-dl-save-settings">Save settings</button>' +
+      '</div><p class="fc-lib-hint">The download folder is for new downloads that do not pick a source. Files saved into a source root are scanned into that source when they finish.</p></details>');
+    html.push('<div id="fc-lib-dl-list"></div></div>');
+    $('fc-lib-body').innerHTML = html.join('');
+    renderDownloadsList();
+  }
+  function applyDownloads(data) {
+    if (!data) return;
+    const old = new Map((L.dl.items || []).map((d) => [d.id, d.status]));
+    if (Array.isArray(data.downloads)) L.dl.items = data.downloads;
+    if (data.settings) L.dl.settings = data.settings;
+    let refreshLibs = false;
+    for (const d of L.dl.items) {
+      const was = old.get(d.id);
+      if (was && was !== d.status && (d.status === 'complete' || d.status === 'error') && d.libraryId) refreshLibs = true;
+    }
+    if (refreshLibs) setTimeout(() => { if (L.open) refreshLibraries({ poll: true }).catch(() => {}); }, 350);
+    scheduleDlPoll();
+  }
+  function scheduleDlPoll() {
+    stopDlPoll();
+    if (!L.open || L.tab !== 'downloads' || L.storeMode !== 'server') return;
+    if (!(L.dl.items || []).some((d) => d.status === 'downloading' || d.status === 'queued')) return;
+    L.dl.timer = setTimeout(() => { if (L.open && L.tab === 'downloads' && L.storeMode === 'server') loadDownloads(true); }, 900);
+  }
+  async function loadDownloads(quiet) {
+    stopDlPoll();
+    if (L.tab !== 'downloads') return;
+    if (L.storeMode !== 'server') { L.loadToken++; L.dl.err = ''; L.dl.settings = null; renderDownloads(); return; }
+    const token = ++L.loadToken;
+    const first = !$('fc-lib-dl-list');
+    if (!quiet || first) {
+      if (!L.dl.settings) setMeta('Loading downloads…');
+      try {
+        const data = await api('/api/downloads');
+        if (token !== L.loadToken || !L.open || L.tab !== 'downloads' || L.storeMode !== 'server') return;
+        L.dl.err = '';
+        applyDownloads(data);
+        if (first || !L.dl.loaded) { L.dl.loaded = true; renderDownloads(); }
+        else { setMeta(dlMetaText()); renderDownloadsList(); }
+        scheduleDlPoll();
+      } catch (e) {
+        if (!L.open || L.tab !== 'downloads') return;
+        showLoadError(e.message || String(e));
+      }
+      return;
+    }
+    try {
+      const data = await api('/api/downloads');
+      if (token !== L.loadToken || !L.open || L.tab !== 'downloads' || L.storeMode !== 'server') return;
+      applyDownloads(data);
+      if ($('fc-lib-dl-list')) { setMeta(dlMetaText()); renderDownloadsList(); } else renderDownloads();
+      scheduleDlPoll();
+    } catch (e) { scheduleDlPoll(); }
+  }
+  async function dlAdd() {
+    dlReadForm();
+    const f = L.dl.form;
+    const url = String(f.url || '').trim();
+    const errEl = $('fc-dl-err');
+    L.dl.err = '';
+    if (!url) {
+      L.dl.err = 'Type or paste an http or https link.';
+      if (errEl) errEl.textContent = L.dl.err; else renderDownloads();
+      return;
+    }
+    const btn = document.querySelector('[data-action="lib-dl-add"]');
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api('/api/downloads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, filename: f.filename || '', target: f.target || '', sha256: f.sha256 || '' }) });
+      L.dl.form.url = ''; L.dl.form.filename = ''; L.dl.form.sha256 = '';
+      L.dl.err = '';
+      applyDownloads(data);
+      renderDownloads();
+      toast('Download added.');
+    } catch (e) {
+      L.dl.err = e.message || String(e);
+      if (errEl) errEl.textContent = L.dl.err; else toast(L.dl.err);
+    } finally {
+      const b = document.querySelector('[data-action="lib-dl-add"]');
+      if (b) b.disabled = false;
+    }
+  }
+  async function dlSaveSettings() {
+    dlReadForm();
+    const dir = $('fc-dl-dir') ? $('fc-dl-dir').value : '';
+    const maxActive = $('fc-dl-max') ? Number($('fc-dl-max').value) : 2;
+    const connections = $('fc-dl-conn') ? Number($('fc-dl-conn').value) : 4;
+    try {
+      const data = await api('/api/downloads/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ downloadDir: dir, maxActive, connections }) });
+      applyDownloads(data);
+      renderDownloads();
+      toast('Download settings saved.');
+    } catch (e) { toast('Could not save settings: ' + (e.message || e)); }
+  }
+  async function dlAction(action, id) {
+    if (!id) return;
+    const label = { pause: 'paused', resume: 'resumed', retry: 'started again', cancel: 'cancelled', remove: 'removed' }[action] || action;
+    try {
+      const data = await api('/api/downloads/' + id + (action === 'remove' ? '' : '/' + action), { method: action === 'remove' ? 'DELETE' : 'POST' });
+      applyDownloads(data);
+      if ($('fc-lib-dl-list')) { setMeta(dlMetaText()); renderDownloadsList(); } else renderDownloads();
+      toast('Download ' + label + '.');
+    } catch (e) { toast('Could not ' + action + ' the download: ' + (e.message || e)); }
   }
 
   /* ---------- file actions ---------- */
@@ -1975,6 +2187,8 @@
     L.storeMode = mode;
     try { localStorage.setItem('fc-lib-mode', mode); } catch (e) { /* browser memory off */ }
     L.booted = false; L.bootedMode = ''; L.health = null; L.libs = []; L.activeId = null; L.dbs = []; L.path = ''; L.crumbs = []; L.folders = []; L.browseFiles = []; L.rows = []; L.storage = null;
+    stopDlPoll();
+    L.dl = { items: [], settings: null, loading: false, loaded: false, timer: 0, err: '', form: { url: '', filename: '', sha256: '', target: '' } };
     resetSelection(); closeText();
     let saved = '';
     try { saved = localStorage.getItem(modeDbKey()) || ''; } catch (e) { saved = ''; }
@@ -2074,7 +2288,7 @@
   async function openLibrary() {
     L.open = true;
     if (L.booting) return;
-    if (L.booted && L.health && L.bootedMode === L.storeMode) { try { await loadDatabases(); await refreshLibraries(); } catch (e) { /* ignore */ } return; }
+    if (L.booted && L.health && L.bootedMode === L.storeMode) { try { await loadDatabases(); await refreshLibraries(); if (L.open && L.tab === 'downloads') loadDownloads(); } catch (e) { /* ignore */ } return; }
     L.booting = true;
     try {
       L.serverAvailable = await checkServerAvailable();
@@ -2120,6 +2334,7 @@
   function closeLibrary() {
     L.open = false;
     clearTimeout(L.pollTimer); L.pollTimer = 0;
+    stopDlPoll();
     closeText();
     closeFilesModal();
     closePalette(); closeCompareModal(); qpClose();
@@ -2229,6 +2444,13 @@
       if (rep && downloadText('filecraft-space-report.html', rep, 'text/html;charset=utf-8')) toast('Saved the space report.');
       return;
     }
+    if (a === 'lib-dl-add') { dlAdd(); return; }
+    if (a === 'lib-dl-save-settings') { dlSaveSettings(); return; }
+    if (a === 'lib-dl-pause') { dlAction('pause', Number(btn.dataset.id)); return; }
+    if (a === 'lib-dl-resume') { dlAction('resume', Number(btn.dataset.id)); return; }
+    if (a === 'lib-dl-retry') { dlAction('retry', Number(btn.dataset.id)); return; }
+    if (a === 'lib-dl-cancel') { dlAction('cancel', Number(btn.dataset.id)); return; }
+    if (a === 'lib-dl-remove') { dlAction('remove', Number(btn.dataset.id)); return; }
   }
 
   function initCatalog() {
@@ -2374,6 +2596,9 @@
         const nameBtn = row && t.matches && t.matches('.fc-lib-name button[data-action="lib-open"]') ? t : null;
         if (nameBtn && row.dataset && row.dataset.rowType !== 'folder') { e.preventDefault(); openPreviewFor(Number(nameBtn.dataset.id)); }
       }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target && e.target.id === 'fc-dl-url') { e.preventDefault(); dlAdd(); }
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {

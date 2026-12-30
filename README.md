@@ -1,234 +1,1393 @@
 # FileCraft — the file detective
 
-FileCraft tells you what a file really is. Open a file in your browser and
-FileCraft reads the bytes, shows the real type, previews it, reads its text
-and bytes, and converts it to a copy that is easy to use.
+![FileCraft showing a PDF in its Preview tab](docs/screenshot.png)
 
-**Live app: [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/)**
+![The FileCraft extension list window](docs/types-list.png)
 
-No account, no cloud service. The file detective keeps every file in your
-browser on your computer. **File library** has a built-in database in each
-browser by default; an optional local Node server adds typed folder paths, OCR
-and SQLite + FTS5 search.
+Open any file in the browser. FileCraft reads the bytes, not only the name.
+It says what the file really is, shows its facts, checksums, strings, a preview
+and a hex view, and converts it to a copy that is easy to use.
 
-![FileCraft showing the sample PDF in the preview tab](docs/screenshot.png)
+No account, no upload. The file detective stays in the browser on this
+computer. **File library** has a built-in database in each browser by
+default. An optional local Node server adds typed folder paths, OCR and
+SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
+
+**Build 34** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+
+## Run it
+
+Static files, no build step and no dependencies:
+
+```
+cd apps/filecraft
+python3 -m http.server 3000
+```
+
+Open `http://localhost:3000/`. Use a local server, not a double-click on
+`index.html`: the PDF reader loads its worker from the page address.
+
+### Run the file library (optional local server)
+
+The **File library** works in the browser with no server: on first open it
+makes its own database in this browser, named after the browser and a unique
+tag (for example `My browser (Chrome-DX97)`). The local server adds typed
+folder paths, OCR and SQLite + FTS5 search, and needs Node 22.5 or newer (it
+uses the built-in `node:sqlite`).
+
+```
+cd apps/filecraft
+node server/server.js            # http://127.0.0.1:4318/
+```
+
+Press **File library** in the top bar. Scans read folders in place; folders
+you drop in the browser are copied to `server/data/libraries/<slug>/files/`.
+For OCR of pictures, install Tesseract or run `npm install` in `apps/filecraft`
+(adds the optional `tesseract.js` package). OCR of scanned PDF pages also needs
+Poppler's `pdftoppm`. Start options, limits and the SQLite + FTS5 design are in
+[docs/CATALOG.md](docs/CATALOG.md).
 
 ## What it does
 
-- **Detect the real type from the bytes.** FileCraft checks fixed signatures,
-  file structure (ZIP, OLE, RIFF, TIFF, XML and more) and readable text, not
-  only the file name. It says when the name and the bytes agree, and warns you
-  when a file lies about its name (for example a PNG named `.jpg`).
-- **Explain the result.** Each file gets a short verdict, the evidence, the
-  MIME type, size, dates, entropy, first bytes and the SHA-256, SHA-1 and MD5
-  checksums. When the bytes prove a different type than the name, the file is
-  marked **mislabeled**, the verdict names the right extension, and a
-  **Save as .png** button (for example) saves a copy with the right name.
-- **Preview common files.** Images, PDF (with page controls), plain text,
-  CSV and JSON tables, audio, video, DOCX, XLSX, EPUB, ZIP lists and more.
-  **HTML pages** show as the page itself in a sandboxed frame (its own
-  styles kept, scripts and forms off), plus a Clean view and the source.
-  Inside a ZIP, entries up to 200 MB open in place (images, text, **HTML
-  pages** and **PDF**; text is cut at 200 KB for the preview), with **Save
-  file** for the entry you are looking at, and **Unpack all files** makes a
-  new ZIP.
-- **Open dropped folders.** Drop one or more folders and they show as folder
-  rows in the case list. Press a folder to go into it, press a subfolder to go
-  deeper, or press the path at the top to go back. Press a file inside the
-  folder to inspect it; it joins the case list with its folder path. Empty
-  folders show `This folder is empty.`
-- **Read the hex and the text.** A hex view and a strings view with encodings.
-- **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
-  tables to CSV, HTML pages to a safe page that keeps its styles, and unpack
-  ZIP archives. The original file is never changed.
-- **See the whole extension list.** 682 extensions in 14 groups, with
-  **All / ✓ Supported / — Unsupported** filters and search by extension, type,
-  MIME type, app or next step.
+### 1. Detect the real type
 
-## Try it
+FileCraft looks at signatures, container structure and text patterns, then
+compares the result with the name:
 
-1. Open [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
-2. Click **Try sample files** to load 8 made-up files, or click **Open files…**
-   or drop your own files or folders on the page.
-3. Click a file in the case list. Use the **Overview**, **Preview**,
-   **Convert** and **Hex & text** tabs.
-4. Click **Extension list** in the top bar to see all 682 extensions.
-5. **File library** in the top bar opens a local file catalog when the small
-   Node server below runs. On the live GitHub Pages site it shows the setup
-   steps instead; the rest of FileCraft still works there.
+- **Images:** PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, SVG, AVIF, HEIC, PSD,
+  DDS, EXR, XCF, JPEG 2000/XL, PNM, TGA (2.0 footer, else by name), JPEG Network
+  Graphic (JNG), Photoshop PSB, Canon CRW, camera RAW (CR2, ORF, RAF, and
+  NEF/ARW/PEF/3FR/DNG/IIQ from the TIFF Make or DNG tag), XPM, XBM, HDR, WBMP,
+  and compressed SVG (SVGZ, by name).
+- **Documents:** PDF, RTF, PostScript/EPS/PFA, DjVu, Word/Excel/PowerPoint (old
+  and new), OpenDocument text, sheets and slides (also flat XML FODT/FODS/FODP),
+  XPS, HTML, Markdown, XML (and RSS, Atom, OPML, KML, GPX, NZB, XSD, XSL), JSON,
+  CSV/TSV, MHT/MHTML saved pages, AbiWord (ABW, plain XML or gzip), email
+  (EML), contacts (VCF), calendar (ICS), and the 70+ reader formats of the
+  bundled CraftWorks reader.
+- **Ebooks and comics:** EPUB, MOBI/AZW, PalmDOC, CHM, LIT, CBZ.
+- **Archives:** ZIP, GZIP, BZIP2, XZ, 7z, RAR, TAR, CAB, WIM, CPIO, ARJ, LZH/LHA,
+  LZMA, PAR2, XAR, CRX, GEM, RPM, DEB-area archives, and ZIP packages (APK, AAR,
+  XPI, IPA, APPX/MSIX, NUPKG, VSIX, WHL, EGG, KRA, ORA, 3MF, USDZ).
+- **Audio and video:** MP3, WAV, FLAC, OGG/Opus, M4A, AAC, AC-3, DTS, WMA, ASF,
+  AIFF, AMR, DSF, XM/IT/S3M/MOD music modules, TAK, TTA, OptimFROG, VOC, MIDI,
+  MP4, F4V, MOV, MKV, WebM, AVI, DivX, FLV, MPEG (MPG, VOB, M2V), TS, MTS/M2TS,
+  OGM, WTV, 3GP, SWF.
+- **Fonts:** TTF, OTF, WOFF, WOFF2, TTC, EOT, PFB, PFA, PCF, FON, FNT, and AFM,
+  BDF and SFD files from their text.
+- **Programs:** Windows EXE/DLL (with machine type), EFI, MSI, SCR, OCX, DRV,
+  SYS, FON; ELF (bits, byte order, machine), AppImage, .ko and .o objects;
+  Mach-O and universal binaries, Java class (version), WebAssembly, Android DEX,
+  Lua bytecode, Python bytecode (PYC).
+- **Data and disks:** SQLite, Parquet, Avro, Arrow, Feather, HDF5, NetCDF, DBF,
+  PCAP/PCAPNG, Torrent, PEM, CRT/CER/DER/P12/PFX certificates, JKS, KeePass
+  KDBX, Access MDB/ACCDB, SQL Server MDF/LDF, SAS7BDAT, MATLAB MAT, FITS, LDIF,
+  plists, Registry hives, PDB, ISO/UDF, VHD/VHDX, VMDK, QCOW2, DMG, NRG, E01,
+  AFF.
+- **Text:** UTF-8, UTF-16 LE/BE, Windows-1252 (best guess); JSON, HTML, SVG,
+  XML, CSV/TSV (separator found from the text), shell/Python/JavaScript scripts
+  with a `#!` line, source code by name (also Pascal, Fortran, COBOL, Ada, D and
+  SystemVerilog from their text), and clear-text 3D/CAD models found by content
+  (OBJ, STL, PLY, glTF, DAE, X3D, USDA, VRML, DXF, STEP, IGES).
 
-## Run it on your computer
+If the name says one type and the bytes say another (for example `mystery.jpg`
+that is really a PNG), FileCraft says so in red: **Name disagrees**.
 
-FileCraft is static files. It has no build step and no dependencies to run.
+A file with no known signature is still shown, with its entropy, strings, hex
+and a Base64 copy. An extension that has no byte signature (`.cbr`, `.raw`, `.kfx`) is shown as
+a guess marked **Name only**.
+
+Build 2 adds more signatures (BMP, CUR, ICNS, PCX, QOI, MNG, WMF, EMF, JPEG
+2000 codestream, GLB, X3F, RW2, WavPack, Monkey's Audio, Musepack, AU, CAF,
+RealMedia, MXF, AAC, MPEG-TS/M2TS, VirtualBox VDI, ICC profiles, Canon CR3),
+FictionBook (FB2), JSON lines, web app manifests, PostScript/EPS and more text
+and code names. `.ts` is read as TypeScript when the bytes are text and as an
+MPEG transport stream when the bytes are video.
+
+Build 3 adds byte and text detection for 134 more names, so 457 of 491 are
+checked and only 34 are name only: TGA 2.0 footer, PSB, JNG, CRW,
+NEF/ARW/PEF/3FR/DNG, EOT, PFB, PFA, PCF, FON, PYC, EFI, MSI, SCR, OCX, DRV, SYS,
+AppImage, .ko, .o, HWP, VOB, M2V, MTS, OGM, DivX, F4V, WTV, AC-3, DTS, DSF, XM,
+IT, S3M, MOD, TAK, TTA, OptimFROG, VOC, LRF, ARJ, LZH/LHA, LZMA, PAR2, XAR, CRX,
+GEM, E01, AFF, NRG, KDBX, JKS, MDB/ACCDB, MDF/LDF, SAS7BDAT, Feather, Arrow,
+NetCDF, CRT/CER/DER/P12/PFX, MAT, DWG, 3DS, Blend, FBX, LWO, USD/USDZ, 3MF,
+KRA/ORA, XPI, IPA, APPX/MSIX, NUPKG, VSIX, WHL, EGG, AAR; and from text: RSS,
+Atom, OPML, KML, GPX, NZB, XSD, XSL, flat ODF, MHT/MHTML, glTF, OBJ, STL, PLY,
+DAE, X3D, USDA, VRML, DXF, STEP, IGES, AFM, BDF, SFD, VMX, FITS, LDIF, XPM,
+XBM, HDR. Krita (KRA) and OpenRaster (ORA) open as ZIP entry lists, like 3MF.
+Name-assisted matches: ELF type 1 named `.ko` or `.o`; PE files named `.scr`,
+.ocx`, `.drv` or `.sys`; `.vob`/`.m2v`/`.mts`/`.divx`/`.lha`/`.ldf`/`.msix` on
+the right container; `.crt`/`.cer`/`.der`/`.p12`/`.pfx` on ASN.1 DER. EFI is
+found from the PE subsystem alone (10–13).
+
+Build 4 adds byte checks for 9 more names: DBF (dBASE header), WBMP (header
+and pixel size), FNT (Windows bitmap font header), Phase One IIQ (TIFF Make
+tag), plain AbiWord XML, and compressed data by name: SVGZ, compressed
+AbiWord, and R data (.rdata, .rds, .orc in gzip, XZ, bzip2 or Zstandard).
+
+Build 5 adds checks for 11 more names: Apple iWork packages found from their
+ZIP entries (Pages: Index/Document.iwa, Numbers: Index/CalculationEngine.iwa,
+Keynote: Index/Presentation.iwa or Index/Slide.iwa), iBooks (EPUB package with
+the .ibooks name), ZPAQ (7kSt or zPQ), StuffIt SIT (SIT!) and SITX (StuffIt
+header), and OpenPGP armor text (-----BEGIN PGP ...). Four checks use the name
+with the bytes: Matroska audio (.mka over an EBML Matroska header), WPS Writer
+(.wps over an OLE compound file), Sony SR2 (.sr2 over the TIFF Make tag SONY),
+and SIT when a StuffIt header has a .sit name.
+72 names are still name only: the 14 from before (com, rom, pfm, kfx, skp,
+max, c4d, raw, img, ima, vmem, hdd, toast, br), 43 added in Build 9, 7 added in
+Build 10, 7 added in Build 11 and 1 added in Build 12 (one). FileCraft has no
+byte test for these yet, so it shows them as a guess marked **Name only**.
+
+Build 8 adds 7 names from the GeeksforGeeks page [File Formats with Types and
+Extensions](https://www.geeksforgeeks.org/techtips/list-of-file-formats/):
+ASP and ASPX server pages (text with `<%` and an ASP or ASP.NET directive or
+call), BinHex (HQX, text starting with the BinHex 4.0 line), ARC archive
+(0x1A then a method byte 1–9), RealAudio (RA, `.ra` 0xFD), Sound audio (SND,
+the AU `.snd` header picked by the `.snd` name) and Stata data (DTA,
+`<stata_dta>`). 498 extensions are listed and 484 are supported.
+
+Build 9 adds 67 names from the Wikipedia page [List of file formats](https://en.wikipedia.org/wiki/List_of_file_formats):
+24 with a real check and 43 name only. New byte checks: Windows shortcut (LNK),
+DICOM medical image (DCM, `DICM` at byte 128), ESRI Shapefile (SHP, `00 00 27
+0A` and version 1000), Windows event log (EVTX, `ElfFile`), Outlook data files
+(PST and OST, `!BDN`, picked by the name), animated cursor (ANI,
+`RIFF....ACON`), SoundFont 2 bank (SF2, `RIFF....sfbk`), ICC colour profile
+(ICM, the `.icm` name over `acsp`) and BAM alignment (gzip data with a `.bam`
+name). New text checks: PuTTY private key (PPK), CUE sheet, Linux desktop entry,
+Internet shortcut (URL), RIS bibliography, Quicken QIF, OFX (SGML or XML),
+FASTA, FASTQ, Molfile (V2000), SAM, JSON-LD and JavaServer Pages (JSP, by a
+JSP directive, a `java` page directive or the `.jsp` name; ASP and ASPX now
+check JSP first). AutoHotkey, AppleScript, AutoIt, BASIC, ERB, Fortran `.for`
+and `.f77` now count as code by name. 43 more names are name only, each with
+an app and a next step: ace, alz, lz, lzo, pea, par, pkg, vpk, wad, ai, indd,
+cdr, qxd, sla, vsdx, drawio, mpp, aup3, als, flp, ptx, rpp, braw, bik, aaf, 3dm,
+3dxml, brep, amf, fcstd, catpart, dgn, dwf, abc, uasset, esp, esm, hdf, mxd,
+kdb, dib, clip, aseprite. 565 extensions are listed and 508 are supported.
+
+Build 10 adds 30 names from the Library of Congress page [Alphabetical List of
+Format Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml):
+23 with a real check and 7 name only. New byte checks: DPX film frame
+(`SDPX`/`XPDS`), E57 point cloud (`ASTM-E57` at byte 8), LAS point cloud
+(`LASF`), Universal 3D (U3D, `U3D`), WOZ disk image (`WOZ1`/`WOZ2`), Apple II
+flux image A2R (`A2R2`/`A2R3`), NSV video (`NSVf`), Shorten audio (`ajkg`), SPSS
+data SAV (`$FL2@(#)`/`$FL3@(#)`), TNEF winmail.dat (78 9F 3E 22), GeoPackage
+GPKG (SQLite with `GPKG` at byte 68), NetCDF CDF (the netCDF header with a
+`.cdf` name), VRM avatar (GLB with a `.vrm` name), Minolta MRW (TIFF Make
+MINOLTA with a `.mrw` name) and Excel XLSB (ZIP with `xl/workbook.bin`). JPX
+is an alias of JPEG 2000 (JP2) and EMLX is an alias of EML. New text checks:
+WARC (`WARC/1.0`), SAS XPORT (the SAS library header record), IFC (STEP text
+with an IFC schema or the `.ifc` name), MusicXML (`score-partwise` or
+`score-timewise` root), TTML, SMIL, MODS and MEI XML roots. 7 more names are
+name only: dtb, fla, dv, adm, mxl, musx, mif, each with an app and a next
+step. 595 extensions are listed and 531 are supported.
+
+Build 11 adds 20 names from the file-extensions.org page [System
+file](https://www.file-extensions.org/file-types/system-files): 13 with a real
+check and 7 name only. New byte checks: classic Windows event log EVT (30 00 00
+00 and `LfLe` at byte 4), Windows Prefetch PF (`SCCA` at byte 4), Windows
+minidump MDMP (`MDMP`), heap dump HDMP (the same MDMP header with the `.hdmp`
+name), kernel crash dump KDMP (`PAGEDU64`/`PAGEDUMP`), Windows Help HLP (`?_`
+03 00), macOS bill of materials BOM (`BOMStore`), Vim swap file SWP (`b0VIM`),
+Interface Builder NIB (binary plist `bplist00` with the `.nib` name), boot
+configuration BCD and NT registry hive HIV (the `regf` hive header with the
+`.bcd` or `.hiv` name), OLE type library TLB and Shell Scrap Object SHS (OLE
+compound files with those names). 7 more names are name only: nls, mui, etl,
+gadget, msc, vxd, cat, each with an app and a next step. 615 extensions are
+listed and 544 are supported.
+
+Build 12 moves to the other file-extensions.org [file-type
+lists](https://www.file-extensions.org/file-types): 40 new names (39 with a
+real check, 1 name only). New byte checks: Zeiss CZI microscopy image
+(`ZISRAWFILE`), Nikon NRW, Samsung SRW, Epson ERF and Leica RWL (TIFF RAW
+files that use the Make tag with the `.nrw`, `.srw`, `.erf` or `.rwl` name),
+AMR-WB audio (`#!AMR-WB`), Dolby Digital Plus EAC3 (the AC-3 sync word with
+the `.eac3` name), Amiga 8SVX (`FORM` + `8SVX`), RIFF MIDI RMID (`RIFF` +
+`RMID`), IVF video (`DKIF`), Unix ar archive (`!<arch>`), Android App Bundle
+AAB (ZIP with `BundleConfig.pb` and `AndroidManifest.xml`), Windows app bundle
+APPXBUNDLE (ZIP with `AppxMetadata/AppxBundleManifest.xml`), NES ROM (`NES`
+1A), Nintendo 64 ROM z64, v64 and n64 (the three byte orders), Amiga disk
+image ADF (`DOS` 00), MAME disk image CHD (`MComprHD`), compressed ISO CSO
+(`CISO` and header size 24 at byte 8) and Safari web link WEBLOC (binary plist
+with the `.webloc` name). New text checks: VobSub index IDX, EPUB package OPF
+(XML `package` with `unique-identifier` or the `idpf.org` namespace),
+FictionBook 3 FB3 (`fictionbook.org` root), CloneCD control CCD
+(`[CloneCD]`), Visio XML drawing, stencil and template VDX, VSX and VTX
+(`VisioDocument` root; the name picks the row), and Mozilla address book MAB
+(`<mdb:mork:z` header). New alias names: POTX, POTM, SLDX, SLDM and PPAM
+(PowerPoint, as PPTX), XLAM (Excel add-in, as XLSX), ACCDA (Access, as ACCDB),
+MDA and MDW (Access, as MDB), KF8 (Kindle, as MOBI) and VCARD (as VCF). One
+more name is name only: one, Microsoft OneNote, with an app and a next step.
+655 extensions are listed and 583 are supported.
+
+Build 13 adds 27 more names from the same file-extensions.org file-type lists,
+all with a real check. New byte checks: DSDIFF DSD audio DFF (`FRM8`), Amiga
+DiskMasher DMS (`DMS!`), CAPS IPF disk image (`CAPS`), Apple II 2IMG disk image
+(`2IMG`), ZX Spectrum tape TZX (`ZXTape!` 1A), Game Boy Advance ROM (Nintendo
+logo at byte 4), ESRI Shapefile SHP (00 00 27 0A and version 1000 at byte 28)
+and shape index SHX (the same header with the `.shx` name), KMZ map archive
+(ZIP with a `.kml` file), QCOW v1 disk image (`QFI FB` and version 1 at byte
+4), Windows split image SWM and ESD (the `MSWIM` header with those names),
+Outlook template OFT (OLE with Outlook streams and the `.oft` name), Visio
+stencil VSS and template VST (OLE with a `VisioDocument` stream and those
+names), and four camera RAW files that use the TIFF Make tag with the `.kdc`,
+`.dcr` (EASTMAN KODAK), `.mef` (Mamiya) or `.fff` (Hasselblad) name. New text
+checks: Alcohol disc description MDS (`MEDIA DESCRIPTOR`), ASX playlist
+(`<asx>` root), XSPF playlist (`<playlist>` root with the xspf.org namespace),
+OpenStreetMap data (`<osm>` root), setup information INF (`[Version]` first
+line and the `.inf` name), PKCS#7 bundle P7B (`BEGIN PKCS7` armor),
+certificate request CSR (`BEGIN CERTIFICATE REQUEST` armor) and OpenPGP PGP
+(PGP armor with the `.pgp` name). 682 extensions are listed and 610 are
+supported.
+
+Build 14 publishes FileCraft as a public GitHub repository and GitHub Pages
+site: [github.com/xoxide101/filedetective](https://github.com/xoxide101/filedetective)
+and [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
+The page now has an inline SVG favicon (no more favicon 404), social preview
+meta tags (`og:title`, `og:description`, `og:image`, `twitter:card`) and a
+link to the source in the Extension list footer. The repository adds
+`README.md` (public view), `LICENSE` (MIT), `.nojekyll`,
+`docs/DEVELOPMENT.md` (this file) and the existing app files. 682 extensions
+are listed and 610 are supported.
+
+Build 15 fixes the ZIP preview for PDF files. Before, a PDF inside a ZIP showed
+only a hex dump in the "press a file to look inside" view, while a JPG showed
+its picture. Now the ZIP view draws the PDF with pdf.js (with Back/Next page
+buttons and the page number) and the peek header has a **Save file** button
+next to **Close**, so you can extract the file you are looking at. The table
+Save buttons and "Unpack all files to a new ZIP" still work. Checked with a
+real ZIP (`Letterhead_8-5x11.zip` with `Letterhead_8.5x11.pdf` and
+`Letterhead_8.5x11.jpg`): the PDF peek shows "Page 1 of 1 · 58 KB" and the
+page drawing; the JPG peek shows the 2625 × 3375 image; **Save file** gives a
+byte-identical PDF and JPG; "Unpack all files" gives a ZIP with both files
+byte-identical. 682 extensions are listed and 610 are supported.
+
+Build 16 makes the HTML page preview look like the real page. Before, the
+"Page" view ran the page through the clean-HTML filter, so its styles were
+lost and it looked like plain text. Now **Page** shows the page in a sandboxed
+frame with its own `<style>` blocks and inline styles kept, and pictures in
+the file (for example data-URI images) show too. Scripts, iframes, forms,
+meta-refresh, event handlers and `javascript:` links are removed before the
+frame gets the page, and the frame has `sandbox=""`, so scripts cannot run and
+forms cannot send. A style sheet or picture that points to the web loads from
+the web (the note above the frame says so). The preview has three modes:
+**Page** (styled), **Clean** (the old clean view: words, headings, lists,
+tables and links only) and **Source**. The Convert tab has a new **Web page
+with styles (.html)** copy (`name-safe.html`): same safe page, saved so you can
+keep it. An HTML file inside a ZIP also shows as a page in the ZIP viewer,
+next to **Save file**. Checked with a made page (`bakery.html`, 3.1 KB, with
+an inline style block, a data-URI SVG picture, a form and a script that would
+change the heading): the Page view shows the orange header, the two-column
+hero, the bread picture and the table, and the heading stays "Sunny Bakery"
+(the script did not run); Clean shows the plain page; the saved
+`bakery-safe.html` has the styles and the input but no `<script>`, `<form>`,
+`action` or event handler. 682 extensions are listed and 610 are supported.
+
+Build 17 makes the wrong-name callout work for every listed format. Before,
+the check used two fixed lists of extensions, so some names fell through with
+"gives no clue" (for example an RSS feed named `.rss`, or JSON bytes named
+`.html` said "the name agrees" because both were "text"). Now the check uses
+the whole catalog: when the bytes prove one type and the name is another known
+type, the file is marked **mislabeled** (and an alias name such as `.asc` or
+`.emlx` still fits its type, and XML formats still accept `.xml`). The verdict
+now also names the right extension ("Use the .png name."), the case list
+shows **mislabeled** in red, the Overview name check says which extension the
+bytes point to, and the verdict bar has a **Save as .png** button that saves a
+copy with the right extension (the same copy as Convert -> "Save with the
+right name"). `npm test` adds a test that gives PNG bytes every one of the 682
+catalog names and asserts the wrong ones are flagged (all but `.png`, `.apng`
+and the generic names `.bin`, `.dat` and so on, which stay "gives no clue").
+682 extensions are listed and 610 are supported.
+
+Build 18 adds a local file catalog and library. **File library** in the top
+bar opens a new page with named sources (Documents, Google Drive or OneDrive
+sync folders, another folder, or a folder dropped in the browser), a folder
+tree that keeps the original structure, fast SQLite + FTS5 search over file
+names, paths and extracted text, OCR text for pictures and scanned PDFs,
+storage facts (largest files and duplicate groups), and JSONL/CSV export for
+AI and search pipelines. A small Node server (`server/server.js`, built-in
+`node:sqlite`, no server framework) runs next to the static page; when it is
+not running, the library page shows setup steps and the rest of FileCraft
+still works. Scans index folders in place. Dropped folders are copied under
+`server/data/libraries/` so the tree and empty folders stay. Text comes from
+the bundled CraftWorks reader and PDF.js, plus Tesseract (command line or the
+optional `tesseract.js` package) for OCR. 682 extensions are listed and 610
+are supported. Design notes and the later move to PostgreSQL/Meilisearch are
+in `docs/CATALOG.md`.
+
+Build 19 hides the two export links on the library page when the local server is not there (for example on GitHub Pages). Before, the offline setup card still showed **Export for AI (.jsonl)** and **CSV list**, and they led to a 404 on the static site. Now they only show when `/api/health` answers. 682 extensions are listed and 610 are supported.
+
+Build 20 raises the ZIP entry preview limit from 8 MB to the same 200 MB per-entry
+limit that Save and Unpack use. Before, pressing an entry larger than 8 MB
+inside a ZIP showed "Entry is larger than the 8 MB safety limit." even though the
+same entry could be saved. Now entries up to 200 MB open in the entry viewer:
+text is cut at 200 KB for the preview, pictures and PDFs draw, and other types
+show their first 512 bytes in hex. 682 extensions are listed and 610 are supported.
+
+Build 21 opens dropped folders on the file detective. Before, dropping folders
+from Documents (or any folder) added each folder as an **Empty file · 0 bytes**
+entry in **Case files**. Now FileCraft reads the dropped folders and adds the
+files inside them, with the folder path in the name (for example
+`ansel/2026/notes.txt`). Empty folders are skipped, and a message says so when
+no files are found. Up to 200 files are added from dropped folders in name
+order; **File library** scans whole folders without that limit. 682 extensions
+are listed and 610 are supported.
+
+Build 22 makes dropped folders clickable in **Case files**. A dropped folder
+shows as a folder row with the folder path. Press it to open the folder below
+with its subfolders and files. Press a subfolder to go into it, press the path
+at the top to go back, or press a file to inspect it. A file opened from a
+folder joins **Case files** with its folder path. Empty folders show
+`This folder is empty.`. Folders now load one level at a time instead of
+flattening up to 200 files (Build 21), so there is no 200-file limit for
+dropped folders. 682 extensions are listed and 610 are supported.
+
+Build 23 turns **Case files** into a file tree. Folders open and close with a
+twisty, and each file row shows a type chip, name, type, size and location.
+The search box finds by name or path, and the type menu filters folders, PDF,
+images, documents, spreadsheets, presentations, ebooks, comics, archives, text,
+code, audio, video, fonts, messages, data and other. Pressing a previewable
+file opens the **Preview** tab first. In Preview the report header is hidden,
+the preview scales to fit the window, and the file data (file, type, size,
+location, modified) sits below it. PDF pages fit both width and height.
+Images, documents and ebooks fit the window. A ZIP, `.brush`, `.brushset` or
+other ZIP archive shows a large centred preview picture (a picture named
+preview, thumb, thumbnail, cover or brush is used first), with the file data
+below it and the entry list after it. Archive types FileCraft cannot unpack
+(RAR, 7z) show their type and file data. 682 extensions are listed and 610
+are supported.
+
+Build 24 adds separate **Open file** and **Open folder** choices. The top bar,
+the start card and the file tabs each have both buttons. **Open folder** uses
+the browser folder picker and adds the selected folder to the **Case files**
+tree. The folder opens in the report, its subfolders and files expand in the
+tree, and pressing a file opens it like a file from a dropped folder. The
+folder stays in the browser; nothing is uploaded. 682 extensions are listed
+and 610 are supported.
+
+Build 25 shows archive types FileCraft cannot unpack (RAR, 7z and other
+archives) on the **Preview** tab with a centred archive card: type chip,
+family, name, size and a note that FileCraft cannot unpack it in the browser.
+The file data row sits below. `.brush` and `.brushset` files now show their own
+file type in the tree and the data row, for example
+`BRUSH file · ZIP archive`, instead of only `ZIP archive`. 682 extensions are
+listed and 610 are supported.
+
+Build 26 fixes embedded pictures in EPUB books. The reader now loads the image
+files from inside the EPUB and embeds them, so `<img>` pictures show. It also
+adds a **Full path** row with a **Copy** button in the Overview identity card
+and at the top of the Preview data row. **File** now shows only the file name,
+and **Location** shows the folder path. Browsers do not give the real disk
+path (for example `C:\Users\...`); **Full path** is the full path from the
+opened folder or dropped folder root. For one file opened on its own, it is
+only the file name. 682 extensions are listed and 610 are supported.
+
+Build 27 adds named databases to the **File library**. The File library page
+has a **Database** menu, a **New database** name box with **Save and use**,
+and **Remove current**. Each named database has its own SQLite file and its
+own copied dropped folders: Default uses `<data>/catalog.db`, and a named
+database uses `<data>/databases/<slug>/catalog.db`. The browser remembers the
+selected database name and keeps using it until you change or remove it. If
+that name is gone, the page falls back to Default. The Default database
+cannot be removed. You cannot change or remove the current database while a
+scan, OCR job or folder copy runs. 682 extensions are listed and 610 are
+supported.
+
+Build 28 adds **Rename current** to the database bar. It changes the name of
+the selected named database, keeps the same database file and sources, and
+refuses a name that is empty, too long, already used, or Default. Default
+cannot be renamed.
+
+Build 29 makes this a **Databases** section. Default holds everything. Make
+a named database, then tick files or folders in one database (or right-click
+a row) and store them in a 2nd or 3rd. The stored items become a pulled
+source in that database: it keeps the picked folder tree, text and search.
+Storing more items adds them to the same copy. Press **Pull again** on the
+copy after a rescan in the first database. Each database keeps its own
+sources. Google Drive now finds Windows drive-letter mounts such as
+`G:\My Drive` and `G:\Shared drives`, and an unreadable root folder shows an
+error instead of a ready source with zero files.
+
+Build 30 makes **This browser** the default storage for the **File library**.
+On first open, FileCraft makes a built-in database named
+`My browser (<Browser-TAG>)` (for example `My browser (Chrome-DX97)`). The
+tag is unique to this browser and saved in it. **Save now** saves the
+database, **Clear data** removes its sources and files, **Set as default**
+makes the current database the default, and **Remove current** removes a
+database that is not the default. Use **Local server** in the Storage row
+when the Node server runs on the same address; switching modes keeps each
+side separate. Browser storage is IndexedDB, not MySQL.
+
+**Add folder…** asks for a folder and makes a database file inside it:
+`FileCraft-<database>-<Browser-TAG>.filedb.json`. The file holds the folder
+index for that browser database. Another browser or another database makes
+its own file and does not overwrite this one. **Choose folder…** and drop
+index the folder in the browser for this session only and do not write a
+database file. Chrome or Edge is needed for **Add folder…** to write the
+database file into the folder. Browser mode reads names, types and plain text;
+it has no OCR and no typed folder paths.
+
+Build 31 makes the browser database file name exact for each browser and
+database, so adding a shared folder in a second browser does not overwrite the
+first browser's file. Opening a file from a copy pulled from another copy (a
+3rd database) now follows the pull chain back to the original folder. In
+browser mode, Store, Pull again, export, Rename current and Remove source work
+too.
+
+Build 32 adds **Database files…** and an **Analysis** tab to the File library.
+
+**Database files…** is a file manager for database files. In browser mode the
+built-in database is the **Master DB**. Make a new Master DB (**New master…**),
+set another database as the Master DB (**Set as master**, also in the
+Databases row), **Load / Use**, **Rename**, **Save copy**
+(`FileCraft-<slug>-<Browser-TAG>.master.filedb.json`) or **Delete** a database
+that is not the Master DB. **Load file as database…** reads a `.filedb.json`
+file (a saved Master copy or a folder database file) as a new database. Each
+source in a folder DB shows its folder database file with **Save file**,
+**Load from file**, **Rename file** and **Delete file**. In Local server mode
+the same window lists the SQLite databases on the server with Load / Use,
+Rename and Delete.
+
+The **Analysis** tab shows space use for the selected source or all sources:
+size filters (min and max MB), older than days, extension list and exclude
+name patterns; total size, file, folder and zero-byte counts; a treemap with
+folder drill-down; a folder size tree with percent bars; file types and file
+age breakdowns; largest and oldest files; snapshots with compare (From and To,
+including Current) for added, removed, grown and smaller files; and
+**Download HTML report**. TreeSize desktop features that need Windows admin
+access (NTFS/MFT direct scan, shell integration, Recycle Bin, secure delete,
+scheduled background scans or email) are not part of FileCraft.
+
+Build 33 adds file-manager and quick-access features from RustyFiles and WinRust
+to the File library.
+
+- **Tabs:** New tab opens another tab. Switch tabs, pin a tab (★), rename a tab
+  (double-click it) and drag tabs to reorder them. Tabs and Quick access pins
+  stay after a reload, separate for each database and storage mode.
+- **Quick access:** Pin folder adds the current source folder to the sidebar.
+  Click a pin to open it; click × to remove it.
+- **Quick search (Alt+Space or Ctrl+K):** a palette for files, sources, tabs
+  and actions. `ext:pdf` and `kind:image` filter results. A sum such as `2+2*2`
+  shows the result; Enter copies it. Up/Down moves, Enter runs, Esc closes.
+- **Search operators:** the Search box and Search tab accept `ext:rs` and
+  `kind:image` tokens.
+- **Quick preview (DirectLook-style):** Preview, or Space on a focused file
+  name, opens a preview card with facts, text and pictures. Arrow keys move to
+  the previous or next file; Space or Esc closes it.
+- **List and Grid views:** switch the file list between rows and cards. The
+  choice stays after a reload.
+- **Compare folders:** Compare… compares the current folder with another
+  source and folder path. Files are marked different, left only, right only or
+  same (times within 2 seconds count as the same). Select left differences
+  selects those files for Store in another database.
+- Existing FileCraft conversions, archive/PDF/media preview, hex, hashes, OCR,
+  duplicates, snapshots and exports stay in place.
+
+Desktop-only RustyFiles and WinRust features are not included: Windows shell,
+taskbar, task manager and disk cleaner; Recycle Bin and secure delete; direct
+NTFS/MFT scans; bulk rename or undo on disk; FTP, SFTP and cloud mounts; Ferry
+device transfer, background services, scheduled scans and debloat.
+
+Build 34 adds an HTTP download manager from HyperDownload to the File library.
+It needs the local server. In browser mode the Downloads tab shows that the
+local server is needed.
+
+- **Downloads tab:** paste an http or https link, an optional file name and an
+  optional expected SHA-256. Pick the server Downloads folder or a source root
+  as the save folder.
+- **Several connections:** a file uses up to the set number of Range
+  connections (default 4, 1 to 8 in Download settings). Sites without Range
+  support use one connection.
+- **Pause and resume:** partial data stays in a hidden `.fcpart` file in the
+  save folder. Paused downloads continue from the saved parts, also after a
+  server restart. Cancel removes the partial file.
+- **Queue and limits:** Download settings sets the download folder, how many
+  downloads run at the same time (1 to 5, default 2) and connections per file.
+- **Progress and checks:** the list shows status, a progress bar, size, speed,
+  time left, connection count, save path and SHA-256. A file with a different
+  SHA-256 than the expected value is marked as an error and stays on disk.
+  Finished downloads into a source root are scanned into that source.
+- **Actions:** Pause, Resume, Retry, Cancel and Remove record. A 404 or other
+  site error shows the site message.
+- HyperDownload torrents and magnet links, seeding, watch while downloading,
+  the Chrome/Edge/Firefox extension, Windows startup and register, aria2
+  JSON-RPC, the Windows player and Mark of the Web are not included. Existing
+  FileCraft preview, conversion and archive features stay in place.
+
+### 2. Inspect it
+
+The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
+modified date, entropy (with a plain meaning), first bytes, SHA-256, SHA-1, MD5,
+CRC32 (each with a Copy button), and type facts: pixel size, text lines, words
+and encoding, table rows and columns, archive size and compression, binary
+machine type and so on.
+
+The **Hex & text** tab shows the raw bytes in pages of 1,024 bytes, with
+First/Back/Next/Last and "Go to offset", plus the readable strings found in the
+first 2 MB.
+
+### 3. Preview it
+
+| Kind | Preview |
+| --- | --- |
+| Picture the browser can decode | the picture, Fit or 100 % zoom, pixel size |
+| Text and code | line-numbered text, line cap 5,000; encoding picker (Auto, UTF-8, Windows-1252, ISO-8859-1, UTF-16 LE/BE) |
+| JSON | formatted view (the file does not change) |
+| CSV / TSV | table view, or the raw text |
+| HTML | the page as it looks in a sandboxed frame (own styles kept, scripts and forms off), the clean page (no styles), or the source |
+| Markdown | rendered page, or the source |
+| PDF | page by page with Back/Next (pdf.js) |
+| Word, ODT, RTF, EPUB, FB2, EML, VCF, ICS… | the document as clean HTML (CraftWorks reader) |
+| Excel, OpenDocument sheet… | the cells as a table |
+| PowerPoint, OpenDocument slides… | one card for each slide |
+| CBZ comic | contact sheet of the pages |
+| ZIP (and APK, JAR, XPS, KRA, ORA, 3MF, WHL…) | the entry list with sizes and dates; press a file to look inside it (pictures, text, HTML pages and PDF show in place), or Save to keep it |
+| Sound, video | a player |
+| Font | a specimen at 20, 36 and 60 px with your own sample text |
+| Everything else | name, facts and the first 512 bytes in hex |
+
+### 4. Convert it
+
+Each conversion makes a new copy in the Downloads folder; the original file is
+never changed. The button list only shows what fits the file:
+
+- **Name:** save a copy with the right extension (`.png`, `.pdf`, `.txt`…).
+- **Picture:** PNG, JPEG or WebP. Clear parts stay clear in PNG/WebP and turn
+  white in JPEG. Long side is capped at 6,000 px.
+- **Text:** UTF-8 text (from the picked encoding); Base64 text for any file.
+- **Table:** CSV, TSV, JSON records, a small HTML table.
+- **JSON:** formatted, compact, or CSV rows (a list, or a list of objects; a
+  wrapper object with one array uses that array).
+- **HTML:** the page with its styles and no scripts or forms, clean HTML, plain
+text from HTML. **Markdown:** HTML page.
+- **Documents:** plain text and clean HTML.
+- **Sheets:** CSV and JSON.
+- **Slides:** a text outline of every slide.
+- **PDF:** plain text of every page (first 400 pages), or one PNG per page in
+  a ZIP at 108 DPI (first 60 pages).
+- **ZIP:** every file unpacked into a fresh ZIP (new archive is deflated again).
+- **GZIP:** the file inside, under its own name.
+
+### 5. See the extension list
+
+The **Extension list** button in the top bar opens the list: 682 extensions in
+14 groups (Images, Documents, Text, Code, Ebooks & comics, Archives, Sound,
+Video, 3D & CAD, Fonts, Programs, Data, Disks, Email & contacts). The window
+has three buttons: **All**, **✓ Supported** and **— Unsupported**. Each button
+shows a card that says what the section is for:
+
+- **✓ Supported** (610): FileCraft finds the type from the file itself (bytes,
+  text, or an alias of a checked type), and a made test file of it passes in
+  the automated tests. Each row shows how FileCraft finds it and what it does
+  with the file: view → convert. 322 are found from bytes, 195 from text, 93
+  are alias names (`.jpeg`, `.docm`, `.cbr`, `.potx`…).
+- **— Unsupported** (72): name only; FileCraft has no byte check yet and marks
+  such files **Name only**. This is the to-do list: each row shows apps that
+  open the file and the next step to add a real check.
+
+Rows also show **Apps that open it** where known: 407 of 682 rows have this
+line (335 supported, 72 unsupported). Supported rows get apps from the public
+gist [Interactive Guide to File Extensions: Descriptions & Tools](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
+by madhurimarawat (159 entries; emoji and backticks removed, alias names use
+the apps of their type; `.mod`, `.json`, `.tar` and video `.ts` are left out
+because the gist rows are for other types). The 72 unsupported rows and the names
+added in Builds 8, 9, 10, 11, 12 and 13 use a short pick of apps where the gist
+has no row. The gist still lists 70 names FileCraft does not have; the 7 names from
+the GeeksforGeeks list are covered. The Wikipedia list has about 1640
+extensions: 340 were in FileCraft before Build 9, and Build 9 adds 67 of the
+missing names. The other ~1230 are niche, game-specific or ambiguous names,
+so they are not added. The Library of Congress list has 340 format groups;
+many are codecs or formats FileCraft already knows under another name
+(.wav, .tif, .jpg), Build 10 adds 30 of the useful missing names, and the
+other groups are codecs, old cameras or niche data formats. The
+file-extensions.org "System file" list has 472 extensions: 18 were in
+FileCraft, and Build 11 adds 20 of the missing names. Most of the other ~434
+are internal cache, device, font and installer files with no fixed header, or
+plain text that shares a name with another type, so they are not added. The
+other file-extensions.org file-type lists (40 pages) have 9694 distinct
+extensions: 438 were in FileCraft before Build 12, Build 12 adds 40 of the
+missing names, and Build 13 adds 27 more from across the lists (including .shp
+and .shx, which had a check already but no row). Most of the other ~9189 are
+rare, vendor or unclear names, so they are not added.
+
+Search by extension, type, MIME type, app or next step; filter by section or
+group. The same data is in `docs/EXTENSIONS.md` (grouped tables with an Apps
+column, plus the unsupported to-do table) and `docs/extensions.csv` (one row
+per extension, for spreadsheets). `node tools/check-types.js` checks every row
+again, updates the tick marks in `js/types.js` and rewrites both files.
+`npm test` runs the checker too.
+
+### 6. Catalog and search a local library (Build 18)
+
+The **File library** button in the top bar opens the local catalog (it needs
+the small Node server above). It has four views on one page:
+
+- **Browse.** Pick a source on the left, or **All sources**. Press a folder row
+to go down; the crumbs and **Up** go back. Folder rows show their total file
+count and size. **Open** on a file closes the library and opens the file in
+the main FileCraft viewer.
+- **Search.** Type words to search names, paths and text together (all words,
+exact phrase, or name only), filter by kind, and sort by relevance, name,
+size, date or path. Hits show their source, kind, size and a marked snippet;
+text hits say `text`, `pdf` or `ocr`. With an empty box the same view lists
+and sorts files.
+- **Storage.** Totals for the selected source or all sources, the largest
+files, and duplicate groups found by SHA-256 with the wasted bytes.
+- **Add a source.** Type a folder path (suggestions for Documents, Google
+Drive and OneDrive appear when those folders exist) and press **Scan folder**,
+or drop a folder on the drop card. A drop copies the folder with its
+subfolders and empty folders, then indexes it. Each source has **Rescan**,
+**Run OCR** and **Remove** buttons. Remove keeps files on disk for scanned
+sources and deletes the copied folder for a drop.
+- **Store in another database.** Tick the box on files or folders, or
+right-click a row, then pick a database and press **Store**. The copy shows
+as `Pulled from "<database>" / <source>` and has **Pull again** instead of
+**Rescan**. Google Drive and OneDrive suggestions use the local synced
+folder; on Windows Google Drive is often `G:\My Drive`.
+
+Search results can show the extracted text in a Text window, with **Copy** and
+**Download .txt**, or open the file in FileCraft. The top bar has **Export for
+AI (.jsonl)** (metadata plus text for each file) and **Export CSV**. Text and
+OCR work without extra setup for plain text, HTML, PDF text layers and the
+CraftWorks formats. OCR needs Tesseract on `PATH` or the optional `tesseract.js`
+package from `npm install`; OCR of scanned PDF pages also needs `pdftoppm`
+from Poppler. All facts, limits and the planned move to a stronger backend
+are in [docs/CATALOG.md](docs/CATALOG.md).
+
+## Safety and limits
+
+- All work is local. Nothing is sent anywhere. The file library server binds to
+  `127.0.0.1` by default, stores its data in `server/data`, has no login and
+  must not be exposed to the internet.
+- Hex pages are 1,024 bytes. Strings scan the first 2 MB and list up to 160.
+- Text preview stops at 5,000 lines and 200 KB per ZIP entry; the Convert tab
+  always works on the whole file.
+- ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
+  "Unpack all". A larger result stops with a clear message. ZIP entry preview
+  uses the same 200 MB per-entry cap as Save; preview text still stops at 200 KB.
+- Dropped folders on the file detective open as folders in **Case files**.
+  Each folder loads one level at a time when you open it. A file is read only
+  when you press it inside its folder; the rest of the folder is not loaded
+  into memory. Folders deeper than 20 levels are not opened.
+- **Not supported** in the static page: password-protected files (ZIP entries
+  say "locked"; Office files say "Password-locked"), unpacking
+  RAR/7z/BZIP2/XZ (they are named, not opened), writing back to Office/PDF/EPUB,
+  OCR of scanned PDFs. (The local File library can OCR pictures and scanned
+  PDFs when Tesseract and Poppler are installed.)
+- The local library does not sign in to Google Drive or OneDrive. It scans
+  their local sync folders, or a folder dropped in the browser. It has no file
+  watcher: press **Rescan** after files change. Files over the read, hash or
+  OCR limits are still listed, with that fact missing and the reason shown.
+- Old binary Office formats (.doc, .xls, .ppt) give their text only, as in the
+  bundled reader.
+- Preview of HEIC, TIFF, PSD and camera RAW depends on the browser's own image
+  decoder; when the browser cannot draw it, FileCraft says so and still offers
+  the hex view and Base64 copy.
+
+## Files
 
 ```
-cd filedetective
-python3 -m http.server 3000
-# open http://localhost:3000
+index.html, app.css        the page and its look
+js/types.js                the extension list: name, MIME, group, how it is found, preview, convert, tick, app and next step (unsupported)
+js/identify.js             signatures, container sniffing, text and name checks
+js/hash.js                 CRC32, MD5, SHA-1/256 (Web Crypto), entropy, strings, Base64
+js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream)
+js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
+js/app.js                  screen, previews, conversions, samples, extension list, events
+js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
+server/server.js           local library server: static page, HTTP API, job queue
+server/store.js            CatalogStore: SQLite + FTS5 schema, search, browse, storage, export
+server/scanner.js          folder walk, incremental scan, OCR pass, folder totals
+server/extract.js          text extraction by type, PDF.js in Node
+server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
+js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
+js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
+test/*.test.js             46 node:test tests (identify, hash, zip, tables, types, catalog)
+tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
+docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
+docs/extensions.csv        the same list as a spreadsheet (made by the checker)
+docs/CATALOG.md            file library design, research notes, API, limits and migration plan
 ```
 
-The tests use Node.js only:
+The bundled readers are copies from `apps/syncraft/js/vendor/` in the craft
+workspace, made by the same author. They are unchanged.
+
+## Tests and checks
 
 ```
-npm test                  # 46 pass, 0 fail
+npm test                  # 46 pass, 0 fail (includes the type checker)
 node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
+node server/server.js     # local library at http://127.0.0.1:4318/
 ```
 
-*(The app itself does not need Node. Node is for the tests, the checker and the
-optional File library.)*
+Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
 
-### File library (local, Build 19)
+- "Try sample files" makes 8 files in the page (PNG, text, CSV, JSON, a
+  mislabeled PNG named `.jpg`, DOCX, PDF, ZIP); all open, no page errors.
+- Real files uploaded: a 38 KB PDF, a PDF named `.txt`, Markdown, EPUB, GZIP,
+  a text file named `.jpg`, random `mystery-unknown.dat`, a 13 MB 3200 × 3200
+  PNG, a minimal XLSX workbook, a Windows-1252 text file and a 5 KB text file
+  dropped on the window.
+- Previews seen working: picture (with pixel size), text with line numbers,
+  CSV table, formatted JSON, Markdown rendered and source, HTML sandbox shell,
+  DOCX, XLSX table, EPUB, PDF page with drawn text, ZIP list and entry peek.
+- Conversions checked from the saved bytes: text, CSV → JSON/CSV, JSON → CSV,
+  rename (`.png`, `.pdf`, `.txt`), PNG → JPEG/WebP, DOCX → TXT/HTML, EPUB →
+  TXT, PDF → TXT and PNG ZIP, ZIP unpack, GZIP unpack, XLSX → CSV/JSON, Base64.
+- Encoding picker: Windows-1252 file shows `café` on Automatic and a
+  replacement mark when forced to UTF-8.
+- Hex pages, offset jump and strings list; remove one file, Clear all.
+- No sideways scroll at 1280 × 800 or 600 × 900.
+- Build 2, extension list: the button shows 491; the window lists 491 rows
+  in 14 groups, 323 checked and 168 name only. Search `sqlite` → 3 rows, `gif` → 1,
+  `zzzz` → "No extensions match that search", group 3D & CAD → 25 rows
+  (`.glb` checked, 24 name only); Checked filter → 323 rows, 0 name only;
+  Disks group → 7 checked and 10 name only; Escape, Close and a click on the
+  dark backdrop close it. No row overflow at 600 × 900, no page errors.
+- Build 2, name-only guesses and `.ts`: a random `plan.dwg` → "AutoCAD
+  drawing (DWG)", "Only the name says …", Name only; a random `hero.cbr` →
+  "Comic book RAR archive (CBR)", Name only; `stream.ts` with transport
+  stream bytes → MPEG transport stream; `types.ts` with text → TypeScript;
+  `photo.JPEG` with PNG bytes → Name disagrees; `poster.eps` → EPS image.
+- Build 3: badge `Build 3`; extension list shows `491 extensions · 457 checked
+  with a made test file · 34 name only`. 12 made files were given to the file
+  input in the page (made in script, not real files from other apps):
+  `paint.kra` → Krita document (ZIP package), `part.3mf` → 3MF 3D print model,
+  `setup.msi` → Windows installer (MSI), `bootx64.efi` → EFI firmware program,
+  `plan.dwg` → AutoCAD drawing (DWG), `module.pyc` → Python bytecode,
+  `page.mht` → MIME HTML web page (MHT), `doc.fodt` → Flat OpenDocument text,
+  `scene.gltf` → glTF 3D model (JSON), `cam.nef` → Nikon RAW photo,
+  `stream.mts` → AVCHD video stream (MTS), `trail.obj` → Wavefront OBJ 3D
+  model. All show "Name agrees" and the evidence line in the Overview tab.
+  Preview: `paint.kra` and `part.3mf` give the ZIP entry list; `page.mht` gives
+  text; `doc.fodt` opens in the reader (says "Empty OpenDocument" for the empty
+  made file); `scene.gltf` and `trail.obj` give the hex fallback. No page
+  errors (only a `favicon.ico` 404); no sideways scroll at 1280 × 800.
+  Screenshot `shots/filecraft-13-build3-1280.png`; `docs/types-list.png` was
+  taken again.
+- Build 4: badge `Build 4`; extension list shows `491 extensions · 466 checked
+  with a made test file · 25 name only`. 10 made files were given to the file
+  input in the page (made in script): `people.dbf` → dBASE table (DBF),
+  `pic.wbmp` → Wireless Bitmap (WBMP), `screen.fnt` → Windows bitmap font (FNT),
+  `shot.iiq` → Phase One RAW photo, `doc.abw` → AbiWord document,
+  `pic.svgz` → Compressed SVG image, `x.rds` → R data file (RDS), `x.rdata` →
+  R data file, `x.orc` → R object cache, `plain.gz` → Gzip archive. All show
+  "Name agrees" and the evidence line. No page errors (only the old
+  `favicon.ico` 404); no sideways scroll at 1280 × 800. Screenshot
+  `shots/filecraft-14-build4-1280.png`; `docs/types-list.png` was taken again.
+- Build 5: badge `Build 5`; extension list shows `491 extensions · 477 checked
+  with a made test file · 14 name only`. 11 made files were given to the file
+  input in the page (made in script; the ZIP packages were made with the app's
+  own ZIP maker): `track.mka` → Matroska audio, `report.pages` → Apple Pages
+  document (ZIP package), `budget.numbers` → Apple Numbers spreadsheet (ZIP
+  package), `talk.key` → Apple Keynote presentation (ZIP package),
+  `book.ibooks` → Apple iBooks ebook, `letter.wps` → WPS Writer document,
+  `shot.sr2` → Sony RAW photo (SR2), `backup.zpaq` → ZPAQ archive, `old.sit` →
+  StuffIt archive, `new.sitx` → StuffIt X archive, `note.gpg` → OpenPGP data
+  (GPG). All show "Name agrees" and the evidence line. No page errors except
+  one 404 in the console (the old favicon fetch); no sideways scroll at
+  1280 × 800. Screenshot `shots/filecraft-15-build5-1280.png`;
+  `docs/types-list.png` was taken again.
+- Build 6: badge `Build 6`; the Extension list window has All (491), ✓ Supported
+  (477) and — Unsupported (14) buttons. All shows both section cards and 491
+  rows; Supported shows the Supported card and 477 rows; Unsupported shows the
+  Unsupported card and 14 rows. Every unsupported row shows an app that opens
+  it and a next step (14 apps, 14 next steps). Search `sketchup` in Unsupported
+  gives 1 row (`.skp`); group Disks gives 6 rows; `zzzz` gives the empty
+  message. No sideways scroll, clipped button or row overflow at 1280 × 800 or
+  600 × 900; all local assets 200; the console has only the old `favicon.ico`
+  404 (plus a 401 from the browser extension, not the app). Screenshots
+  `shots/filecraft-16-build6-all-1280.png`,
+  `shots/filecraft-16-build6-unsupported-1280.png`,
+  `shots/filecraft-16-build6-all-600.png` and
+  `shots/filecraft-16-build6-unsupported-600.png`; `docs/types-list.png` was
+  taken again (viewed: All at 1280, Unsupported at 1280 and 600).
+- Build 7: badge `Build 7`; Extension list shows 216 "Apps that open it" lines
+  (202 in Supported, 14 in Unsupported). `.png` → Photoshop, GIMP, Figma;
+  `.jpeg` and `.tif` get the apps of their type; `.ts` TypeScript shows VS
+  Code, Angular, Deno while `.ts` video has no app line; `.mod`, `.json` and
+  `.tar` have no app line. Search `photoshop` in Supported gives 13 rows.
+  Unsupported still shows 14 apps and 14 next steps. Footer links to the gist.
+  No overflow at 1280 × 800 or 600 × 900; console only the old `favicon.ico`
+  404. Screenshots `shots/filecraft-17-build7-supported-1280.png`,
+  `shots/filecraft-17-build7-search-1280.png`,
+  `shots/filecraft-17-build7-unsupported-1280.png` and
+  `shots/filecraft-17-build7-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: Supported 1280, search 1280, Unsupported 600).
+- Build 8: badge `Build 8`; extension list shows `498 extensions · 484
+  supported · 14 unsupported`; 223 "Apps that open it" lines in All (209 in
+  Supported, 14 in Unsupported). 7 made files were given to the file input:
+  `page.asp` → Active Server Page (ASP), `site.aspx` → ASP.NET page (ASPX),
+  `old.arc` → ARC archive, `mail.hqx` → BinHex archive (HQX), `clip.ra` →
+  RealAudio, `beep.snd` → Sound audio (SND), `survey.dta` → Stata data file
+  (DTA). All show the right type and "Name agrees"; the ASP evidence reads
+  "Text with <% server code and an ASP directive or a Response/Request call".
+  Search `stata` finds `.dta`. No overflow at 1280 × 800 or 600 × 900; only
+  the old `favicon.ico` 404 in the console. Screenshots
+  `shots/filecraft-18-build8-asp-1280.png` and
+  `shots/filecraft-18-build8-all-600.png`; `docs/types-list.png` retaken
+  (viewed: ASP overview 1280, extension list 1280, All 600).
 
-The **File library** needs Node 22.5 or newer (built-in `node:sqlite` with
-FTS5) and runs on the same computer:
+- Build 9: badge `Build 9`; extension list shows `565 extensions · 508
+  supported · 57 unsupported`; 290 "Apps that open it" lines in All (233 in
+  Supported, 57 in Unsupported), 57 next steps in Unsupported. 30 made files
+  were given to the file input: 10 byte files (wink.lnk, scan.dcm, map.shp,
+  boot.evtx, mail.pst, mail.ost, cursor.ani, bank.sf2, align.bam, prof.icm)
+  and 20 text files (key.ppk, disc.cue, files.desktop, site.url, refs.ris,
+  money.qif, bank.ofx, gene.fasta, reads.fastq, water.mol, reads.sam,
+  data.jsonld, hotkeys.ahk, app.applescript, tool.au3, old.bas, page.erb,
+  site.jsp, prog.for, prog.f77). All 30 show the right type and "The name
+  agrees". Search `vpk` shows the Valve pak row with its app and next step.
+  No overflow at 1280 × 800 or 600 × 900; no console messages seen in the
+  Build 9 checks. Screenshots `shots/filecraft-19-build9-all-1280.png`,
+  `shots/filecraft-19-build9-unsupported-1280.png`,
+  `shots/filecraft-19-build9-unsupported-600.png` and
+  `shots/filecraft-19-build9-all-600.png`; `docs/types-list.png` retaken
+  (viewed: extension list 1280, Unsupported 600).
 
-```
-node server/server.js     # http://127.0.0.1:4318/
-```
+- Build 10: badge `Build 10`; extension list shows `595 extensions · 531
+  supported · 64 unsupported`; 320 "Apps that open it" lines in All (256 in
+  Supported, 64 in Unsupported), 64 next steps in Unsupported. 24 made files
+  were given to the file input (frame.dpx, cloud.e57, scan.las, model.u3d,
+  game.woz, apple.a2r, stream.nsv, old.shn, survey.sav, winmail.tnef,
+  map.gpkg, data.cdf, avatar.vrm, photo.mrw, book.xlsb, image.jpx,
+  note.emlx, page.warc, lib.xpt, score.musicxml, subs.ttml, show.smil,
+  record.mods, score2.mei). All 24 show the right type and "The name
+  agrees". Search `mxl` shows the Compressed MusicXML row with its app and
+  next step. No overflow at 1280 × 800 or 600 × 900; console only the old
+  `favicon.ico` 404. Screenshots `shots/filecraft-20-build10-all-1280.png`,
+  `shots/filecraft-20-build10-unsupported-1280.png` and
+  `shots/filecraft-20-build10-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 600).
 
-Press **File library** in the top bar. Scans read named folders in place
-(Documents, Google Drive or OneDrive sync folders, another folder) and keep
-the folder tree. Folders dropped in the browser are copied under
-`server/data/libraries/` with their subfolders and empty folders. Search covers
-file names, paths and extracted text with SQLite + FTS5. OCR uses Tesseract on
-`PATH` or the optional `tesseract.js` package from `npm install`; scanned PDF
-pages also need Poppler's `pdftoppm`. Storage view shows largest files and
-SHA-256 duplicate groups; export links make JSONL (with text, for AI and
-search pipelines) and CSV. The server has no login and binds to `127.0.0.1` by
-default. Start options, limits, API and the plan for a later move to
-PostgreSQL/Meilisearch are in [docs/CATALOG.md](docs/CATALOG.md).
+- Build 11: badge `Build 11`; extension list shows `615 extensions · 544
+  supported · 71 unsupported`; 340 "Apps that open it" lines in All (269 in
+  Supported, 71 in Unsupported), 71 next steps in Unsupported. 13 made files
+  were given to the file input (boot.evt, app.pf, crash.mdmp, heap.hdmp,
+  dump.kdmp, help.hlp, bill.bom, edit.swp, view.nib, store.bcd, ntuser.hiv,
+  lib.tlb, scrap.shs). All 13 show the right type and "The name agrees".
+  Search `msc` shows the console row with its app and next step. No overflow
+  at 1280 × 800 or 600 × 900; console only the old `favicon.ico` 404.
+  Screenshots `shots/filecraft-21-build11-all-1280.png`,
+  `shots/filecraft-21-build11-unsupported-1280.png` and
+  `shots/filecraft-21-build11-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 600).
 
-## The extension list
+- Build 12: badge `Build 12`; extension list shows `655 extensions · 583
+  supported · 72 unsupported`; 380 "Apps that open it" lines in All (308 in
+  Supported, 72 in Unsupported), 72 next steps in Unsupported. 41 made files
+  were given to the file input: 40 new supported names (for example zeiss.czi,
+  coolpix.nrw, galaxy.srw, epson.erf, leica.rwl, call.awb, movie.eac3,
+  sample.8svx, song.rmid, clip.ivf, lib.ar, app.aab, pkg.appxbundle, game.nes,
+  game.z64, game.v64, game.n64, disk.adf, disk.chd, game.cso, site.webloc,
+  subs.idx, book.opf, book.fb3, disc.ccd, draw.vdx, sten.vsx, tmpl.vtx,
+  addr.mab, deck.potx, deck.potm, slide.sldx, slide.sldm, addin.ppam,
+  book.xlam, db.accda, users.mda, users.mdw, contacts.vcard, book.kf8) and
+  notes.one. The 40 new supported names show the right type and "The name
+  agrees"; notes.one shows the OneNote row as "Only the name says ..." (Name
+  only). Search `OneNote` shows that row with its app and next step. No
+  overflow at 1280 × 800 or 600 × 900; console had no errors. Screenshots
+  `shots/filecraft-22-build12-all-1280.png`,
+  `shots/filecraft-22-build12-unsupported-1280.png` and
+  `shots/filecraft-22-build12-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 1280 and 600).
 
-| | Count | Meaning |
-|---|---:|---|
-| All | 682 | Every extension in the catalog |
-| ✓ Supported | 610 | Found from bytes (322), from text (195) or as an alias of a checked type (93). A made test file for each passes the checker. |
-| — Unsupported | 72 | Name only. FileCraft says "Only the name says …" and marks the file **Name only**. Each row shows apps that open the file and the next step to add a real check. |
+- Build 14: local preview badge `Build 14`; 8 sample files load; sample PDF
+  shows "The bytes say PDF document"; inline SVG favicon; no console errors;
+  Extension list `682 extensions · 610 supported · 72 unsupported`, 682 rows,
+  407 app lines; GitHub link in the list footer; no overflow at 600 × 900
+  while the list is open. Live GitHub Pages site
+  `https://xoxide101.github.io/filedetective/`: badge `Build 14`, 8 sample
+  files, PDF verdict right, list `682 extensions · 610 supported · 72
+  unsupported` (682 rows, 407 app lines), no console errors. Screenshot
+  `shots/filecraft-24-build14-githubio-1280.png`; `docs/screenshot.png` (main
+  app with the sample PDF in Preview) and `docs/types-list.png` retaken.
 
-The full list with notes is in [docs/EXTENSIONS.md](docs/EXTENSIONS.md) and
-[docs/extensions.csv](docs/extensions.csv). You can also open the Extension
-list inside the app.
+- Build 15 (real ZIP `Letterhead_8-5x11.zip` from the user): badge `Build 15`;
+  Preview tab lists 2 entries; press `Letterhead_8.5x11.pdf` -> peek header
+  `58 KB · PDF document`, `Save file` + `Close`, bar `Page 1 of 1 · 58 KB`,
+  canvas 904 × 1163 with the page drawn; press `Letterhead_8.5x11.jpg` -> image
+  2625 × 3375; `Save file` in each peek toast `Saved …` and the two downloads
+  are byte-identical to the files in the ZIP (cmp); Convert -> "Unpack all
+  files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
+  files, byte-identical after unzip. No console errors. Screenshots
+  `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed). The same ZIP
+  on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
+  shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
-![The extension list with its filters and section cards](docs/types-list.png)
+- Build 17 (made files): badge `Build 17`; `mystery.jpg` (PNG bytes) -> verdict
+  "The bytes say PNG image … the file is mislabeled. Use the .png name.",
+  `Name disagrees` pill, `Save as .png` button, Overview name check "Does not
+  agree with the bytes — the bytes say .png"; press `Save as .png` -> toast
+  `Saved mystery.png`, download byte-identical to the source (73 bytes).
+  `data.html` (JSON bytes) -> JSON data, `.json`; `table.json` (CSV bytes) ->
+  CSV table, `.csv`; `page.png` (HTML bytes) -> HTML page, `.html`; each shows
+  **mislabeled** in the case list and the matching `Save as .ext` button, and
+  `data.html` Convert tab lists "Save with the right name (.json)". `run.bash`
+  with `#!/bin/bash` -> Shell script, "The name agrees (.bash)". No console
+  errors. Screenshot `shots/filecraft-28-build17-mislabeled-1280.png` (viewed).
+  A script also ran 13,982 sample/name pairs (each of the made test files
+  against 23 wrong names): every pair that names another proven type is
+  flagged, except ZIP containers named `.zip`, gzip data named `.gz`, PE
+  programs named `.exe`, SQLite data named `.sqlite`, XML formats named
+  `.xml`, text named with a generic text name (`.txt`, `.md`, `.csv`, `.py`
+  and so on by name) and alias names.
 
-## Privacy
+- Build 16 (made page `bakery.html`): badge `Build 16`; Overview shows the
+  file facts; Preview has Page / Clean / Source; Page renders the styled page
+  in a 518 px sandboxed frame (orange header, hero grid, data-URI picture,
+  table; script did not run); Clean has no page styles; Convert -> "Web page
+  with styles (.html)" saves `bakery-safe.html` (no `<script>`, `<form>`,
+  `action` or event handler; styles and the input kept). A ZIP holding the
+  same page (`pagepack.zip`): press the entry -> page preview in the ZIP
+  viewer with `Save file` + `Close`. No console errors. Screenshots
+  `shots/filecraft-27-build16-html-page-1280.png`,
+  `shots/filecraft-27-build16-html-clean-1280.png` and
+  `shots/filecraft-27-build16-zip-html-page-1280.png` (viewed).
 
-- Files are read in the browser with the File API. They are not uploaded
-  anywhere unless you use the optional File library.
-- The optional File library runs only on your computer (`127.0.0.1`), reads
-  scanned folders in place, copies dropped folders into `server/data` and keeps
-  its SQLite catalog there. It does not sign in to a cloud service; it scans
-  local Google Drive or OneDrive sync folders, or a folder you drop in.
-- The GitHub Pages site has no backend, no account, no cookies and no
-  analytics. The page loads only its own files from GitHub Pages. The PDF
-  reader (pdf.js) is bundled in `js/vendor/`.
+- Build 13: badge `Build 13`; extension list shows `682 extensions · 610
+  supported · 72 unsupported`; 407 "Apps that open it" lines in All (335 in
+  Supported, 72 in Unsupported), 72 next steps in Unsupported. 27 made files
+  were given to the file input (track.dff, disk.dms, game.ipf, disk.2mg,
+  tape.tzx, game.gba, map.shp, map.shx, map.kmz, old.qcow, install.swm,
+  install.esd, mail.oft, draw.vss, draw.vst, kodak.kdc, kodak.dcr, mamiya.mef,
+  hassy.fff, disc.mds, list.asx, list.xspf, map.osm, setup.inf, chain.p7b,
+  req.csr, msg.pgp). All 27 show the right type and "The name agrees". No
+  overflow at 1280 × 800 or 600 × 900; console had no errors. Screenshots
+  `shots/filecraft-23-build13-all-1280.png`, `-all-600.png`,
+  `-unsupported-1280.png` and `-unsupported-600.png`; `docs/types-list.png`
+  retaken (viewed: extension list 1280, Unsupported 1280 and 600).
 
-## How it works
+- Build 14: local preview badge `Build 14`; 8 sample files load; sample PDF
+  shows "The bytes say PDF document"; inline SVG favicon; no console errors;
+  Extension list `682 extensions · 610 supported · 72 unsupported`, 682 rows,
+  407 app lines; GitHub link in the list footer; no overflow at 600 × 900
+  while the list is open. Live GitHub Pages site
+  `https://xoxide101.github.io/filedetective/`: badge `Build 14`, 8 sample
+  files, PDF verdict right, list `682 extensions · 610 supported · 72
+  unsupported` (682 rows, 407 app lines), no console errors. Screenshot
+  `shots/filecraft-24-build14-githubio-1280.png`; `docs/screenshot.png` (main
+  app with the sample PDF in Preview) and `docs/types-list.png` retaken.
 
-| Path | What it is |
-|---|---|
-| `index.html`, `app.css` | The single page and its styles |
-| `js/identify.js` | The detector: signatures, structure checks, text sniffing, name checks |
-| `js/types.js` | The catalog of 682 extensions: name, MIME type, kind, group, apps |
-| `js/app.js` | The interface: case list, tabs, conversion, extension list |
-| `js/catalog.js` | The File library page: sources, tree browse, search, storage, folder drop, OCR text |
-| `server/` | Local library server: HTTP API, job queue, SQLite + FTS5 store, scanner, text extraction, OCR (`server.js`, `store.js`, `scanner.js`, `extract.js`, `ocr.js`) |
-| `js/hash.js`, `js/zip.js`, `js/tables.js` | Checksums, ZIP reading and writing, table helpers |
-| `js/vendor/` | Bundled readers: pdf.js (Apache-2.0) and CraftWorks file readers (MIT) |
-| `tools/check-types.js` | Makes one test file per supported type and checks the detector and the catalog |
-| `test/` | 46 `node:test` tests |
-| `docs/` | Extension list (`EXTENSIONS.md`, `extensions.csv`), library design ([CATALOG.md](docs/CATALOG.md)), screenshots and [development notes](docs/DEVELOPMENT.md) |
+- Build 15 (real ZIP `Letterhead_8-5x11.zip` from the user): badge `Build 15`;
+  Preview tab lists 2 entries; press `Letterhead_8.5x11.pdf` -> peek header
+  `58 KB · PDF document`, `Save file` + `Close`, bar `Page 1 of 1 · 58 KB`,
+  canvas 904 × 1163 with the page drawn; press `Letterhead_8.5x11.jpg` -> image
+  2625 × 3375; `Save file` in each peek toast `Saved …` and the two downloads
+  are byte-identical to the files in the ZIP (cmp); Convert -> "Unpack all
+  files to a new ZIP" -> `Letterhead_8-5x11-files.zip` (1022 KB) with both
+  files, byte-identical after unzip. No console errors. Screenshots
+  `shots/filecraft-25-build15-zip-pdf-peek-1280.png` and
+  `shots/filecraft-25-build15-zip-jpg-peek-1280.png` (viewed). The same ZIP
+  on the live Pages site (Build 15): PDF peek draws the page (904 × 1163) and
+  shows `Save file`; screenshot `shots/filecraft-25-build15-githubio-zip-pdf-1280.png`.
 
-## What was checked, and what was not
+- Build 18 (local library server, Chromium, 1280 × 800 and 600 × 900): badge
+  `Build 18`; **File library** opens the page against a local Node server
+  (SQLite 3.53.4 + FTS5, OCR engine `tesseract.js`). Scanned a made sample
+  folder as **Documents** (5 files, one PNG receipt OCR'd by real
+  `tesseract.js`): tree browse showed `Invoices` (3 files) and `Scans`
+  (2 files) with totals; search `invoice 1042` showed the text, PDF and
+  OCR receipt hits with marks; the Text window showed the OCR text. Storage
+  showed totals, largest files and one duplicate group; **Open** on
+  `menu.html` opened it in FileCraft with toast `Opened menu.html in
+  FileCraft`, and returning to the library kept the search. A synthetic folder
+  drop (nested `2026/Photos`, empty `2026/Empty`, `notes.txt`) made a source
+  with the same tree and empty folder; searching `blue tent` found 2 files.
+  After adding and deleting files on disk and pressing **Rescan**, search
+  `zebra audit` found the new line and old hits for the deleted copy were
+  gone. **All sources** search `zebra` found the file in Documents; export
+  links were `/api/libraries/1/export?format=jsonl` and `?format=csv`
+  (the requests returned 200 with the right filename and rows). No console
+  errors; no sideways scroll at 600 × 900. Screenshots
+  `shots/filecraft-29-build18-library-empty-1280.png`,
+  `shots/filecraft-29-build18-library-browse-1280.png`,
+  `shots/filecraft-29-build18-library-search-1280.png`,
+  `shots/filecraft-29-build18-library-ocr-text-1280.png`,
+  `shots/filecraft-29-build18-library-storage-1280.png`,
+  `shots/filecraft-29-build18-library-dropped-1280.png`,
+  `shots/filecraft-29-build18-library-dropped-search-1280.png`,
+  `shots/filecraft-29-build18-open-from-library-1280.png`,
+  `shots/filecraft-30-build18-library-600.png` and
+  `shots/filecraft-30-build18-all-sources-600.png` (viewed).
 
-- Checked in Chromium at 1280 × 800 and 600 × 900: the sample files, the
-  extension list counts and filters, and one made file for each of the 610
-  supported extensions. No page errors, no horizontal overflow.
-- Build 18–19 local library checked in Chromium (1280 × 800 and 600 × 900) with
-  made sample files: scanned a folder as Documents (5 files including a PNG
-  receipt OCR'd by real `tesseract.js`), tree browse, FTS search, OCR text
-  window, storage and duplicate group, **Open in FileCraft**, dropped folder
-  with nested and empty folders, incremental rescan after files changed, All
-  sources search, and export requests (JSONL/CSV, status and rows). On the
-  live Pages site (Build 19), the library shows the setup notes and hides the
-  export links when the local server is not running; the local server page
-  shows both export links.
-- Build 20: a ZIP with 9.3–9.96 MB entries (text, 1800 × 1800 PNG, padded PDF)
-  opens each entry in Preview on the local server and on the live Pages site,
-  instead of showing the old 8 MB limit message.
-- Build 22: dropped folders on the file detective open as clickable folder
-  rows (synthetic folder entries). A drop with nested folders, a loose file
-  and an empty folder showed folder rows with no `Empty file` rows. Clicking a
-  folder, a nested folder, a breadcrumb and a file all worked; the file opened
-  in the inspector with its folder path and joined the case list; the empty
-  folder showed `This folder is empty.`. No sideways scroll at 600 × 900.
-- Build 23: Case files is a file tree with folder twisties, type chips, name,
-  type, size and location; search and a type menu filter the tree. Previewable
-  files open on Preview with the report header hidden, PDF pages scaled to fit
-  width and height, documents and ebooks fit to the window, and the file data
-  below the preview. A made ZIP named `watercolor-set.brush` showed its PNG
-  preview centred with the data below; a made EPUB opened in the reader. No
-  sideways scroll at 600 × 900.
-- Build 24: separate Open file and Open folder buttons in the top bar, start
-  card and file tabs. Open folder uses the browser folder picker and adds the
-  folder to the Case files tree; pressing a file in it opens the file.
-- Build 25: RAR and 7z open on Preview with a centred archive card and the
-  file data below. `.brush` and `.brushset` show their own file type in the
-  tree and data row, for example `BRUSH file · ZIP archive`.
-- Build 26: embedded EPUB pictures now load from inside the EPUB. Overview
-  and Preview show a Full path row with Copy. Browsers do not give the disk
-  path; Full path is the path from the opened folder or dropped folder root.
-- Build 27: File library named databases. The page has a Database menu, a
-  New database name box (Save and use) and Remove current. Each named
-  database has its own SQLite file and copied drops; the browser remembers
-  the selected name until changed or removed. Rename current changes the
-  name of a named database and keeps its data. Needs the local Node server.
-- Build 29: Databases section in File library. Select files or folders with
-  check boxes or a right-click, store them in a 2nd or 3rd database, and use
-  Pull again to refresh the copy. Google Drive suggestions add Windows drive
-  letters such as G:\My Drive and G:\Shared drives.
-- Build 30: File library browser storage is now the default. First open makes a built-in database named `My browser (<Browser-TAG>)`, unique to this browser and saved in it. Save now, Clear data, Set as default, and Remove current; the default cannot be removed. Add folder makes and uses `FileCraft-<database>-<Browser-TAG>.filedb.json` inside the chosen folder. Choose folder and drop index for this session only. Local server mode is optional for typed paths and OCR; both sides keep separate data. Browser storage is IndexedDB, not MySQL.
-- Build 31: Browser library fixes. Add folder writes only this browser and database's own `FileCraft-<database>-<Browser-TAG>.filedb.json` and does not overwrite another browser's file in the same folder. Store and Pull again with a 3rd database follows the pull chain to the original folder to open files. Browser mode Store, Pull again, export, rename and source removal were checked.
-- Build 32: File library Database files menu and Analysis tab. Database files: Master DB (built-in or pick another), New master, Set as master, Load / Use, Rename, Save copy, Delete, Load file as database, and folder DB file Save file / Load from file / Rename file / Delete file. Server mode lists SQLite databases with Load / Use, Rename and Delete. Analysis: size, age, extension and exclude filters; totals and zero-byte count; treemap with folder drill-down; folder size tree with percent bars; file types; file age; largest and oldest files; snapshots and compare with Current; HTML space report. TreeSize desktop features (NTFS/MFT scan, shell integration, Recycle Bin, secure delete, scheduled scans, email) are not included.
-- Build 33: File library tabs (New tab, switch, pin, rename, drag reorder; tabs and pins stay after reload), Quick access pins, List/Grid views, Quick search (Alt+Space or Ctrl+K) with ext:/kind: filters and a calculator, Space quick preview with previous/next and text/picture/facts, Compare folders with Select left differences, and `ext:` / `kind:` search operators. Desktop-only RustyFiles and WinRust features are not included: Windows shell, taskbar, task manager and disk cleaner; Recycle Bin and secure delete; direct NTFS/MFT scans; bulk rename or undo on disk; FTP/SFTP/cloud mounts; Ferry, HyperDownload, background services, scheduled scans and debloat.
-- Not checked: other browsers than Chromium; very large files (over a few
-  hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
-  camera listed in the catalog. The test files are made by
-  `tools/check-types.js` from known signatures. For the File library, only
-  made sample files were tried: real Word/Excel/EPUB files, real scanned PDFs,
-  real Google Drive or OneDrive sync folders, the Tesseract command-line
-  program, `pdftoppm`, a real operating-system folder drag and folders with
-  many thousands of files were not tried (the Build 22 folder drop used
-  synthetic folder entries, not a real drag from the desktop). For Build 31, browser CSV/JSONL download in the preview did not fire the download event (the Blob and anchor click were seen), and nested browser pulls used an in-page directory handle, not a real folder. For Build 33, Preview showed a picture only by code path (test files were text and data), drag reorder used a made drag event, tabs and pins were checked in Chromium only, and Quick search file results open in FileCraft, not in the library. For Build 32, browser folder database file checks used an in-page directory handle, not a real folder; the preview download event for Save copy and the HTML report did not fire (the Blob and anchor click were seen); snapshot compare checks file names and sizes, not an NTFS changelog. The browser download dialog for the
-  export links was not observed in the cloud browser; the export requests were
-  checked directly.
+- Build 19 (offline library page on live GitHub Pages): badge `Build 19`; **File library** shows the setup card, and the two export links are hidden; **Back to file detective** still loads 8 sample files. On the local preview host with the Node server, both export links show again. Screenshot `shots/filecraft-31-build19-live-offline-1280.png` (viewed). No sideways scroll. The page logs one 404 for `/api/health`, which is how it detects that there is no local server.
 
-More detail on every build is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- Build 20 (ZIP `large-entry.zip`, 9.3 MB, made in the workspace, local preview and
+  live GitHub Pages): entries `big-note.txt` (9.96 MB, deflated), `big-picture.png`
+  (9.73 MB, stored) and `big-doc.pdf` (9.44 MB, padded). Before the fix, pressing
+  `big-note.txt` showed `Entry is larger than the 8 MB safety limit.` (screenshot
+  `shots/filecraft-32-build19-large-entry-error.png`). After the fix, Preview shows
+  the text first line in `big-note.txt` (cut at 200 KB), draws the 1800 × 1800
+  picture in `big-picture.png`, and draws page 1 of `big-doc.pdf`; no error message
+  and no sideways scroll. Screenshot `shots/filecraft-32-build20-large-entry-note-1280.png`
+  (viewed).
 
-## Credits and data sources
+- Build 21 (dropped folders on the file detective, synthetic drop entries with
+  `webkitGetAsEntry`): a folder tree with `ansel/2026/notes.txt`,
+  `Contacts/ada.vcf`, `go/main.go`, an empty `Links` folder and a loose
+  `loose.txt` added 4 files with their folder paths, no `Empty file` rows and
+  no page errors. An empty folder tree showed `That folder is empty.` and
+  added nothing. A folder with 205 files added the first 200 in name order
+  (`big/note-000.txt` to `big/note-199.txt`) and showed the 200-file message.
+  Screenshot `shots/filecraft-33-build21-folders-1280.png` (viewed).
 
-- Apps that open each type: the public gist [Interactive Guide to File
-  Extensions](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
-  by madhurimarawat (data only; cleaned).
-- Names and short notes: [GeeksforGeeks — File Formats with Types and
-  Extensions](https://www.geeksforgeeks.org/techtips/list-of-file-formats/),
-  Wikipedia [List of file formats](https://en.wikipedia.org/wiki/List_of_file_formats),
-  the Library of Congress [Alphabetical List of Format
-  Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml)
-  and the [file-extensions.org](https://www.file-extensions.org/file-types)
-  file-type lists.
-- Library design research (Build 18, comparison only): [TreeSize Pro](https://www.jam-software.com/treesize_pro),
+- Build 22 (dropped folders as clickable rows on the file detective, synthetic
+  drop entries with `webkitGetAsEntry`): a drop with folders `ansel` (with
+  `2026/notes.txt`), `Contacts` (`ada.vcf`), an empty `Links`, `go`
+  (`main.go`) and a loose `loose.txt` showed 5 items with `DIR` folder rows
+  and no `Empty file` rows. Clicking `ansel` opened its folder view; clicking
+  `2026` opened the nested folder and its breadcrumb; clicking `notes.txt`
+  opened the inspector with name `ansel/2026/notes.txt` and added it to
+  **Case files**; clicking `ansel` in the sidebar and its breadcrumb returned
+  to the folder. `Contacts` showed `ada.vcf` and opened it; `Links` showed
+  `This folder is empty.`. No page errors. At 600 × 900, no sideways scroll
+  (document width 600). Screenshots
+  `shots/filecraft-34-build22-folder-view-1280.png`,
+  `shots/filecraft-34-build22-file-from-folder-1280.png` (viewed) and
+  `shots/filecraft-34-build22-folder-view-600.png`.
+
+- Build 23 (file tree, search and type filter, preview fit and archive
+  preview): a synthetic folder drop showed `ansel` > `2026`, `root.txt`,
+  `Contacts` > `ada.vcf`, `Links`, `go` and `loose.txt` as an indented tree;
+  the `Contacts` twisty opened `ada.vcf`, search `notes` returned only
+  `ansel/2026/notes.txt`, and the `Folders` type filter returned the folders.
+  With the sample files, the PNG, PDF and DOCX opened on Preview with the
+  report header hidden and a data row below; at 1280 × 800 the PDF canvas was
+  388 × 502 (bottom 712) with the data row at 733–790, the DOCX reader was 350
+  tall, and the PNG data row sat at 535–592. A made EPUB (`test-book.epub`)
+  opened on Preview and showed `Chapter One` in the reader. A made ZIP named
+  `watercolor-set.brush` (7 entries, 1.6 MB, with a 1600 × 1000 PNG) showed the
+  picture centred at 776 × 485, the data row at 663–720 and the entry table at
+  771; the tree row showed `BRUSH` and `ZIP archive`. No page errors. At
+  600 × 900 no sideways scroll (document width 585), and pressing a file
+  scrolled the preview into view. Screenshots
+  `shots/filecraft-35-build23-tree-1280.png`,
+  `shots/filecraft-35-build23-pdf-1280.png`,
+  `shots/filecraft-35-build23-docx-1280.png`,
+  `shots/filecraft-35-build23-image-1280.png`,
+  `shots/filecraft-35-build23-epub-1280.png`,
+  `shots/filecraft-35-build23-brush-1280.png` (all viewed) and
+  `shots/filecraft-35-build23-pdf-600.png`,
+  `shots/filecraft-35-build23-image-600.png`.
+
+- Build 24 (Open file and Open folder): the top bar, start card and file tabs
+  showed Open file and Open folder buttons. Pressing Open folder opened the
+  hidden folder input (`webkitdirectory`). A folder-picker FileList for
+  `ansel` with `2026/notes.txt`, `Contacts/ada.vcf` and `root.txt` made one
+  root `ansel` folder in Case files, opened it in the report, expanded `2026`
+  with its twisty, and pressing `notes.txt` opened it on Preview with the
+  footer `ansel/2026/notes.txt` and location `ansel/2026`. At 600 × 900 no
+  sideways scroll on the start card or after loading sample files.
+  Screenshots `shots/filecraft-36-build24-folder-picker-1280.png`,
+  `shots/filecraft-36-build24-open-file-preview-1280.png` and
+  `shots/filecraft-36-build24-empty-600.png` (viewed).
+
+- Build 25 (archive cards and brush type labels): made `photos.rar` (RAR v4
+  bytes), `backup.7z` (7z bytes) and `watercolor.brushset` (ZIP with a
+  1400 × 900 PNG) opened on Preview by default. RAR and 7z showed centred
+  archive cards (`RAR archive`, `7-Zip archive`) with the data row below
+  (RAR card 210 tall, data 362–420); the header was hidden. The `.brushset`
+  row showed `BRUSH` and `BRUSHSET file · ZIP archive`, a 754 × 485 picture
+  and the data row below (663–740). No page errors, no sideways scroll at
+  1280. Screenshots `shots/filecraft-37-build25-rar-1280.png` and
+  `shots/filecraft-37-build25-brushset-1280.png` (viewed).
+
+- Build 26 (EPUB pictures and full path): a made EPUB with two chapters and
+  PNG images at `OEBPS/Images/cover.png` and `OEBPS/Images/inline.png` (one
+  linked as `../Images/cover.png`, one as a plain `Images/inline.png`)
+  opened with both `<img>` pictures loaded as `data:image/png;base64,...`
+  at 420 × 580 and 620 × 320. Overview showed File name `picture-test.epub`
+  and Full path `OneDrive/_Books_To_Import/picture-test.epub` with Copy;
+  Preview showed the same Full path with Copy, File, Type, Size, Location
+  and Modified. At 1280 × 800 the EPUB data row ended at 788; PDF data row
+  786; DOCX data row 687; image data row 648. At 600 × 900 no sideways
+  scroll (document width 585). Screenshots
+  `shots/filecraft-38-build26-epub-images-1280.png`,
+  `shots/filecraft-38-build26-path-overview-1280.png` and
+  `shots/filecraft-38-build26-pdf-path-1280.png` (viewed).
+
+- Build 27 (named File library databases): server API checks and browser
+  checks on the local server (`/tmp/fc-db-live-data`). API: created
+  `OneDrive Work` (`onedrive-work`) and `Rare Folder` (`rare-folder`), scanned
+  separate folders into each, saw separate library lists, blocked a duplicate
+  name (409), removed `Rare Folder` (switched to `onedrive-work`, directory
+  deleted), refused to remove `default` (400), and reopened the server with
+  `onedrive-work` data still present. Browser: created `OneDrive Work` from
+  the name box, added source `Docs A`, reloaded and saw the same database and
+  source; created `Rare Folder` (empty), added `Rare B`, switched back and
+  saw only `Docs A`; removed `Rare Folder` and the page switched to Default;
+  export links carried `db=onedrive-work`; Open on `alpha.txt` opened it in
+  FileCraft. A missing saved name (`gone-db`) fell back to Default. At
+  600 × 900 no sideways scroll (document width 585). Screenshots
+  `shots/filecraft-39-build27-db-created-1280.png`,
+  `shots/filecraft-39-build27-db-removed-1280.png`,
+  `shots/filecraft-39-build27-db-open-file-1280.png` and
+  `shots/filecraft-39-build27-db-600.png` viewed.
+
+- Build 28 (Rename current): API checks renamed `onedrive-work` to
+  `Rare Archive`, blocked a duplicate name (409), an empty name (400), a
+  61-character name (400), renaming Default (400) and a missing database
+  (404), trimmed spaces, and kept the new name after a server restart.
+  Busy checks on a 6000-file scan: switching, creating and deleting the
+  active database returned 409 while polling the active database returned
+  200; after the scan, alternating requests for two databases returned their
+  separate lists. Browser (local server, 1280 × 800 and 600 × 900):
+  created `OneDrive Work`, added source `Docs A`, renamed it to `OneDrive
+  Archive` and kept the same slug, source and file; reloaded and still had
+  `OneDrive Archive` and `Docs A`; a duplicate rename (`second db` → 409)
+  showed the error and kept the old name; canceling the prompt kept the
+  name; Default disabled Rename current and Remove current; at 600 × 900
+  no sideways scroll (document width 585). Screenshots
+  `shots/filecraft-40-build28-renamed-1280.png` and
+  `shots/filecraft-40-build28-600.png` viewed.
+
+- Build 29 (Databases section, store selected items, pull again, Google
+  Drive): server API checks with a synced-style Google Drive folder: created
+  `Everything` and scanned `Google Drive` kind (5 files), created `Work` and
+  `Projects`, pulled folder `Docs` + `top.txt` into `Work` (3 files), pulled
+  `second.txt` into `Projects` (1 file), search and browse stayed separate,
+  repeated Store merged the selection, rescan of the first database saw 6
+  files, and `Pull again` in `Work` raised it to 4 files including the new
+  `Docs/new.txt`; rescan of a pulled source was refused (400); missing
+  origin kept the copy (404); raw file read worked in the target database;
+  data stayed after a server restart. Windows suggestion check returned
+  `G:\My Drive`, `G:\Shared drives` and OneDrive. Browser (local server,
+  1280 × 800 and 600 × 900): saw the Databases section, scanned the Google
+  Drive-kind folder in `Everything` (5 files); selected folder `Docs` and
+  file `top.txt`, pressed Store to `Work`; right-clicked `second.txt` and
+  chose `Projects`; `Work` showed `Pulled from "Everything" / Google Drive`
+  with 3 files and only `Docs` + `top.txt` at root; `Docs` opened with
+  `Sub` + `a.txt`; `Projects` showed `second.txt`; after rescan in
+  `Everything`, search for `delta` in `Work` found 0; `Pull again` found
+  `Docs/new.txt` and `Work` had 4 files; at 600 × 900 no sideways scroll
+  (document width 585). Screenshots
+  `shots/filecraft-41-build29-select-1280.png`,
+  `shots/filecraft-41-build29-work-pulled-1280.png`,
+  `shots/filecraft-41-build29-pulled-again-1280.png` and
+  `shots/filecraft-41-build29-mobile-600.png` viewed.
+
+- Build 30 (browser storage default, database file in added folder, server
+  optional): browser checks on the preview host, 1280 × 800 and 600 × 900.
+  First open made `My browser (Chrome-DX97)` as the default; Save now, Set as
+  default and Clear data showed, and the server-only Kind, path, OCR and Scan
+  controls were hidden. Added folder `My Drive` through the Choose folder
+  input path (4 files), searched `banana` (found `Docs/Sub/b.txt`) and opened
+  it in FileCraft. Made `Field Work`; with a test directory handle, Add folder
+  `Project Folder` (2 files) wrote `FileCraft-field-work-Chrome-DX97.filedb.json`
+  inside the folder with database name `Field Work` and 2 files; the source
+  bar showed the file name. Save now rewrote the file; Set as default showed
+  `Field Work (default)` and stayed after reload; Clear data removed its
+  sources; removing the old default `My browser (Chrome-DX97)` fell back to
+  `Field Work`. Switch to Local server mode showed SQLite + FTS5 and the
+  server databases; switch back kept the browser databases. At 600 × 900 no
+  sideways scroll (document width 585). Screenshots
+  `shots/filecraft-42-build30-browser-mode-1280.png`,
+  `shots/filecraft-42-build30-fieldwork-dbfile-1280.png` and
+  `shots/filecraft-42-build30-browser-mobile-600.png` viewed.
+
+- Build 31 (browser library follow-through): preview browser checks, 1280 ×
+  800. Made databases `Work`, `Archive` and `Third`. In `Work`, added
+  `Shared Folder` with a test directory handle that also held
+  `FileCraft-shared-other-Chrome-OTHER.filedb.json`: only
+  `FileCraft-work-Chrome-USH6.filedb.json` was written, the other browser's
+  file was unchanged and not indexed, and 4 files were indexed. Stored folder
+  `Docs` + `top.txt` in `Archive` (3 files); in `Archive`, search `banana`
+  opened `Docs/Sub/b.txt`. Stored `Docs` from the pulled copy in `Third` (2
+  files); in `Third`, search `banana` opened `b.txt` through the pull chain.
+  Added `Docs/Sub/new.txt` and rescanned `Work` (5 files); Pull again in
+  `Archive` (4 files) and in `Third` (3 files); `new.txt` opened in `Third`
+  with text `delta new text`. Export for AI and CSV held `new.txt`; the page
+  made a CSV Blob (`text/csv`, 94 B after source removal) and clicked an
+  anchor with `filecraft-catalog.csv`. Renamed `Third` to `Third Copy`,
+  removed its source, and reload kept `Work`, `Archive` and `Third Copy` with
+  `My browser` as the default. No page errors. Screenshots
+  `shots/filecraft-44-build31-pull-chain-1280.png` and
+  `shots/filecraft-44-build31-renamed-1280.png` viewed.
+
+- Build 32 (Database files manager and Analysis tab): preview browser checks,
+  1280 × 800 and 600 × 900. In browser mode: New master made `Master Lab`;
+  Add folder with an in-page directory handle wrote
+  `FileCraft-master-lab-Chrome-USH6.filedb.json` and indexed 6 files (698 KB);
+  folder file Save, Rename to `Folder-Audit.filedb.json`, Load from file,
+  Delete and Save again worked; Save copy made a `filecraft-browser-master`
+  Blob (4,033 bytes, 6 files) and clicked an anchor with
+  `FileCraft-master-lab-Chrome-USH6.master.filedb.json`; Rename DB, New master
+  `Second Master`, Set as master, Load / Use, Delete `Third Copy`, Load file
+  as database (master copy and folder file) worked. Analysis showed treemap,
+  folder tree with percent bars, types, ages, largest and oldest; extension
+  `txt` + older than 30 days gave 1 file (`old.txt`, 9 B); Clear restored
+  698 KB; a rescan after adding `Docs/third.pdf` showed Added 1 (+11.7 KB) in
+  Compare; Delete snapshot cleared it; Download HTML report made a 3,349-byte
+  HTML Blob and clicked `filecraft-space-report.html`; a treemap file tile
+  opened `new.txt` in FileCraft. At 600 × 900 no sideways scroll (document
+  width 585). Server mode (local Node server, fresh data): Database files
+  listed `Default` (MASTER DB) and `Work` with Load / Use, Rename, Delete;
+  renamed `Work` to `Work Two` and deleted it; Analysis showed 6 files,
+  68.4 KB; `txt` + older than 30 days gave `old.txt`; saved snapshots,
+  rescanned after adding `newscan.txt`, and Compare showed Added 1
+  (`Docs/newscan.txt`, +25 B); HTML report held `newscan.txt`. No page errors.
+  Screenshots viewed: `shots/filecraft-46-build32-files-modal-1280.png`,
+  `shots/filecraft-46-build32-analysis-1280.png`,
+  `shots/filecraft-46-build32-analysis-compare-1280.png`,
+  `shots/filecraft-46-build32-analysis-mobile-600.png` and
+  `shots/filecraft-46-build32-server-analysis-full-1280.png`.
+
+- Build 33 (tabs, Quick access, views, Quick search, preview, Compare folders):
+  preview browser checks, 1280 × 800 and 600 × 900. Server mode: New tab opened
+  a second tab at the source root; double-click renamed it `Docs tab`; Pin tab
+  showed ★ and hid ×; unpin showed ×; close left one tab; dragging the second
+  tab onto the first changed the order. Pin folder added `Disk Test` and
+  `Disk Test / Docs`; a pin opened `Docs`; pins and tabs stayed after a reload.
+  Grid view showed 4 cards; List view returned to rows. Ctrl+K and Alt+Space
+  opened Quick search with sources and actions; `2+2*2` gave `= 6` and copied
+  `6`; `ext:txt` found 7 text files; `analysis` ran Go to Analysis; `compare`
+  opened Compare folders. Compare Disk Test against Other Disk showed 7 files:
+  Different 1 (`newscan.txt` 25 B vs 999 B), Left only 4, Right only 1
+  (`rightonly.txt`), Same 1 (`top.txt`); Select left differences selected 5
+  files and showed the selection bar. Preview on `old.txt` showed text `old file
+  content here`; Next showed `big.bin` facts, Prev returned to `old.txt`; Space
+  on the focused name button opened `newscan.txt` text, Space closed it.
+  `ext:txt` in the Search box returned 4 text files. Browser mode: `ext:txt`
+  returned 6 text files after a browser backend fix; Preview showed `old notes`;
+  Compare Docs against the same source path Docs showed 6 same files; at
+  600 × 900 no sideways scroll (document width 585). No page errors.
+  Screenshots viewed: `shots/filecraft-47-build33-grid-1280.png`,
+  `shots/filecraft-47-build33-compare-result-1280.png`,
+  `shots/filecraft-47-build33-preview-1280.png` and
+  `shots/filecraft-47-build33-browser-grid-mobile-600.png`.
+
+- Build 34 (Downloads tab on the local server): a direct Node test of
+  `server/downloads.js` against a local Range server passed: a 700 KB file used
+  4 connections and matched SHA-256; a wrong expected SHA-256 ended in error
+  and kept the file; pause at part of the file and resume completed with the
+  same bytes; a `library:<id>` target saved in the source root; with `maxActive`
+  1 the second download waited as queued; cancel removed the part files; after
+  `close()` a new manager resumed the saved parts and completed with the same
+  bytes. Preview browser checks on the local server, 1280 × 900 and 600 × 900:
+  Downloads tab showed the link form, three save targets (`Downloads folder`,
+  `Disk Test`, `Other Disk`), settings and the list; `sample.bin` (1.5 MB)
+  completed with 4 Range connections, `SHA-256 matches`; `slow.bin` was paused
+  at 28.1% and resumed to Complete at 100% (same SHA-256 as the source file);
+  `bad.bin` with a wrong expected SHA-256 showed Error with `SHA-256 does not
+  match the expected value`, `Retry` and `Remove record`, and the file stayed
+  in the folder; a missing link showed `The site answered 404 Not Found.`;
+  `norange.txt` completed with 1 connection; a download to `Disk Test` saved
+  `/tmp/fc-b32-files/dl-intest.bin` and appeared in the source by search after
+  the automatic scan; Download settings saved max 3 and 2 connections; Cancel
+  and Remove record worked; at 600 × 900 document width was 585; browser mode
+  showed the local-server note and the `Use Local server` button. No page
+  errors. Screenshots viewed: `shots/filecraft-48-build34-downloads-1280.png`
+  and `shots/filecraft-48-build34-downloads-mobile-600.png`.
+
+Not checked: the native file-picker dialog (files were given to the input
+directly); opening `index.html` with `file://` (use the local server); other
+browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
+shared CraftWorks reader handles them, but only DOCX, XLSX and EPUB were tried);
+very large files over a few hundred MB; encrypted ZIPs and Office files. For
+Build 30, a real browser folder picker was not used (a directory handle was
+made in the page), no database file was written to a real folder on disk, and
+a picked folder was not kept across a browser restart; browser mode was tried
+in Chromium only and has no OCR. For Build 31, the browser download event for
+CSV/JSONL export did not fire in the preview (the Blob and anchor click were
+seen); nested browser pulls used an in-page directory handle, not a real
+folder. For Build 34, HTTP downloads were tried against a local Range test server only
+(not other sites on the internet); resume after a server restart was checked in
+the direct manager test, not by stopping and starting the server; download
+speed was not measured; the browser-extension handoff and torrent/magnet
+features were not added. For Build 33, Preview showed a picture only by code path (test files were text
+and data); drag reorder used a made drag event; tabs and pins were checked in
+Chromium only; Quick search file results open in FileCraft, not in the library.
+For Build 32, folder database file checks in the browser used an
+in-page directory handle, not a real folder on disk; the preview browser
+download event did not fire for Save copy and the HTML report (the Blob and
+anchor click were seen); snapshot compare checks file names and sizes between
+snapshots, not an NTFS changelog; desktop TreeSize features (NTFS/MFT scan,
+shell integration, Recycle Bin, secure delete, scheduled scans, email) were not
+added. For
+Build 3, real files made by other apps (Krita, Nikon, AVCHD) were not tried, and
+the 600 × 900 layout was not checked again. For Build 8, real files from
+ASP/ASP.NET, Stata, RealPlayer, BinHex and ARC tools were not tried, and the
+app picks for the 7 added names were not checked with those apps. For
+Build 9, real files from Outlook, DICOM, Rhino, CATIA, Ableton, FL Studio,
+Audacity and other tools were not tried; the Build 9 files were made in the
+browser from the test samples, and the app picks for the 67 added names were
+not checked with those apps. For Build 10, real files from SPSS, Minolta
+cameras, QGIS, Finale, FL Studio and other tools were not tried; the Build 10
+files were made in the browser from the test samples (the XLSB file was a
+small stored ZIP), and the app picks for the 30 added names were not checked
+with those apps. For Build 11, real Windows, macOS and Vim system files were
+not tried; the Build 11 files were made in the browser from the test samples,
+and the app picks for the 20 added names were not checked with those apps. For
+Build 12, real camera RAW files, game ROMs, Amiga and MAME disk images, OneNote
+files and files from Visio or Thunderbird were not tried; the Build 12 files
+were made in the browser from the test samples, and the app picks for the 40
+added names were not checked with those apps. For Build 13, real Kodak,
+Mamiya and Hasselblad RAW files, game ROMs, Amiga/Apple II/ZX Spectrum disk
+images, Outlook templates, Visio stencils and Shapefiles were not tried; the
+Build 13 files were made in the browser from the test samples, and the app
+picks for the 27 added names were not checked with those apps. For Build 16,
+only made HTML pages were tried; HTML pages that get styles or pictures from
+the web were not tried, and real pages saved from browsers were not tried. For
+Build 17, the wrong-name check was tried with made samples for every catalog
+name and 13,982 sample/name pairs; real files renamed to a wrong type in
+other apps were not tried. For Build 20, ZIP entries larger than 200 MB
+were not tried. For Build 18, only made sample files (text, HTML,
+PDF and a PNG receipt) were tried; real Word/Excel/EPUB files, real scanned
+PDFs, real Google Drive or OneDrive sync folders, the Tesseract command-line
+program and Poppler's `pdftoppm` were not tried (OCR was tried with the
+`tesseract.js` package on the PNG receipt, and PDF OCR with a stand-in
+engine). A real folder drag from the operating system was not tried; the drop
+was sent as synthetic drop entries. For Build 21, an operating-system folder
+drag onto the file detective was not tried (Build 21 and Build 22 used
+synthetic folder entries). Folders with many thousands of files were not
+tried. The browser download dialog for the two
+export links was not observed in the cloud browser; the export requests were
+checked directly (status, headers, rows and text). Real folders with many
+thousands of files were not tried.
+
+## Credits
+
+- `js/vendor/craftworks-import.js` — CraftWorks Standalone File Readers v1.9
+  (MIT), by the author of this workspace. Unchanged copy.
+- Apps that open each type (supported rows): the public gist [Interactive
+  Guide to File Extensions: Descriptions & Tools](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
+  by madhurimarawat. Data only; cleaned (no emoji, no backticks).
+- 7 added names and their descriptions (ASP, ASPX, ARC, HQX, RA, SND, DTA): the
+  GeeksforGeeks page [File Formats with Types and
+  Extensions](https://www.geeksforgeeks.org/techtips/list-of-file-formats/).
+  The signatures were checked with `file(1)` in this workspace.
+- 67 added names and their short notes (Build 9): the Wikipedia page [List of
+  file formats](https://en.wikipedia.org/wiki/List_of_file_formats). The
+  signatures for LNK, DCM, SHP, EVTX, PST/OST, ANI, SF2, ICM and BAM were
+  checked with `file(1)` in this workspace.
+- 30 added names and their short notes (Build 10): the Library of Congress
+  page [Alphabetical List of Format Descriptions](https://www.loc.gov/preservation/digital/formats/fdd/browse_list.shtml).
+  The signatures for DPX, LAS, U3D, NSV, SAV and TNEF were checked with
+  `file(1)` in this workspace.
+- 20 added names and their short descriptions (Build 11): the file-extensions.org
+  page [System file](https://www.file-extensions.org/file-types/system-files).
+  The signatures for PF, MDMP, KDMP, BOM, SWP, regf, bplist and OLE were
+  checked with `file(1)` in this workspace.
+- 40 added names and their short descriptions (Build 12): the file-extensions.org
+  [file-type lists](https://www.file-extensions.org/file-types). The signatures
+  for 8SVX, RMID, IVF, NES, ADF, CHD, AAB, APPXBUNDLE and MAB, and the text
+  headers for CCD, IDX and ar, were checked with `file(1)` in this workspace.
+- 27 added names and their short descriptions (Build 13): the same
+  file-extensions.org [file-type lists](https://www.file-extensions.org/file-types).
+  The signatures for DSDIFF, DMS, 2IMG, TZX, GBA, QCOW v1, WIM and Shapefile
+  were checked with `file(1)` in this workspace.
+- Project license: MIT (Build 14). The public repository is
+  [xoxide101/filedetective](https://github.com/xoxide101/filedetective) and the
+  live app is [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
+- `js/vendor/pdf.min.js`, `js/vendor/pdf.worker.min.js` — pdf.js
+  (Apache-2.0), Mozilla Foundation. Unchanged copy.
+- Design research for Build 18 (comparison only, no code): [TreeSize Pro](https://www.jam-software.com/treesize_pro),
   [WizTree](https://diskanalyzer.com/), [Everything](https://www.voidtools.com/),
   [DocFetcher](https://docfetcher.sourceforge.io/), [Recoll](https://www.recoll.org/)
   and [Paperless-ngx](https://docs.paperless-ngx.com/).
 - OCR uses [Tesseract](https://github.com/tesseract-ocr/tesseract) when it is
-  installed, or the optional `tesseract.js` package (not bundled). Scanned PDF
-  OCR uses Poppler's `pdftoppm`. SQLite FTS5 is part of SQLite; `node:sqlite`
-  is part of Node.
-- Bundled code: pdf.js (Apache-2.0, Mozilla Foundation) and CraftWorks
-  Standalone File Readers v1.9 (MIT).
-
-## License
-
-[MIT](LICENSE) © 2026 xoxide101
+  installed on this computer, or the optional `tesseract.js` package (not
+  vendored). Scanned PDF pages use Poppler's `pdftoppm`. SQLite FTS5 is part
+  of SQLite; `node:sqlite` is part of Node.
+- Everything else in this folder is new for FileCraft.

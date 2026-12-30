@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 33** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 34** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -485,8 +485,33 @@ to the File library.
 Desktop-only RustyFiles and WinRust features are not included: Windows shell,
 taskbar, task manager and disk cleaner; Recycle Bin and secure delete; direct
 NTFS/MFT scans; bulk rename or undo on disk; FTP, SFTP and cloud mounts; Ferry
-device transfer, HyperDownload, background services, scheduled scans and
-debloat.
+device transfer, background services, scheduled scans and debloat.
+
+Build 34 adds an HTTP download manager from HyperDownload to the File library.
+It needs the local server. In browser mode the Downloads tab shows that the
+local server is needed.
+
+- **Downloads tab:** paste an http or https link, an optional file name and an
+  optional expected SHA-256. Pick the server Downloads folder or a source root
+  as the save folder.
+- **Several connections:** a file uses up to the set number of Range
+  connections (default 4, 1 to 8 in Download settings). Sites without Range
+  support use one connection.
+- **Pause and resume:** partial data stays in a hidden `.fcpart` file in the
+  save folder. Paused downloads continue from the saved parts, also after a
+  server restart. Cancel removes the partial file.
+- **Queue and limits:** Download settings sets the download folder, how many
+  downloads run at the same time (1 to 5, default 2) and connections per file.
+- **Progress and checks:** the list shows status, a progress bar, size, speed,
+  time left, connection count, save path and SHA-256. A file with a different
+  SHA-256 than the expected value is marked as an error and stays on disk.
+  Finished downloads into a source root are scanned into that source.
+- **Actions:** Pause, Resume, Retry, Cancel and Remove record. A 404 or other
+  site error shows the site message.
+- HyperDownload torrents and magnet links, seeding, watch while downloading,
+  the Chrome/Edge/Firefox extension, Windows startup and register, aria2
+  JSON-RPC, the Windows player and Mark of the Web are not included. Existing
+  FileCraft preview, conversion and archive features stay in place.
 
 ### 2. Inspect it
 
@@ -1232,6 +1257,29 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-47-build33-preview-1280.png` and
   `shots/filecraft-47-build33-browser-grid-mobile-600.png`.
 
+- Build 34 (Downloads tab on the local server): a direct Node test of
+  `server/downloads.js` against a local Range server passed: a 700 KB file used
+  4 connections and matched SHA-256; a wrong expected SHA-256 ended in error
+  and kept the file; pause at part of the file and resume completed with the
+  same bytes; a `library:<id>` target saved in the source root; with `maxActive`
+  1 the second download waited as queued; cancel removed the part files; after
+  `close()` a new manager resumed the saved parts and completed with the same
+  bytes. Preview browser checks on the local server, 1280 × 900 and 600 × 900:
+  Downloads tab showed the link form, three save targets (`Downloads folder`,
+  `Disk Test`, `Other Disk`), settings and the list; `sample.bin` (1.5 MB)
+  completed with 4 Range connections, `SHA-256 matches`; `slow.bin` was paused
+  at 28.1% and resumed to Complete at 100% (same SHA-256 as the source file);
+  `bad.bin` with a wrong expected SHA-256 showed Error with `SHA-256 does not
+  match the expected value`, `Retry` and `Remove record`, and the file stayed
+  in the folder; a missing link showed `The site answered 404 Not Found.`;
+  `norange.txt` completed with 1 connection; a download to `Disk Test` saved
+  `/tmp/fc-b32-files/dl-intest.bin` and appeared in the source by search after
+  the automatic scan; Download settings saved max 3 and 2 connections; Cancel
+  and Remove record worked; at 600 × 900 document width was 585; browser mode
+  showed the local-server note and the `Use Local server` button. No page
+  errors. Screenshots viewed: `shots/filecraft-48-build34-downloads-1280.png`
+  and `shots/filecraft-48-build34-downloads-mobile-600.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1243,7 +1291,11 @@ a picked folder was not kept across a browser restart; browser mode was tried
 in Chromium only and has no OCR. For Build 31, the browser download event for
 CSV/JSONL export did not fire in the preview (the Blob and anchor click were
 seen); nested browser pulls used an in-page directory handle, not a real
-folder. For Build 33, Preview showed a picture only by code path (test files were text
+folder. For Build 34, HTTP downloads were tried against a local Range test server only
+(not other sites on the internet); resume after a server restart was checked in
+the direct manager test, not by stopping and starting the server; download
+speed was not measured; the browser-extension handoff and torrent/magnet
+features were not added. For Build 33, Preview showed a picture only by code path (test files were text
 and data); drag reorder used a made drag event; tabs and pins were checked in
 Chromium only; Quick search file results open in FileCraft, not in the library.
 For Build 32, folder database file checks in the browser used an

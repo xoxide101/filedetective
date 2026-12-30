@@ -11,6 +11,7 @@ const { pipeline } = require('stream/promises');
 const { CatalogStore, applyPull } = require('./store');
 const { createOcrEngine } = require('./ocr');
 const { scanLibrary, ocrLibrary } = require('./scanner');
+const { DownloadManager } = require('./downloads');
 
 const BUILD = 18;
 const DEFAULT_PORT = 4318;
@@ -235,6 +236,19 @@ async function startServer(opts = {}) {
     return rec;
   }
 
+  const downloads = new DownloadManager({
+    dataDir,
+    getStore: () => store,
+    getDbSlug: () => currentDb.slug,
+    onComplete: (job) => {
+      if (!job.libraryId || job.dbSlug !== currentDb.slug) return;
+      try {
+        const lib = store.getLibrary(job.libraryId);
+        if (lib && lib.source !== 'pull' && !jobs.has(lib.id)) enqueue(lib.id, 'scan', {});
+      } catch (e) { /* source was removed */ }
+    },
+  });
+
   async function serveStatic(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw httpError(405, 'Method not allowed.');
     let rel;
@@ -287,6 +301,42 @@ async function startServer(opts = {}) {
   async function handleApi(req, res, u) {
     const method = req.method || 'GET';
     const p = u.pathname;
+
+    if (p === '/api/downloads') {
+      if (method === 'GET') return sendJson(res, 200, downloads.list());
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const download = await downloads.add(body);
+        return sendJson(res, 201, { download, ...downloads.list() });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+    if (p === '/api/downloads/settings') {
+      if (method === 'GET') return sendJson(res, 200, { settings: downloads.publicSettings() });
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const settings = downloads.updateSettings(body);
+        return sendJson(res, 200, { settings, ...downloads.list() });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+    const dm = /^\/api\/downloads\/(\d+)(?:\/([a-z]+))?$/.exec(p);
+    if (dm) {
+      const id = Number(dm[1]);
+      const action = dm[2] || '';
+      if (!action) {
+        if (method === 'GET') return sendJson(res, 200, { download: downloads.get(id) });
+        if (method === 'DELETE') return sendJson(res, 200, { ...downloads.remove(id), ...downloads.list() });
+        throw httpError(405, 'Method not allowed.');
+      }
+      if (method === 'POST') {
+        if (action === 'pause') return sendJson(res, 200, { download: downloads.pause(id), ...downloads.list() });
+        if (action === 'resume') return sendJson(res, 200, { download: downloads.resume(id), ...downloads.list() });
+        if (action === 'retry') return sendJson(res, 200, { download: downloads.retry(id), ...downloads.list() });
+        if (action === 'cancel') return sendJson(res, 200, { download: downloads.cancel(id), ...downloads.list() });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
 
     if (p === '/api/databases') {
       if (method === 'GET') {
@@ -678,11 +728,12 @@ async function startServer(opts = {}) {
       if (server.closeAllConnections) server.closeAllConnections();
     });
     for (let i = 0; i < 400 && active; i++) await new Promise((r) => setTimeout(r, 25));
+    try { await downloads.close(); } catch (e) { /* ignore */ }
     try { await ocr.close(); } catch (e) { /* ignore */ }
     store.close();
   }
 
-  return { server, port: actualPort, host, url: 'http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + actualPort + '/', store, ocr, dataDir, close };
+  return { server, port: actualPort, host, url: 'http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + actualPort + '/', store, ocr, downloads, dataDir, close };
 }
 
 function parseArgs(argv) {
