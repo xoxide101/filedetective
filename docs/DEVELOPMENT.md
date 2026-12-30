@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 30** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 31** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -418,13 +418,20 @@ when the Node server runs on the same address; switching modes keeps each
 side separate. Browser storage is IndexedDB, not MySQL.
 
 **Add folder…** asks for a folder and makes a database file inside it:
-`FileCraft-<database>-<Browser-TAG>.filedb.json` (it reuses a
-`FileCraft-*.filedb.json` file already there). The file holds the folder
-index for that browser database. **Choose folder…** and drop index the folder
-in the browser for this session only and do not write a database file. Chrome
-or Edge is needed for **Add folder…** to write the database file into the
-folder. Browser mode reads names, types and plain text; it has no OCR and no
-typed folder paths.
+`FileCraft-<database>-<Browser-TAG>.filedb.json`. The file holds the folder
+index for that browser database. Another browser or another database makes
+its own file and does not overwrite this one. **Choose folder…** and drop
+index the folder in the browser for this session only and do not write a
+database file. Chrome or Edge is needed for **Add folder…** to write the
+database file into the folder. Browser mode reads names, types and plain text;
+it has no OCR and no typed folder paths.
+
+Build 31 makes the browser database file name exact for each browser and
+database, so adding a shared folder in a second browser does not overwrite the
+first browser's file. Opening a file from a copy pulled from another copy (a
+3rd database) now follows the pull chain back to the original folder. In
+browser mode, Store, Pull again, export, Rename current and Remove source work
+too.
 
 ### 2. Inspect it
 
@@ -1099,6 +1106,25 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-42-build30-fieldwork-dbfile-1280.png` and
   `shots/filecraft-42-build30-browser-mobile-600.png` viewed.
 
+- Build 31 (browser library follow-through): preview browser checks, 1280 ×
+  800. Made databases `Work`, `Archive` and `Third`. In `Work`, added
+  `Shared Folder` with a test directory handle that also held
+  `FileCraft-shared-other-Chrome-OTHER.filedb.json`: only
+  `FileCraft-work-Chrome-USH6.filedb.json` was written, the other browser's
+  file was unchanged and not indexed, and 4 files were indexed. Stored folder
+  `Docs` + `top.txt` in `Archive` (3 files); in `Archive`, search `banana`
+  opened `Docs/Sub/b.txt`. Stored `Docs` from the pulled copy in `Third` (2
+  files); in `Third`, search `banana` opened `b.txt` through the pull chain.
+  Added `Docs/Sub/new.txt` and rescanned `Work` (5 files); Pull again in
+  `Archive` (4 files) and in `Third` (3 files); `new.txt` opened in `Third`
+  with text `delta new text`. Export for AI and CSV held `new.txt`; the page
+  made a CSV Blob (`text/csv`, 94 B after source removal) and clicked an
+  anchor with `filecraft-catalog.csv`. Renamed `Third` to `Third Copy`,
+  removed its source, and reload kept `Work`, `Archive` and `Third Copy` with
+  `My browser` as the default. No page errors. Screenshots
+  `shots/filecraft-44-build31-pull-chain-1280.png` and
+  `shots/filecraft-44-build31-renamed-1280.png` viewed.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1107,7 +1133,10 @@ very large files over a few hundred MB; encrypted ZIPs and Office files. For
 Build 30, a real browser folder picker was not used (a directory handle was
 made in the page), no database file was written to a real folder on disk, and
 a picked folder was not kept across a browser restart; browser mode was tried
-in Chromium only and has no OCR. For
+in Chromium only and has no OCR. For Build 31, the browser download event for
+CSV/JSONL export did not fire in the preview (the Blob and anchor click were
+seen); nested browser pulls used an in-page directory handle, not a real
+folder. For
 Build 3, real files made by other apps (Krita, Nikon, AVCHD) were not tried, and
 the 600 × 900 layout was not checked again. For Build 8, real files from
 ASP/ASP.NET, Stata, RealPlayer, BinHex and ARC tools were not tried, and the

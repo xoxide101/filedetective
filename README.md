@@ -189,6 +189,7 @@ list inside the app.
   Pull again to refresh the copy. Google Drive suggestions add Windows drive
   letters such as G:\My Drive and G:\Shared drives.
 - Build 30: File library browser storage is now the default. First open makes a built-in database named `My browser (<Browser-TAG>)`, unique to this browser and saved in it. Save now, Clear data, Set as default, and Remove current; the default cannot be removed. Add folder makes and uses `FileCraft-<database>-<Browser-TAG>.filedb.json` inside the chosen folder. Choose folder and drop index for this session only. Local server mode is optional for typed paths and OCR; both sides keep separate data. Browser storage is IndexedDB, not MySQL.
+- Build 31: Browser library fixes. Add folder writes only this browser and database's own `FileCraft-<database>-<Browser-TAG>.filedb.json` and does not overwrite another browser's file in the same folder. Store and Pull again with a 3rd database follows the pull chain to the original folder to open files. Browser mode Store, Pull again, export, rename and source removal were checked.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
@@ -197,7 +198,7 @@ list inside the app.
   real Google Drive or OneDrive sync folders, the Tesseract command-line
   program, `pdftoppm`, a real operating-system folder drag and folders with
   many thousands of files were not tried (the Build 22 folder drop used
-  synthetic folder entries, not a real drag from the desktop). The browser download dialog for the
+  synthetic folder entries, not a real drag from the desktop). For Build 31, browser CSV/JSONL download in the preview did not fire the download event (the Blob and anchor click were seen), and nested browser pulls used an in-page directory handle, not a real folder. The browser download dialog for the
   export links was not observed in the cloud browser; the export requests were
   checked directly.
 

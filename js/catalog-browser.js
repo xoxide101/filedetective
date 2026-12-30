@@ -230,7 +230,7 @@
     if (!handle) return false;
     const ok = await ensurePerm(handle, 'readwrite');
     if (!ok) { lib.dbError = 'Write access to the folder was not allowed.'; return false; }
-    const fileName = lib.dbFile || ('FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json');
+    const fileName = lib.dbFile || dbFileName(db);
     try {
       const fh = await handle.getFileHandle(fileName, { create: true });
       const w = await fh.createWritable();
@@ -246,15 +246,7 @@
     try { const h = await getHandleRec(lib.handleKey); if (h) { handles.set(lib.handleKey, h); return h; } } catch (e) { /* ignore */ }
     return null;
   }
-  async function findExistingDbFile(handle) {
-    if (!handle || typeof handle.entries !== 'function') return '';
-    try {
-      for await (const [name, entry] of handle.entries()) {
-        if (entry.kind === 'file' && /^FileCraft-.*\.filedb\.json$/i.test(name)) return name;
-      }
-    } catch (e) { /* ignore */ }
-    return '';
-  }
+  function dbFileName(db) { return 'FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json'; }
 
   async function addFolderFromHandle(handle, dbSlug) {
     const { db } = await resolveDb(dbSlug);
@@ -283,7 +275,7 @@
       handleKey: handle ? (db.slug + ':' + id) : '', dbFile: '', dbError: '',
     };
     if (handle) {
-      lib.dbFile = (await findExistingDbFile(handle)) || ('FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json');
+      lib.dbFile = dbFileName(db);
       handles.set(lib.handleKey, handle);
       try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     } else {
@@ -336,21 +328,24 @@
     }
     throw err(404, 'This folder is not connected now. Add the folder again to open its files.');
   }
+  async function readBytesDeep(db, lib, relPath, depth) {
+    const link = db.pulls && db.pulls[lib.id];
+    if (lib.source === 'pull' && link && depth < 8) {
+      const odb = await getDb(link.originDb);
+      if (!odb) throw err(404, 'The database "' + (link.originDbName || '') + '" is not in this browser now. Add its folder again.');
+      const olib = odb.libraries.find((l) => l.slug === link.originLibrarySlug);
+      if (!olib) throw err(404, 'The source "' + (link.originLibraryName || '') + '" is not in "' + (link.originDbName || '') + '" now. Add its folder again.');
+      return readBytesDeep(odb, olib, relPath, depth + 1);
+    }
+    return readBytesFrom(db, lib, relPath);
+  }
   async function readFile(id, dbSlug) {
     const { db } = await resolveDb(dbSlug);
     const f = db.files.find((x) => x.id === Number(id));
     if (!f) throw err(404, 'File not found in the catalog.');
     const lib = db.libraries.find((l) => l.id === f.libraryId);
     if (!lib) throw err(404, 'Source not found.');
-    if (lib.source === 'pull' && lib.pull) {
-      try {
-        const odb = await getDb(lib.pull.originDb);
-        const olib = odb && odb.libraries.find((l) => l.slug === lib.pull.originLibrarySlug);
-        if (olib) return await readBytesFrom(odb, olib, f.relPath);
-      } catch (e) { if (e && e.status) throw e; }
-      throw err(404, 'The first database is not in this browser now. Add its folder again.');
-    }
-    return readBytesFrom(db, lib, f.relPath);
+    return readBytesDeep(db, lib, f.relPath, 0);
   }
 
   /* ---------- list, browse, search, storage ---------- */
