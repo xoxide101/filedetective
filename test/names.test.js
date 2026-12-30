@@ -1,0 +1,121 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Names = require('../js/names.js');
+
+test('romanize Latin letters, accents and special letters', () => {
+  assert.equal(Names.cleanName('café résumé.docx'), 'cafe resume.docx');
+  assert.equal(Names.cleanName('Straße.txt'), 'Strasse.txt');
+  assert.equal(Names.cleanName('łódź.txt'), 'lodz.txt');
+  assert.equal(Names.cleanName('naïve façade.pdf'), 'naive facade.pdf');
+});
+
+test('romanize Cyrillic, Greek, Hebrew, Arabic and Armenian', () => {
+  assert.equal(Names.cleanName('Отчёт за 2024.pdf'), 'Otchyot za 2024.pdf');
+  assert.equal(Names.cleanName('Звіт про роботу.doc'), 'Zvit pro robotu.doc');
+  assert.equal(Names.cleanName('Αναφορά.pdf'), 'Anafora.pdf');
+  assert.equal(Names.cleanName('דוח שנתי.xlsx'), 'dvkh shnty.xlsx');
+  assert.equal(Names.cleanName('تقرير سنوي.pdf'), 'tqryr snwy.pdf');
+  assert.equal(Names.cleanName('Հաշվետվություն.pdf'), 'Hashvetvoutyoun.pdf');
+});
+
+test('romanize Japanese kana, Korean Hangul, Hindi and Thai', () => {
+  assert.equal(Names.romanize('しゃしん'), 'shashin');
+  assert.equal(Names.romanize('がっこう'), 'gakkou');
+  assert.equal(Names.romanize('コーヒー'), 'koohii');
+  assert.equal(Names.romanize('きょうと'), 'kyouto');
+  assert.equal(Names.cleanName('写真のファイル.pdf'), 'sha shin no fairu.pdf');
+  assert.equal(Names.cleanName('한글 문서.docx'), 'hangeul munseo.docx');
+  assert.equal(Names.romanize('보고서'), 'bogoseo');
+  assert.equal(Names.cleanName('रिपोर्ट 2024.pdf'), 'riporta 2024.pdf');
+  assert.equal(Names.romanize('รายงาน'), 'rayngan');
+});
+
+test('Han characters use pinyin for Chinese and on readings for Japanese with kana', () => {
+  assert.equal(Names.cleanName('下载报告.zip'), 'xia zai bao gao.zip');
+  assert.equal(Names.cleanName('文件.txt'), 'wen jian.txt');
+  assert.equal(Names.cleanName('猫の写真.png'), 'byou no sha shin.png');
+  assert.equal(Names.romanize('文'), ' wen ');
+  assert.equal(Names.romanize('文', { japanese: true }), ' bun ');
+});
+
+test('remove unsafe characters, controls, bidi and zero-width marks', () => {
+  assert.equal(Names.cleanName('data: 2024/25 *report*?.txt'), 'data 2024 25 report.txt');
+  assert.equal(Names.cleanName('a<b>c"d|e\\f.txt'), 'a b c d e f.txt');
+  assert.equal(Names.cleanName('Weird\u202Eexe.txt'), 'Weirdexe.txt');
+  assert.equal(Names.cleanName('a\u200Bb.txt'), 'ab.txt');
+  assert.equal(Names.cleanName('tab\there.txt'), 'tabhere.txt');
+  assert.equal(Names.cleanName('  spaced  .txt'), 'spaced.txt');
+  assert.equal(Names.cleanName('photo 😀.png'), 'photo.png');
+});
+
+test('fullwidth names, reserved names, hidden files and limits', () => {
+  assert.equal(Names.cleanName('ＡＢＣ　１２３.pdf'), 'ABC 123.pdf');
+  assert.equal(Names.cleanName('report.ｐｄｆ'), 'report.pdf');
+  assert.equal(Names.cleanName('CON.txt'), '_CON.txt');
+  assert.equal(Names.cleanName('nul'), '_nul');
+  assert.equal(Names.cleanName('COM1.log'), '_COM1.log');
+  assert.equal(Names.cleanName('.env'), '.env');
+  assert.equal(Names.needsClean('.env'), false);
+  assert.equal(Names.cleanName('...'), 'file');
+  assert.equal(Names.cleanName(''), 'file');
+  const long = Names.cleanName('Very long name '.repeat(30) + '.pdf');
+  assert.ok(long.length <= Names.MAX_LEN);
+  assert.ok(long.endsWith('.pdf'));
+  assert.ok(!/[ .]$/.test(long.slice(0, -4)));
+});
+
+test('already clean names do not change; names that need work are found', () => {
+  assert.equal(Names.needsClean('report-2024_final.pdf'), false);
+  assert.equal(Names.needsClean('café.pdf'), true);
+  assert.equal(Names.needsClean('写真.jpg'), true);
+  assert.equal(Names.needsClean('bad?name.txt'), true);
+  assert.equal(Names.isClean('notes (2).txt'), true);
+});
+
+test('planPaths cleans archive paths and makes duplicate names unique', () => {
+  const plan = Names.planPaths(['文件.txt', '文件.txt', 'dir/写真/', 'dir/写真/a?.txt', 'ok.txt']);
+  assert.deepEqual(plan.map((r) => r.newName), ['wen jian.txt', 'wen jian (2).txt', 'dir/xie zhen/', 'dir/xie zhen/a.txt', 'ok.txt']);
+  assert.deepEqual(plan.map((r) => r.changed), [true, true, true, true, false]);
+  assert.equal(Names.countChanges(['a.txt', 'b?.txt']), 1);
+  assert.equal(Names.cleanPath('C:\\docs\\file?.txt'), 'C docs file.txt');
+});
+
+test('scriptOf picks the language for translation', () => {
+  assert.equal(Names.scriptOf('写真のファイル'), 'ja');
+  assert.equal(Names.scriptOf('下载报告'), 'zh');
+  assert.equal(Names.scriptOf('한글'), 'ko');
+  assert.equal(Names.scriptOf('Отчёт'), 'ru');
+  assert.equal(Names.scriptOf('Звіт'), 'uk');
+  assert.equal(Names.scriptOf('Αναφορά'), 'el');
+  assert.equal(Names.scriptOf('דוח'), 'he');
+  assert.equal(Names.scriptOf('تقرير'), 'ar');
+  assert.equal(Names.scriptOf('रिपोर्ट'), 'hi');
+  assert.equal(Names.scriptOf('รายงาน'), 'th');
+  assert.equal(Names.scriptOf('café'), '');
+  assert.equal(Names.scriptOf('report'), '');
+});
+
+test('englishName uses the browser translator when it is there, and reports when it is not', async () => {
+  const had = Object.prototype.hasOwnProperty.call(globalThis, 'Translator');
+  const old = globalThis.Translator;
+  try {
+    delete globalThis.Translator;
+    assert.equal(Names.canTranslate(), false);
+    await assert.rejects(() => Names.englishName('写真.pdf'), /no built-in translator/);
+    assert.equal(await Names.englishName('café.pdf'), 'cafe.pdf');
+
+    const calls = [];
+    globalThis.Translator = {
+      availability: async () => 'available',
+      create: async () => ({ translate: async (t) => { calls.push(t); return t === '写真' ? 'Photo' : 'Report 2024'; }, destroy() {} }),
+    };
+    assert.equal(Names.canTranslate(), true);
+    assert.equal(await Names.englishName('写真 - コピー.pdf'), 'Report 2024.pdf');
+    assert.equal(await Names.englishName('報告書 2024.docx'), 'Report 2024.docx');
+    assert.equal(await Names.englishName('写真.PNG'), 'Photo.PNG');
+    assert.equal(calls.length >= 2, true);
+  } finally {
+    if (had) globalThis.Translator = old; else delete globalThis.Translator;
+  }
+});

@@ -563,6 +563,24 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-dialog-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 10px 18px 16px; }
 .btn.fc-danger { background: #9f2f1f; border-color: #9f2f1f; color: #fff; }
 .btn.fc-danger:hover { background: #842516; border-color: #842516; }
+.fc-dialog-box.fc-wide { width: min(920px, 100%); }
+.fc-dialog-box .fc-dialog-body { min-height: 0; }
+.fc-clean-opts { display: flex; flex-direction: column; gap: 5px; padding: 8px 0 2px; }
+.fc-clean-opt, .fc-clean-zip { display: flex; align-items: baseline; gap: 6px; font-size: 13px; cursor: pointer; }
+.fc-clean-opt input, .fc-clean-zip input { width: auto; flex: none; accent-color: var(--amber-2); }
+.fc-clean-opt.fc-off { color: var(--dim); cursor: default; }
+.fc-clean-zip { margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--line-2); }
+.fc-clean-note { font-size: 12px; color: var(--dim); margin: 4px 0 0; line-height: 1.45; }
+.fc-clean-status { font-size: 12.5px; color: var(--amber-2); min-height: 1.1em; padding: 4px 0; }
+.fc-clean-sum { margin: 6px 0 8px; font-size: 13px; color: var(--ink-2); }
+.fc-clean-err { margin: 6px 0 0; font-size: 12.5px; color: var(--bad); font-weight: 600; }
+.fc-clean-table { width: 100%; border-collapse: collapse; margin: 2px 0 10px; font-size: 12.5px; table-layout: fixed; }
+.fc-clean-table th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--dim); padding: 2px 6px; font-weight: 700; }
+.fc-clean-table td { padding: 4px 6px; border-top: 1px solid var(--line-2); vertical-align: top; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+.fc-clean-table td:first-child { color: var(--ink-2); }
+.fc-clean-table td:last-child { color: var(--ok); font-weight: 600; }
+.fc-clean-arrow { width: 22px; text-align: center; color: var(--dim) !important; }
+.fc-dialog-body h4 { margin: 10px 0 2px; font: 700 12px/1.3 var(--sans); color: var(--ink); }
 .fc-lib-row .fc-chip.sm { flex: none; margin-top: 1px; }
 .fc-lib-info { flex: 1; min-width: 0; }
 .fc-lib-name { font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
