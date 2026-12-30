@@ -8,7 +8,7 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const { pipeline } = require('stream/promises');
-const { CatalogStore } = require('./store');
+const { CatalogStore, applyPull } = require('./store');
 const { createOcrEngine } = require('./ocr');
 const { scanLibrary, ocrLibrary } = require('./scanner');
 
@@ -52,21 +52,44 @@ function httpError(status, message) {
 function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch (e) { return false; }
 }
-function findSuggestions() {
-  const home = os.homedir();
+function findSuggestions(opts = {}) {
+  const platform = opts.platform || process.platform;
+  const env = opts.env || process.env;
+  const home = opts.home || os.homedir();
+  const testDir = opts.isDir || isDir;
   const out = [];
-  const add = (kind, label, p) => { if (p && isDir(p)) out.push({ kind, label, path: path.resolve(p) }); };
-  add('documents', 'Documents', path.join(home, 'Documents'));
-  if (process.env.OneDrive) add('onedrive', 'OneDrive', process.env.OneDrive);
-  add('onedrive', 'OneDrive', path.join(home, 'OneDrive'));
-  for (const c of [path.join(home, 'Google Drive'), path.join(home, 'GoogleDrive'), path.join(home, 'My Drive')]) add('google-drive', 'Google Drive', c);
-  const cloud = path.join(home, 'Library', 'CloudStorage');
-  try {
-    for (const name of fs.readdirSync(cloud)) {
-      if (/^GoogleDrive/i.test(name)) add('google-drive', 'Google Drive', path.join(cloud, name));
-      else if (/^OneDrive/i.test(name)) add('onedrive', 'OneDrive', path.join(cloud, name));
+  const join = platform === 'win32' ? path.win32.join : path.join;
+  const resolve = platform === 'win32' ? path.win32.resolve : path.resolve;
+  const add = (kind, label, p) => {
+    if (!p) return;
+    let isFolder = false;
+    try { isFolder = Boolean(testDir(p)); } catch (e) { isFolder = false; }
+    if (isFolder) out.push({ kind, label, path: resolve(p) });
+  };
+  add('documents', 'Documents', join(home, 'Documents'));
+  for (const envName of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
+    if (env[envName]) add('onedrive', 'OneDrive', env[envName]);
+  }
+  add('onedrive', 'OneDrive', join(home, 'OneDrive'));
+  for (const c of [join(home, 'Google Drive'), join(home, 'GoogleDrive'), join(home, 'My Drive'), join(home, 'google-drive'), join(home, 'GoogleDrive-mount')]) add('google-drive', 'Google Drive', c);
+  if (platform === 'darwin') {
+    add('google-drive', 'Google Drive', '/Volumes/GoogleDrive');
+    const cloud = join(home, 'Library', 'CloudStorage');
+    try {
+      for (const name of fs.readdirSync(cloud)) {
+        if (/^GoogleDrive/i.test(name)) add('google-drive', 'Google Drive', join(cloud, name));
+        else if (/^OneDrive/i.test(name)) add('onedrive', 'OneDrive', join(cloud, name));
+      }
+    } catch (e) { /* no cloud storage */ }
+  }
+  if (platform === 'win32') {
+    // Google Drive for desktop mounts a virtual drive letter, for example G:\\My Drive.
+    for (let i = 68; i <= 90; i++) {
+      const drive = String.fromCharCode(i) + ':\\';
+      add('google-drive', 'Google Drive', join(drive, 'My Drive'));
+      add('google-drive', 'Google Drive', join(drive, 'Shared drives'));
     }
-  } catch (e) { /* not macOS or no cloud storage */ }
+  }
   const seen = new Set();
   return out.filter((s) => { const k = s.kind + '|' + s.path; if (seen.has(k)) return false; seen.add(k); return true; });
 }
@@ -337,6 +360,45 @@ async function startServer(opts = {}) {
     const dbParam = u.searchParams.get('db');
     if (dbParam) selectDb(dbParam);
 
+    if (p === '/api/pull' && method === 'POST') {
+      const body = await readJson(req);
+      const to = String(body.to || '').trim();
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (!items.length) throw httpError(400, 'Select at least one file or folder.');
+      if (!to) throw httpError(400, 'Pick a database to store the selected items in.');
+      if (to === currentDb.slug) throw httpError(400, 'The selected items are already in "' + currentDb.name + '". Pick another database.');
+      const targetInfo = listDatabases().find((d) => d.slug === to);
+      if (!targetInfo) throw httpError(404, 'Database not found: ' + to);
+      if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you store items.');
+      const groups = store.collectSelection(items);
+      const targetStore = new CatalogStore({ dataDir: dbDirFor(to) });
+      try {
+        const results = [];
+        for (const fresh of groups) {
+          let group = fresh;
+          const existingId = targetStore.findPullLibrary(currentDb.slug, fresh.library.slug);
+          const oldLink = existingId ? targetStore.getPullLink(existingId) : null;
+          if (oldLink && oldLink.selection && oldLink.selection.length) {
+            const seen = new Set();
+            const merged = [];
+            for (const it of oldLink.selection.concat(fresh.selection)) {
+              if (!it || (it.type !== 'file' && it.type !== 'folder') || !it.relPath) continue;
+              const k = it.type + '|' + it.relPath;
+              if (seen.has(k)) continue;
+              seen.add(k); merged.push({ type: it.type, relPath: it.relPath });
+            }
+            group = store.collectSelection(merged.map((it) => ({ libraryId: fresh.library.id, type: it.type, relPath: it.relPath })))[0];
+          }
+          results.push(applyPull(targetStore, { originDb: currentDb.slug, originDbName: currentDb.name, group }));
+        }
+        const totalFiles = results.reduce((sum, r) => sum + r.files, 0);
+        return sendJson(res, 200, {
+          ok: true, from: { slug: currentDb.slug, name: currentDb.name }, to: { slug: to, name: targetInfo.name },
+          results, totalFiles, databases: listDatabases(),
+        });
+      } finally { targetStore.close(); }
+    }
+
     if (p === '/api/health' && method === 'GET') {
       const st = ocr.status();
       return sendJson(res, 200, {
@@ -451,10 +513,30 @@ async function startServer(opts = {}) {
         throw httpError(405, 'Method not allowed.');
       }
       if (sub === 'rescan' && method === 'POST') {
-        requireLib(id); assertIdle(id);
+        const lib = requireLib(id); assertIdle(id);
+        if (lib.source === 'pull') throw httpError(400, 'This source is pulled from another database. Press Pull again to refresh it.');
         const body = await readJson(req);
         enqueue(id, 'scan', { force: Boolean(body.force) });
         return sendJson(res, 202, { library: withJob(store.getLibrary(id)) });
+      }
+      if (sub === 'pull' && method === 'POST') {
+        const lib = requireLib(id);
+        assertIdle(id);
+        const link = store.getPullLink(id);
+        if (!link) throw httpError(400, 'This source is not pulled from another database.');
+        if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you pull again.');
+        const originInfo = listDatabases().find((d) => d.slug === link.originDb);
+        if (!originInfo) throw httpError(404, 'The database "' + link.originDbName + '" no longer exists. The stored copy stays in this database.');
+        const originStore = new CatalogStore({ dataDir: dbDirFor(originInfo.slug) });
+        try {
+          const originLib = originStore.listLibraries().find((l) => l.slug === link.originLibrarySlug);
+          if (!originLib) throw httpError(404, 'The source "' + link.originLibraryName + '" no longer exists in "' + link.originDbName + '". The stored copy stays in this database.');
+          const items = (link.selection || []).map((it) => ({ libraryId: originLib.id, type: it.type, relPath: it.relPath }));
+          if (!items.length) throw httpError(400, 'This pulled source has no stored selection.');
+          const groups = originStore.collectSelection(items, { skipMissing: true });
+          const result = applyPull(store, { originDb: originInfo.slug, originDbName: originInfo.name, group: groups[0] });
+          return sendJson(res, 200, { ok: true, library: withJob(store.getLibrary(id)), from: { slug: originInfo.slug, name: originInfo.name }, ...result });
+        } finally { originStore.close(); }
       }
       if (sub === 'ocr' && method === 'POST') {
         requireLib(id); assertIdle(id);
@@ -584,4 +666,4 @@ if (require.main === module) {
   }).catch((e) => { console.error('Could not start the FileCraft library: ' + (e.message || e)); process.exit(1); });
 }
 
-module.exports = { startServer, defaultDataDir };
+module.exports = { startServer, defaultDataDir, findSuggestions };

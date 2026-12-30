@@ -64,11 +64,110 @@
     rows: [], total: 0, tookMs: 0, searchFts: false,
     loading: false, loadToken: 0, pollTimer: 0, activeWasBusy: false, needLoad: false,
     uploading: false, upload: null, storage: null, textFile: null, textUrl: null, autoName: '',
-    db: 'default', dbs: [], dbBusy: false,
+    db: 'default', dbs: [], dbBusy: false, sel: new Map(), selTo: '', ctx: null,
   };
   try { const savedDb = window.localStorage && localStorage.getItem('fc-lib-db'); if (savedDb) L.db = savedDb; } catch (e) { /* browser memory off */ }
 
   function activeLib() { return L.libs.find((l) => l.id === L.activeId) || null; }
+
+  /* ---------- selection and storing in another database ---------- */
+  function selKey(it) { return Number(it.libraryId) + '|' + it.type + '|' + it.relPath; }
+  function isSel(libId, type, relPath) { return L.sel.has(selKey({ libraryId: libId, type, relPath })); }
+  function checkHTML(libId, type, relPath, label) {
+    const on = isSel(libId, type, relPath);
+    return '<label class="fc-lib-pick" title="Select for another database"><input type="checkbox" data-action="lib-sel" data-lib-id="' + Number(libId) + '" data-type="' + esc(type) + '" data-path="' + esc(relPath) + '" aria-label="Select ' + esc(label) + '"' + (on ? ' checked' : '') + '></label>';
+  }
+  function selectionItems() {
+    return Array.from(L.sel.values()).map((it) => ({ libraryId: it.libraryId, type: it.type, relPath: it.relPath }));
+  }
+  function syncChecks() {
+    document.querySelectorAll('input[data-action="lib-sel"]').forEach((cb) => {
+      const on = isSel(Number(cb.dataset.libId), cb.dataset.type, cb.dataset.path);
+      cb.checked = on;
+      const row = cb.closest('.fc-lib-row');
+      if (row) row.classList.toggle('sel', on);
+    });
+  }
+  function hideCtx() { const el = $('fc-lib-ctx'); if (el) el.hidden = true; L.ctx = null; }
+  function resetSelection() {
+    L.sel.clear(); L.selTo = ''; hideCtx(); syncChecks(); updateSelBar();
+  }
+  function updateSelBar() {
+    const bar = $('fc-lib-selbar'); if (!bar) return;
+    const n = L.sel.size;
+    if (!n) { bar.hidden = true; bar.innerHTML = ''; return; }
+    const targets = L.dbs.filter((d) => d.slug !== L.db);
+    let html = '<b>' + n + ' selected</b>';
+    if (targets.length) {
+      const keep = targets.some((d) => d.slug === L.selTo) ? L.selTo : targets[0].slug;
+      html += '<label>Store in <select id="fc-lib-sel-db" aria-label="Database to store the selection in">' +
+        targets.map((d) => '<option value="' + esc(d.slug) + '"' + (d.slug === keep ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') +
+        '</select></label><button class="btn sm primary" type="button" data-action="lib-store-sel">Store</button>';
+    } else {
+      html += '<span>Make a second database above to store this selection.</span>';
+    }
+    html += '<button class="btn sm" type="button" data-action="lib-sel-clear">Clear</button>' +
+      '<p class="fc-lib-hint">Stored copies pull from this database. Press Pull again on the copy after a rescan.</p>';
+    bar.hidden = false;
+    bar.innerHTML = html;
+  }
+  function showCtx(x, y, target) {
+    const el = $('fc-lib-ctx'); if (!el) return;
+    const key = selKey(target);
+    const useSel = L.sel.size > 0 && L.sel.has(key);
+    const items = useSel ? selectionItems() : [{ libraryId: target.libraryId, type: target.type, relPath: target.relPath }];
+    L.ctx = { target, items };
+    const label = useSel && items.length > 1 ? items.length + ' selected items' : (target.name || target.relPath);
+    const targets = L.dbs.filter((d) => d.slug !== L.db);
+    let html = '<div class="fc-lib-ctx-head">' + esc(label) + '</div>';
+    if (targets.length) {
+      html += '<div class="fc-lib-ctx-sub">Store in database</div>';
+      for (const d of targets) html += '<button type="button" role="menuitem" data-action="lib-store-ctx" data-db="' + esc(d.slug) + '">' + esc(d.name) + '</button>';
+      if (L.sel.size && !useSel) html += '<button type="button" role="menuitem" data-action="lib-ctx-select">Add to selection</button>';
+    } else {
+      html += '<div class="fc-lib-ctx-sub">Make a second database in the Databases section first.</div>';
+    }
+    el.innerHTML = html;
+    el.hidden = false;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    el.style.left = Math.max(8, Math.min(x, vw - rect.width - 8)) + 'px';
+    el.style.top = Math.max(8, Math.min(y, vh - rect.height - 8)) + 'px';
+  }
+  async function storeInDatabase(toSlug, items) {
+    if (L.dbBusy) return;
+    if (L.uploading || L.libs.some(isBusy)) { toast('Wait for the current scan or OCR job to finish before you store items.'); return; }
+    const list = (items && items.length ? items : selectionItems()).map((it) => ({ libraryId: it.libraryId, type: it.type, relPath: it.relPath }));
+    if (!list.length) { toast('Select at least one file or folder.'); return; }
+    if (!toSlug) { toast('Pick a database to store the selection in.'); return; }
+    if (toSlug === L.db) { toast('Pick a different database. Those items are already in "' + ((dbInfo(L.db) || {}).name || L.db) + '".'); return; }
+    const target = dbInfo(toSlug);
+    if (!target) { toast('That database is no longer in the list.'); return; }
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: toSlug, items: list }) });
+      L.dbs = out.databases || L.dbs;
+      renderDatabases();
+      L.sel.clear(); L.selTo = ''; hideCtx(); syncChecks(); updateSelBar();
+      const parts = (out.results || []).map((r) => r.libraryName + ' (' + r.files + ' file' + (r.files === 1 ? '' : 's') + ')');
+      toast('Stored in "' + target.name + '": ' + (parts.join(', ') || (out.totalFiles + ' files')) + '. Switch to it to see the copy.');
+    } catch (e) { toast('Could not store the selection: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  async function pullAgainActive() {
+    const lib = activeLib(); if (!lib || lib.source !== 'pull') return;
+    if (L.dbBusy) return;
+    if (L.uploading || L.libs.some(isBusy)) { toast('Wait for the current scan or OCR job to finish before you pull again.'); return; }
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/libraries/' + lib.id + '/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      toast('Pulled again from "' + (out.from ? out.from.name : 'the first database') + '": ' + (out.files || 0) + ' file' + (out.files === 1 ? '' : 's') + '.');
+      L.activeWasBusy = false;
+      await refreshLibraries();
+      await loadActive();
+    } catch (e) { toast('Could not pull again: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
 
   /* ---------- highlights and row markup ---------- */
   function tokensFor(q) {
@@ -107,7 +206,11 @@
     const loc = [row.libraryName || '', folder].filter(Boolean).join(' / ') || 'In this folder';
     const chip = String(row.ext || row.kind || 'file').toUpperCase().slice(0, 5);
     const snip = showSnippet && row.snippet ? '<div class="fc-lib-snip">' + snippetHTML(row.snippet) + '</div>' : '';
-    return '<div class="fc-lib-row">' +
+    const hasLib = row.libraryId != null;
+    const pick = hasLib ? checkHTML(row.libraryId, 'file', row.relPath, row.name) : '';
+    const rowAttrs = hasLib ? ' data-lib-id="' + Number(row.libraryId) + '" data-rel-path="' + esc(row.relPath) + '" data-row-type="file"' : '';
+    const selCls = hasLib && isSel(row.libraryId, 'file', row.relPath) ? ' sel' : '';
+    return '<div class="fc-lib-row' + selCls + '"' + rowAttrs + '>' + pick +
       '<span class="fc-chip sm" style="--k:' + esc(kindColor(row.kind)) + '" aria-hidden="true">' + esc(chip) + '</span>' +
       '<div class="fc-lib-info">' +
         '<div class="fc-lib-name"><button type="button" data-action="lib-open" data-id="' + row.id + '" title="Open in FileCraft">' + highlight(row.name, tokens) + '</button></div>' +
@@ -123,7 +226,8 @@
   }
   function folderRowHTML(lib, f) {
     const loc = [lib.name, f.relPath].filter(Boolean).join(' / ');
-    return '<div class="fc-lib-row fc-lib-folder">' +
+    return '<div class="fc-lib-row fc-lib-folder' + (isSel(lib.id, 'folder', f.relPath) ? ' sel' : '') + '" data-lib-id="' + Number(lib.id) + '" data-rel-path="' + esc(f.relPath) + '" data-row-type="folder">' +
+      checkHTML(lib.id, 'folder', f.relPath, f.name) +
       '<span class="fc-chip sm" style="--k:#8a6d1f" aria-hidden="true">DIR</span>' +
       '<div class="fc-lib-info">' +
         '<div class="fc-lib-name"><button type="button" data-action="lib-folder" data-path="' + esc(f.relPath) + '">' + esc(f.name) + '</button></div>' +
@@ -182,6 +286,7 @@
     }
     if (lib.status === 'error') return { busy: false, bad: true, text: lib.error || 'Last scan failed.' };
     if (lib.status === 'scanning' || lib.status === 'queued' || lib.status === 'ocr') return { busy: true, text: lib.status === 'ocr' ? 'OCR…' : 'Scanning…' };
+    if (lib.source === 'pull') return { busy: false, text: 'Pulled from ' + ((lib.pull && lib.pull.originDbName) || 'another database') + ' · ' + Number(lib.fileCount || 0).toLocaleString('en-US') + ' files · ' + fmtBytes(lib.totalBytes) };
     return { busy: false, text: sourceKindLabel(lib.kind) + ' · ' + Number(lib.fileCount || 0).toLocaleString('en-US') + ' files · ' + fmtBytes(lib.totalBytes) };
   }
   function renderSources() {
@@ -219,11 +324,19 @@
     if (!lib) { bar.innerHTML = '<div class="fc-lib-srcinfo"><b>No source yet</b><small>Scan a folder on the left, or drop a folder into the library.</small></div>'; return; }
     const busy = isBusy(lib);
     const ocrReady = L.health && L.health.ocr && L.health.ocr.available;
-    const sub = (lib.source === 'upload' ? 'Copied into FileCraft' : lib.rootPath) + ' · ' + sourceKindLabel(lib.kind) + ' · ' + Number(lib.fileCount || 0).toLocaleString('en-US') + ' files · ' + fmtBytes(lib.totalBytes) + (lib.ocrFiles ? ' · ' + lib.ocrFiles + ' with OCR text' : '') + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : '');
+    const isPull = lib.source === 'pull';
+    const originTxt = lib.pull ? '"' + lib.pull.originDbName + '" / ' + lib.pull.originLibraryName : 'another database';
+    const counts = Number(lib.fileCount || 0).toLocaleString('en-US') + ' files · ' + fmtBytes(lib.totalBytes) + (lib.ocrFiles ? ' · ' + lib.ocrFiles + ' with OCR text' : '');
+    const sub = isPull
+      ? 'Pulled from ' + originTxt + ' · ' + counts + (lib.lastScanAt ? ' · updated ' + fmtDate(lib.lastScanAt) : '')
+      : (lib.source === 'upload' ? 'Copied into FileCraft' : lib.rootPath) + ' · ' + sourceKindLabel(lib.kind) + ' · ' + counts + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : '');
     bar.innerHTML = '<div class="fc-lib-srcinfo"><b>' + esc(lib.name) + '</b><small>' + esc(sub) + '</small>' +
+      (isPull ? '<small>Edit the selection in the first database, then press Pull again. Files stay on disk. Removing this copy does not touch the first database.</small>' : '') +
       (lib.status === 'error' && lib.error ? '<small class="fc-lib-bad">Last scan failed: ' + esc(lib.error) + '</small>' : '') + '</div>' +
       '<div class="fc-lib-srcacts">' +
-        '<button class="btn sm" type="button" data-action="lib-rescan"' + (busy ? ' disabled' : '') + '>Rescan</button>' +
+        (isPull
+          ? '<button class="btn sm" type="button" data-action="lib-pull-again"' + (busy ? ' disabled' : '') + ' title="Copy the selected files and folders from the first database again">Pull again</button>'
+          : '<button class="btn sm" type="button" data-action="lib-rescan"' + (busy ? ' disabled' : '') + '>Rescan</button>') +
         '<button class="btn sm" type="button" data-action="lib-ocr"' + (busy || !ocrReady ? ' disabled' : '') + ' title="' + (ocrReady ? 'Read text from images and scanned PDFs again' : 'No OCR engine is available') + '">OCR text</button>' +
         '<button class="btn sm" type="button" data-action="lib-remove"' + (busy ? ' disabled' : '') + '>Remove</button>' +
       '</div>';
@@ -567,6 +680,7 @@
       await api('/api/libraries/' + lib.id, { method: 'DELETE' });
       toast('Removed ' + lib.name + '.');
       L.activeId = null;
+      resetSelection();
       await refreshLibraries();
       if (L.activeId === null) L.activeId = L.libs.length ? L.libs[0].id : 0;
       await selectLibrary(L.activeId);
@@ -748,6 +862,7 @@
     const hint = $('fc-lib-db-hint');
     const cur = dbInfo(L.db);
     if (hint) hint.textContent = cur ? ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path) : '';
+    updateSelBar();
   }
   async function loadDatabases() {
     const data = await api('/api/databases');
@@ -763,6 +878,7 @@
     showExports(true);
     renderHealth(); setupKindFilter();
     L.libs = []; L.activeId = null; L.path = ''; L.crumbs = [];
+    resetSelection();
     closeText();
     await refreshLibraries();
   }
@@ -886,6 +1002,7 @@
     L.open = false;
     clearTimeout(L.pollTimer); L.pollTimer = 0;
     closeText();
+    hideCtx();
     $('fc-library').hidden = true;
     document.body.classList.remove('lib-mode');
     window.dispatchEvent(new CustomEvent('fc-library-close'));
@@ -893,6 +1010,7 @@
 
   /* ---------- events ---------- */
   function onActionClick(e) {
+    if (!e.target.closest || !e.target.closest('#fc-lib-ctx')) hideCtx();
     const btn = e.target.closest('[data-action]');
     if (!btn || btn.disabled) return;
     const a = btn.dataset.action;
@@ -923,11 +1041,46 @@
     if (a === 'lib-db-new') { createDatabase(); return; }
     if (a === 'lib-db-rename') { renameDatabase(); return; }
     if (a === 'lib-db-remove') { removeDatabase(); return; }
+    if (a === 'lib-store-sel') { const sel = $('fc-lib-sel-db'); if (sel) L.selTo = sel.value; storeInDatabase(sel ? sel.value : '', selectionItems()); return; }
+    if (a === 'lib-sel-clear') { resetSelection(); return; }
+    if (a === 'lib-store-ctx') { const dbSlug = btn.dataset.db; const info = L.ctx; hideCtx(); if (info) storeInDatabase(dbSlug, info.items); return; }
+    if (a === 'lib-ctx-select') { const t = L.ctx && L.ctx.target; hideCtx(); if (t) { L.sel.set(selKey(t), { libraryId: t.libraryId, type: t.type, relPath: t.relPath }); syncChecks(); updateSelBar(); } return; }
+    if (a === 'lib-pull-again') { pullAgainActive(); return; }
   }
 
   function initCatalog() {
     document.addEventListener('click', onActionClick);
     window.addEventListener('fc-library-open', openLibrary);
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t || !t.dataset) return;
+      if (t.matches && t.matches('input[data-action="lib-sel"]')) {
+        const item = { libraryId: Number(t.dataset.libId), type: t.dataset.type, relPath: t.dataset.path };
+        if (t.checked) L.sel.set(selKey(item), item); else L.sel.delete(selKey(item));
+        const row = t.closest('.fc-lib-row');
+        if (row) row.classList.toggle('sel', t.checked);
+        updateSelBar();
+      } else if (t.id === 'fc-lib-sel-db') {
+        L.selTo = t.value;
+      }
+    });
+    const libRoot = document.getElementById('fc-library');
+    if (libRoot) {
+      libRoot.addEventListener('contextmenu', (e) => {
+        if (!L.open) return;
+        const row = e.target.closest && e.target.closest('.fc-lib-row[data-lib-id]');
+        if (!row) return;
+        e.preventDefault();
+        const nameEl = row.querySelector('.fc-lib-name');
+        showCtx(e.clientX, e.clientY, {
+          libraryId: Number(row.dataset.libId), type: row.dataset.rowType === 'folder' ? 'folder' : 'file',
+          relPath: row.dataset.relPath, name: (nameEl ? nameEl.textContent : row.dataset.relPath).trim(),
+        });
+      });
+    }
+    window.addEventListener('resize', hideCtx);
+    window.addEventListener('scroll', hideCtx, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); });
     const dbSel = $('fc-lib-db');
     if (dbSel) dbSel.addEventListener('change', () => switchDatabase(dbSel.value));
     const dbName = $('fc-lib-db-name');

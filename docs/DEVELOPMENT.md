@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 28** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 29** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -395,6 +395,16 @@ the selected named database, keeps the same database file and sources, and
 refuses a name that is empty, too long, already used, or Default. Default
 cannot be renamed.
 
+Build 29 makes this a **Databases** section. Default holds everything. Make
+a named database, then tick files or folders in one database (or right-click
+a row) and store them in a 2nd or 3rd. The stored items become a pulled
+source in that database: it keeps the picked folder tree, text and search.
+Storing more items adds them to the same copy. Press **Pull again** on the
+copy after a rescan in the first database. Each database keeps its own
+sources. Google Drive now finds Windows drive-letter mounts such as
+`G:\My Drive` and `G:\Shared drives`, and an unreadable root folder shows an
+error instead of a ready source with zero files.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -520,6 +530,11 @@ or drop a folder on the drop card. A drop copies the folder with its
 subfolders and empty folders, then indexes it. Each source has **Rescan**,
 **Run OCR** and **Remove** buttons. Remove keeps files on disk for scanned
 sources and deletes the copied folder for a drop.
+- **Store in another database.** Tick the box on files or folders, or
+right-click a row, then pick a database and press **Store**. The copy shows
+as `Pulled from "<database>" / <source>` and has **Pull again** instead of
+**Rescan**. Google Drive and OneDrive suggestions use the local synced
+folder; on Windows Google Drive is often `G:\My Drive`.
 
 Search results can show the extracted text in a Text window, with **Copy** and
 **Download .txt**, or open the file in FileCraft. The top bar has **Export for
@@ -1018,6 +1033,31 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   no sideways scroll (document width 585). Screenshots
   `shots/filecraft-40-build28-renamed-1280.png` and
   `shots/filecraft-40-build28-600.png` viewed.
+
+- Build 29 (Databases section, store selected items, pull again, Google
+  Drive): server API checks with a synced-style Google Drive folder: created
+  `Everything` and scanned `Google Drive` kind (5 files), created `Work` and
+  `Projects`, pulled folder `Docs` + `top.txt` into `Work` (3 files), pulled
+  `second.txt` into `Projects` (1 file), search and browse stayed separate,
+  repeated Store merged the selection, rescan of the first database saw 6
+  files, and `Pull again` in `Work` raised it to 4 files including the new
+  `Docs/new.txt`; rescan of a pulled source was refused (400); missing
+  origin kept the copy (404); raw file read worked in the target database;
+  data stayed after a server restart. Windows suggestion check returned
+  `G:\My Drive`, `G:\Shared drives` and OneDrive. Browser (local server,
+  1280 × 800 and 600 × 900): saw the Databases section, scanned the Google
+  Drive-kind folder in `Everything` (5 files); selected folder `Docs` and
+  file `top.txt`, pressed Store to `Work`; right-clicked `second.txt` and
+  chose `Projects`; `Work` showed `Pulled from "Everything" / Google Drive`
+  with 3 files and only `Docs` + `top.txt` at root; `Docs` opened with
+  `Sub` + `a.txt`; `Projects` showed `second.txt`; after rescan in
+  `Everything`, search for `delta` in `Work` found 0; `Pull again` found
+  `Docs/new.txt` and `Work` had 4 files; at 600 × 900 no sideways scroll
+  (document width 585). Screenshots
+  `shots/filecraft-41-build29-select-1280.png`,
+  `shots/filecraft-41-build29-work-pulled-1280.png`,
+  `shots/filecraft-41-build29-pulled-again-1280.png` and
+  `shots/filecraft-41-build29-mobile-600.png` viewed.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

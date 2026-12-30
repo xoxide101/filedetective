@@ -175,6 +175,8 @@ async function scanLibrary({ store, ocr, libId, opts = {}, onProgress = null }) 
     }
     progress({ phase: 'scan', processed: 0, total: 0, current: 'Reading the folder tree…' });
     const walked = await walkFolder(lib.rootPath);
+    const rootErr = walked.errors.find((e) => e.path === '.');
+    if (rootErr && !walked.files.length) throw new Error('Could not read the folder: ' + rootErr.error);
     const folderIds = store.transaction(() => store.ensureFolders(libId, lib.name, walked.dirs));
     const existing = store.existingFiles(libId);
     const seen = new Set(walked.files.map((f) => f.relPath));

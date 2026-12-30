@@ -24,6 +24,14 @@ function buildFtsQuery(q, mode) {
 function mapFolder(r) {
   return { id: r.id, name: r.name, relPath: r.rel_path, fileCount: r.file_count || 0, totalBytes: r.total_bytes || 0 };
 }
+function folderOfStore(relPath) {
+  const s = String(relPath || '');
+  const i = s.lastIndexOf('/');
+  return i >= 0 ? s.slice(0, i) : '';
+}
+function escapeLike(s) {
+  return String(s || '').replace(/[\\%_]/g, '\\$&');
+}
 function mapFileRow(r) {
   const out = {
     id: r.id, libraryId: r.library_id, folderId: r.folder_id, name: r.name, relPath: r.rel_path,
@@ -106,6 +114,15 @@ class CatalogStore {
         name, rel_path, text,
         tokenize = 'unicode61 remove_diacritics 2'
       );
+      CREATE TABLE IF NOT EXISTS pull_links (
+        library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+        origin_db TEXT NOT NULL,
+        origin_db_name TEXT NOT NULL,
+        origin_library_slug TEXT NOT NULL,
+        origin_library_name TEXT NOT NULL,
+        selection TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL
+      );
     `);
 
     const p = (sql) => this.db.prepare(sql);
@@ -161,7 +178,13 @@ class CatalogStore {
         (SELECT COUNT(*) FROM files f WHERE f.library_id = l.id AND f.text_source = 'ocr' AND f.text_chars > 0) AS ocr_files
       FROM libraries l ORDER BY l.id
     `).all();
-    return rows.map((r) => this.mapLibrary(r));
+    const links = this.pullLinks();
+    return rows.map((r) => {
+      const out = this.mapLibrary(r);
+      const p = links.get(out.id);
+      if (p) out.pull = { originDb: p.originDb, originDbName: p.originDbName, originLibrarySlug: p.originLibrarySlug, originLibraryName: p.originLibraryName, selectionCount: p.selection.length };
+      return out;
+    });
   }
 
   getLibrary(id) {
@@ -174,7 +197,50 @@ class CatalogStore {
         (SELECT COUNT(*) FROM files f WHERE f.library_id = l.id AND f.text_source = 'ocr' AND f.text_chars > 0) AS ocr_files
       FROM libraries l WHERE l.id = ?
     `).get(id);
-    return r ? this.mapLibrary(r) : null;
+    if (!r) return null;
+    const out = this.mapLibrary(r);
+    const p = this.getPullLink(id);
+    if (p) out.pull = { originDb: p.originDb, originDbName: p.originDbName, originLibrarySlug: p.originLibrarySlug, originLibraryName: p.originLibraryName, selectionCount: p.selection.length };
+    return out;
+  }
+
+  pullLinks() {
+    const map = new Map();
+    const rows = this.db.prepare('SELECT * FROM pull_links').all();
+    for (const r of rows) {
+      let selection = [];
+      try { selection = JSON.parse(r.selection || '[]'); } catch (e) { selection = []; }
+      if (!Array.isArray(selection)) selection = [];
+      map.set(r.library_id, {
+        originDb: r.origin_db, originDbName: r.origin_db_name, originLibrarySlug: r.origin_library_slug,
+        originLibraryName: r.origin_library_name, selection, updatedAt: r.updated_at,
+      });
+    }
+    return map;
+  }
+
+  getPullLink(libraryId) {
+    return this.pullLinks().get(Number(libraryId)) || null;
+  }
+
+  findPullLibrary(originDb, originLibrarySlug) {
+    const r = this.db.prepare('SELECT library_id FROM pull_links WHERE origin_db = ? AND origin_library_slug = ? ORDER BY library_id LIMIT 1').get(String(originDb), String(originLibrarySlug));
+    return r ? r.library_id : null;
+  }
+
+  setPullLink(libraryId, info) {
+    const now = Date.now();
+    this.db.prepare(`INSERT INTO pull_links (library_id, origin_db, origin_db_name, origin_library_slug, origin_library_name, selection, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(library_id) DO UPDATE SET origin_db = excluded.origin_db, origin_db_name = excluded.origin_db_name,
+        origin_library_slug = excluded.origin_library_slug, origin_library_name = excluded.origin_library_name,
+        selection = excluded.selection, updated_at = excluded.updated_at`)
+      .run(libraryId, info.originDb, info.originDbName, info.originLibrarySlug, info.originLibraryName, JSON.stringify(info.selection || []), now);
+  }
+
+  updatePullLibrary(id, { name, kind, rootPath }) {
+    this.db.prepare('UPDATE libraries SET name = ?, kind = ?, root_path = ?, updated_at = ? WHERE id = ?')
+      .run(name, kind, rootPath, Date.now(), id);
   }
 
   mapLibrary(r) {
@@ -429,6 +495,89 @@ class CatalogStore {
     return { id: r.id, name: r.name, relPath: r.rel_path, mime: r.mime, size: r.size, rootPath: r.root_path, librarySource: r.library_source };
   }
 
+  /* Collect files, folders and text for a pull into another database. */
+  collectSelection(items, opts = {}) {
+    const skipMissing = Boolean(opts.skipMissing);
+    if (!Array.isArray(items) || !items.length) throw new Error('Select at least one file or folder.');
+    const grouped = new Map();
+    for (const raw of items) {
+      const libraryId = Number(raw && raw.libraryId);
+      const type = raw && (raw.type === 'folder' || raw.type === 'file') ? raw.type : '';
+      const relPath = String(raw && raw.relPath != null ? raw.relPath : '').replace(/^\/+|\/+$/g, '');
+      if (!Number.isFinite(libraryId) || libraryId <= 0 || !type || !relPath) throw new Error('Bad item in the selection.');
+      if (!grouped.has(libraryId)) grouped.set(libraryId, []);
+      grouped.get(libraryId).push({ type, relPath });
+    }
+    const out = [];
+    for (const [libraryId, sel] of grouped) {
+      const lib = this.getLibrary(libraryId);
+      if (!lib) throw new Error('Source not found in this database.');
+      const folderRows = this.db.prepare('SELECT rel_path, name, depth FROM folders WHERE library_id = ?').all(libraryId);
+      const folderByPath = new Map(folderRows.map((f) => [f.rel_path, f]));
+      const needFolders = new Set(['']);
+      const seenFiles = new Map();
+      const foundSel = [];
+      const addAncestors = (relDir) => {
+        let acc = relDir;
+        while (acc) {
+          needFolders.add(acc);
+          const i = acc.lastIndexOf('/');
+          acc = i >= 0 ? acc.slice(0, i) : '';
+        }
+      };
+      const addFileRow = (r) => {
+        if (seenFiles.has(r.rel_path)) return;
+        const text = this.db.prepare('SELECT text FROM file_text WHERE file_id = ?').get(r.id);
+        seenFiles.set(r.rel_path, Object.assign(mapFileRow(r), { text: text ? text.text : '' }));
+        addAncestors(folderOfStore(r.rel_path));
+      };
+      for (const item of sel) {
+        if (item.type === 'file') {
+          const r = this.db.prepare('SELECT f.*, l.name AS library_name FROM files f JOIN libraries l ON l.id = f.library_id WHERE f.library_id = ? AND f.rel_path = ?').get(libraryId, item.relPath);
+          if (!r) {
+            if (skipMissing) continue;
+            throw new Error('File not found in the database: ' + item.relPath);
+          }
+          addFileRow(r);
+          foundSel.push(item);
+        } else {
+          if (!folderByPath.has(item.relPath)) {
+            if (skipMissing) continue;
+            throw new Error('Folder not found in the database: ' + item.relPath);
+          }
+          addAncestors(item.relPath);
+          const rows = this.db.prepare("SELECT f.*, l.name AS library_name FROM files f JOIN libraries l ON l.id = f.library_id WHERE f.library_id = ? AND f.rel_path LIKE ? ESCAPE '\\'")
+            .all(libraryId, escapeLike(item.relPath) + '/%');
+          for (const r of rows) addFileRow(r);
+          for (const f of folderRows) {
+            if (f.rel_path === item.relPath || f.rel_path.indexOf(item.relPath + '/') === 0) needFolders.add(f.rel_path);
+          }
+          foundSel.push(item);
+        }
+      }
+      if (!foundSel.length) {
+        if (skipMissing) continue;
+        throw new Error('No files or folders were found in the selection.');
+      }
+      const dirs = Array.from(needFolders).filter((p) => p !== '' && folderByPath.has(p)).map((p) => {
+        const f = folderByPath.get(p);
+        const i = p.lastIndexOf('/');
+        return { relPath: p, parentRel: i >= 0 ? p.slice(0, i) : '', name: f.name, depth: f.depth };
+      }).sort((a, b) => a.depth - b.depth || a.relPath.localeCompare(b.relPath));
+      const files = Array.from(seenFiles.values()).map((f) => ({
+        folderPath: folderOfStore(f.relPath), relPath: f.relPath, name: f.name, ext: f.ext, kind: f.kind,
+        mime: f.mime, size: f.size, mtimeMs: f.mtimeMs, sha256: f.sha256 || null, text: f.text || '',
+        textSource: f.textSource || 'none', textState: f.textState || 'none', textNote: f.note || '', ocr: Boolean(f.ocr),
+      }));
+      out.push({
+        library: { id: lib.id, slug: lib.slug, name: lib.name, kind: lib.kind, rootPath: lib.rootPath, ocr: lib.ocr },
+        selection: foundSel, dirs, files,
+      });
+    }
+    if (!out.length) throw new Error('None of the selected files or folders were found.');
+    return out;
+  }
+
   *exportRows({ libraryId = null, kind = '', includeText = true } = {}) {
     const where = [];
     const params = [];
@@ -452,4 +601,35 @@ class CatalogStore {
   }
 }
 
-module.exports = { CatalogStore, buildFtsQuery, SCHEMA_VERSION };
+/* Write one collected selection into a target database as a pulled source. */
+function applyPull(target, { originDb, originDbName, group }) {
+  const origin = group.library;
+  return target.transaction(() => {
+    let libId = target.findPullLibrary(originDb, origin.slug);
+    let lib = libId ? target.getLibrary(libId) : null;
+    if (!lib) {
+      const base = ('pull-' + originDb + '-' + origin.slug).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 70) || 'pull-source';
+      let slug = base;
+      for (let i = 2; target.slugExists(slug); i++) slug = base + '-' + i;
+      lib = target.createLibrary({ name: origin.name, slug, kind: origin.kind, source: 'pull', rootPath: origin.rootPath, ocr: origin.ocr, status: 'ready' });
+    } else {
+      target.updatePullLibrary(lib.id, { name: origin.name, kind: origin.kind, rootPath: origin.rootPath });
+      lib = Object.assign({}, lib, { name: origin.name, kind: origin.kind, rootPath: origin.rootPath });
+    }
+    const ids = target.ensureFolders(lib.id, lib.name, group.dirs);
+    const existing = target.existingFiles(lib.id);
+    const keep = new Set(group.files.map((f) => f.relPath));
+    for (const [rel, ex] of existing) if (!keep.has(rel)) target.deleteFileRecord(ex.id);
+    for (const f of group.files) {
+      const folderId = ids.get(f.folderPath) != null ? ids.get(f.folderPath) : ids.get('');
+      target.replaceFile(lib.id, lib.name, Object.assign({}, f, { folderId }));
+    }
+    target.finishScan(lib.id, Date.now());
+    target.setPullLink(lib.id, {
+      originDb, originDbName, originLibrarySlug: origin.slug, originLibraryName: origin.name, selection: group.selection,
+    });
+    return { libraryId: lib.id, libraryName: lib.name, files: group.files.length };
+  });
+}
+
+module.exports = { CatalogStore, buildFtsQuery, SCHEMA_VERSION, applyPull };

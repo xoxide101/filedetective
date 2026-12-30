@@ -183,6 +183,10 @@ list inside the app.
   database has its own SQLite file and copied drops; the browser remembers
   the selected name until changed or removed. Rename current changes the
   name of a named database and keeps its data. Needs the local Node server.
+- Build 29: Databases section in File library. Select files or folders with
+  check boxes or a right-click, store them in a 2nd or 3rd database, and use
+  Pull again to refresh the copy. Google Drive suggestions add Windows drive
+  letters such as G:\My Drive and G:\Shared drives.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

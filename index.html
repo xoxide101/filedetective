@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=28">
+<link rel="stylesheet" href="./app.css?v=29">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 28</span>
+    <span class="fc-build" id="fc-build">Build 29</span>
   </div>
 </header>
 
@@ -122,15 +122,21 @@
     <p>Then open <code>http://127.0.0.1:4318/</code> and press <b>File library</b>. This needs Node 22.5 or newer. OCR works with Tesseract installed, or after <code>npm install</code> adds the optional <code>tesseract.js</code> package.</p>
   </div>
   <div class="fc-lib-wrap" id="fc-lib-wrap" hidden>
-    <div class="fc-lib-dbs" aria-label="Library database">
-      <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
-      <button class="btn sm" type="button" data-action="lib-db-rename">Rename current</button>
-      <label>New database <input id="fc-lib-db-name" type="text" maxlength="60" placeholder="Name, e.g. OneDrive" autocomplete="off"></label>
-      <button class="btn sm" type="button" data-action="lib-db-new">Save and use</button>
-      <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
+    <section class="fc-lib-dbs" aria-labelledby="fc-lib-dbs-title">
+      <div class="fc-lib-dbs-head">
+        <h2 id="fc-lib-dbs-title">Databases</h2>
+        <p>Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.</p>
+      </div>
+      <div class="fc-lib-dbs-row">
+        <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
+        <button class="btn sm" type="button" data-action="lib-db-rename">Rename current</button>
+        <label>New database <input id="fc-lib-db-name" type="text" maxlength="60" placeholder="Name, e.g. OneDrive" autocomplete="off"></label>
+        <button class="btn sm" type="button" data-action="lib-db-new">Save and use</button>
+        <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
+      </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
-    </div>
+    </section>
     <aside class="fc-lib-side">
       <div class="fc-lib-side-head"><span>Sources</span><span id="fc-lib-totals" class="fc-dim"></span></div>
       <ul id="fc-lib-sources" class="fc-lib-sources"></ul>
@@ -147,6 +153,7 @@
         </label>
         <label>Folder path on this computer <input id="fc-lib-path" type="text" placeholder="C:\Users\you\Documents" autocomplete="off"></label>
         <div class="fc-lib-suggest" id="fc-lib-suggest"></div>
+        <p class="fc-lib-hint">Google Drive and OneDrive use their local synced folder on this computer. FileCraft does not sign in to them. On Windows, Google Drive is often <code>G:\My Drive</code>.</p>
         <label class="fc-lib-check"><input type="checkbox" id="fc-lib-ocr" checked> OCR images and scanned PDFs</label>
         <button class="btn primary sm" id="fc-lib-scan" type="button">Scan folder</button>
         <p class="fc-lib-hint" id="fc-lib-ocrhint"></p>
@@ -171,11 +178,13 @@
         <span class="fc-lib-searchmeta" id="fc-lib-searchmeta"></span>
       </div>
       <div class="fc-lib-progress" id="fc-lib-progress" hidden></div>
+      <div class="fc-lib-selbar" id="fc-lib-selbar" hidden></div>
       <div class="fc-lib-crumbs" id="fc-lib-crumbs"></div>
       <div class="fc-lib-body" id="fc-lib-body"></div>
       <div class="fc-lib-more" id="fc-lib-more"></div>
     </section>
   </div>
+  <div class="fc-lib-ctx" id="fc-lib-ctx" role="menu" hidden></div>
 </main>
 
 <div class="fc-modal" id="fc-lib-textmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-texttitle">
@@ -225,12 +234,12 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=28"></script>
-<script src="./js/identify.js?v=28"></script>
-<script src="./js/hash.js?v=28"></script>
-<script src="./js/zip.js?v=28"></script>
-<script src="./js/tables.js?v=28"></script>
-<script src="./js/app.js?v=28"></script>
-<script src="./js/catalog.js?v=28"></script>
+<script src="./js/types.js?v=29"></script>
+<script src="./js/identify.js?v=29"></script>
+<script src="./js/hash.js?v=29"></script>
+<script src="./js/zip.js?v=29"></script>
+<script src="./js/tables.js?v=29"></script>
+<script src="./js/app.js?v=29"></script>
+<script src="./js/catalog.js?v=29"></script>
 </body>
 </html>
