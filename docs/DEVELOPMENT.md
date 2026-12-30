@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 42** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 43** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -688,6 +688,30 @@ Build 42 adds **Clean names in linked library folders** and reads **old ZIP entr
   written again with the new paths, and the library rows show the new names.
   Server mode, pulled sources and session-only sources do not show the button.
 - Files inside ZIP archives in a library source keep their entry names here.
+
+Build 43 adds **What-is-where**: one case file or folder can be in several databases.
+- **A chip for each database:** each put adds a stored copy in that database and
+  a green `in "<database>"` chip on the row in the Case files tree, including
+  files and subfolders inside a case folder (the folder view header shows
+  `In "<database>"` pills for each database of that folder). A file in two databases shows two
+  chips. Putting the same item in the same database again replaces that copy
+  (the old source is deleted). The row shows `Temp` only when it is in no
+  database.
+- **Remove from "<DB>":** right-click a row for the new section
+  `In databases · remove one stored copy` with `Remove from "<database>"`
+  for each database of that row. It deletes only that stored copy from that
+  database and takes off its chip; other copies stay. If the copy is already
+  gone (deleted in the File library), the chip goes too.
+- **Delete everywhere:** the Selection section of the row menu has
+  `Delete everywhere` (asks first). For a case file or a case folder it removes
+  the item from Case files and deletes its stored copies from every database.
+  For a file or subfolder inside a case folder it deletes only the stored
+  copies. Files and folders on disk do not change. Emptying a database removes
+  its chips as well.
+- **Older saved marks** (before Build 43, with no source id) are found in that
+  database by item name (and by database name when the slug is missing). If two
+  sources in that database have the same name, FileCraft asks you to remove the
+  right one in the File library.
 
 ### 2. Inspect it
 
@@ -1781,6 +1805,45 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-83-build42-lib-clean-dialog-1280.png`,
   `shots/filecraft-84-build42-lib-after-clean-1280.png`.
 
+- Build 43 (What-is-where): preview browser, Chromium on a static host,
+  browser mode, 400 px wide. Two made named databases `B43 Alpha`
+  (`b43-alpha`) and `B43 Beta` (`b43-beta`); case files `notes.txt`,
+  `plan.txt` and folder `Trip` (`day1.txt`, `day2.txt`) with made
+  `DataTransfer` files. Putting `notes.txt` in `B43 Alpha`, then in
+  `B43 Beta`, gave two chips `in "B43 Alpha"` and `in "B43 Beta"` on its
+  row and one `notes.txt` source in each database; reload kept both chips.
+  Inner file `day1.txt` got both chips too, and folder `Trip` put in
+  `B43 Alpha` twice kept one `Trip` source (the old copy was deleted).
+  The right-click menu showed `IN DATABASES · REMOVE ONE STORED COPY` with
+  `Remove from "B43 Alpha"` and `Remove from "B43 Beta"`.
+  `Remove from "B43 Alpha"` gave toast `Removed 1 stored copy from
+  "B43 Alpha".`, the row kept only `in "B43 Beta"`, and `B43 Alpha` had
+  no `notes.txt` source. `Delete everywhere` on `plan.txt` (in both
+  databases) asked `Delete everywhere? "plan.txt" will be removed from
+  Case files. Stored copies are deleted from "B43 Alpha", "B43 Beta".
+  Files and folders on disk do not change. This cannot be undone.`, then
+  removed the row and both sources with toast `Deleted everywhere:
+  removed 1 from Case files, deleted 2 stored copies.`; on inner file
+  `day1.txt` it deleted both stored copies and kept the row. Emptying
+  `B43 Beta` took its chip off `notes.txt` and put it back to `Temp`. Two
+  selected rows (a `notes.txt` row and folder `Trip`) gave `Delete
+  everywhere (2 items)` and the confirm text `2 items will be removed from
+  Case files.`; both rows and the `Trip` source were removed. A stored copy
+  whose source was already deleted gave toast `The stored copy is not in
+  "B43 Alpha" now.` and lost its chip. A made legacy Temp record
+  (`savedTo`/`savedSlug`, no source id) got the chip `in "B43 Alpha"` after
+  reload; `Remove from "B43 Alpha"` found the one `notes.txt` source by
+  name and deleted it. A made legacy folder record with string
+  `savedPaths`/`savedFiles` values showed chips on its subfolder and file
+  after reload; a legacy string record with no slug found its database by
+  name (`B43 Alpha`) and removed the source; a legacy mark with no matching
+  source gave toast `Could not remove from "B43 Beta": The stored copy is
+  not in "B43 Beta" now. Look for it in the File library.` and cleared the
+  chip. No page errors (only the expected `/api/health` 404 from the static
+  host). Screenshots viewed:
+  `shots/filecraft-85-build43-multi-db-menu-1280.png`,
+  `shots/filecraft-86-build43-multi-db-chips-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1797,7 +1860,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

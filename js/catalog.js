@@ -2400,6 +2400,66 @@
     const dbName = (summary && summary.name) || ((dbOut.databases || []).find((d) => d.slug === curSlug) || {}).name || dbNameForSlug(curSlug, (dbOut.current && dbOut.current.name) || '');
     return { mode: 'browser', database: dbName, summary, library: lib };
   }
+  /* ---------- what-is-where: remove a stored copy from another database ---------- */
+  async function listDbLibraries(dbSlug) {
+    const slug = dbSlug || L.db || '';
+    const mode = (L.booted && L.bootedMode) || L.storeMode;
+    if (mode === 'server' && L.storeMode === 'server') {
+      let up = false;
+      try { up = await checkServerAvailable(); } catch (e) { up = false; }
+      if (up) {
+        const data = await fetchJsonDb(slug || 'default', '/api/libraries');
+        return { mode: 'server', libraries: data.libraries || [] };
+      }
+      if (!window.FileCraftBrowser) throw new Error('Local server is not running and this browser cannot open the library.');
+    }
+    if (!window.FileCraftBrowser) throw new Error('This browser cannot open the library.');
+    const out = await window.FileCraftBrowser.api('/api/libraries', {}, slug);
+    return { mode: 'browser', libraries: (out && out.libraries) || [] };
+  }
+  async function removeStoredCopy(dbSlug, libId) {
+    if (!libId) throw new Error('The stored copy is not known.');
+    const slug = dbSlug || L.db || '';
+    const mode = (L.booted && L.bootedMode) || L.storeMode;
+    if (mode === 'server' && L.storeMode === 'server') {
+      let up = false;
+      try { up = await checkServerAvailable(); } catch (e) { up = false; }
+      if (up) {
+        const out = await fetchJsonDb(slug || 'default', '/api/libraries/' + libId, { method: 'DELETE' });
+        if (L.booted && L.bootedMode === 'server' && slug === (L.db || 'default')) { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+        window.dispatchEvent(new CustomEvent('fc-library-changed'));
+        return out;
+      }
+      if (!window.FileCraftBrowser) throw new Error('Local server is not running and this browser cannot open the library.');
+    }
+    if (!window.FileCraftBrowser) throw new Error('This browser cannot open the library.');
+    const out = await window.FileCraftBrowser.api('/api/libraries/' + libId, { method: 'DELETE' }, slug);
+    if (L.booted && L.bootedMode === 'browser' && slug === (L.db || '')) { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
+    return out;
+  }
+  async function removeStoredRecord(dbSlug, dbName, libId, sourceName) {
+    let slug = dbSlug || '';
+    const label = dbName || dbSlug || 'database';
+    /* Older records can have a database name but no slug: find the slug by name. */
+    if (!slug && dbName) {
+      try {
+        const all = await listDatabases();
+        const hit = (all.databases || []).find((d) => !d.temp && d.name === dbName);
+        if (hit) slug = hit.slug;
+      } catch (e) { /* use the active database */ }
+      if (!slug) throw new Error('Database "' + dbName + '" was not found. Look for the stored copy in the File library.');
+    }
+    if (libId) return removeStoredCopy(slug, libId);
+    /* Older records have no source id: find one source in that database with the item name. */
+    const db = await listDbLibraries(slug);
+    const name = String(sourceName || 'Folder').trim().slice(0, 80) || 'Folder';
+    const hits = (db.libraries || []).filter((l) => l.source !== 'pull' && String(l.name || '').trim() === name);
+    if (!hits.length) throw new Error('The stored copy is not in "' + label + '" now. Look for it in the File library.');
+    if (hits.length > 1) throw new Error('There are ' + hits.length + ' sources named "' + name + '" in "' + label + '". Remove the right one in the File library.');
+    await removeStoredCopy(slug, hits[0].id);
+    return { ok: true, removed: hits[0].name };
+  }
   function addFolderToCurrentDb(sourceName, entries, opts) { return addFolderToDb('', sourceName, entries, opts); }
   function addFolderHandleToCurrentDb(handle, opts) { return addFolderHandleToDb('', handle, opts); }
   function dbEntryOut(d) {
@@ -3257,5 +3317,5 @@
   else initCatalog();
 
   // Small hook for tests and debugging.
-  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug, tempList, tempPut, tempUpdate, tempDelete, tempClear, tempDbName, emptyDatabase, exportDatabaseCopy };
+  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug, tempList, tempPut, tempUpdate, tempDelete, tempClear, tempDbName, emptyDatabase, exportDatabaseCopy, removeStoredCopy, removeStoredRecord };
 })();

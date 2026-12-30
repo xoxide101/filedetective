@@ -551,7 +551,9 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-fold-row.sel { background: #f3e6ca; box-shadow: inset 3px 0 0 var(--amber); }
 .fc-tsave { flex: none; font: 700 9.5px/1.2 var(--sans); padding: 3px 5px; border-radius: 5px; margin: 0 2px; white-space: nowrap; letter-spacing: .3px; }
 .fc-tsave.temp { background: var(--warn-bg); color: var(--warn); text-transform: uppercase; }
-.fc-tsave.ok { background: var(--ok-bg); color: var(--ok); max-width: 74px; overflow: hidden; text-overflow: ellipsis; }
+.fc-tsave.ok { background: var(--ok-bg); color: var(--ok); max-width: 88px; overflow: hidden; text-overflow: ellipsis; }
+.fc-tsaves { flex: none; display: inline-flex; flex-wrap: wrap; gap: 2px; justify-content: flex-end; align-items: center; max-width: 56%; }
+.fc-tsaves .fc-tsave { margin: 0; }
 .fc-temp-note { margin: 0 2px 8px; padding: 6px 8px; font-size: 11.5px; line-height: 1.4; border-radius: 7px; background: var(--warn-bg); color: var(--warn); border: 1px solid #ead9a8; }
 .fc-temp-note.ok { background: var(--ok-bg); color: var(--ok); border-color: #bfdcc8; }
 .fc-temp-note b { font-weight: 700; }

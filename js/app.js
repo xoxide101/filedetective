@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 42;
+  const BUILD = 43;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -424,10 +424,62 @@
     if (!ok) return '<span class="fc-tsave temp" title="Temporary: not in a database. Right-click to put it in one.">Temp</span>';
     return '<span class="fc-tsave ok" title="Saved in database &quot;' + esc(dbName) + '&quot;.">in "' + esc(dbName) + '"</span>';
   }
-  function tempEntries() {
-    return state.entries.filter((e) => e && !e.hidden && !e.savedTo);
+  /* ---------- what-is-where: one item in several databases ---------- */
+  function cleanSavedRecs(list) {
+    const out = [];
+    for (const r of list || []) {
+      if (!r) continue;
+      if (typeof r === 'string') { if (r) out.push({ slug: '', name: r, libId: 0 }); continue; }
+      if (typeof r === 'object' && (r.name || r.slug)) out.push({ slug: String(r.slug || ''), name: String(r.name || r.slug || ''), libId: Number(r.libId) || 0 });
+    }
+    return out;
   }
-  function savedForRoot(e) { return (e && e.savedTo) || ''; }
+  function savedList(entry) {
+    if (!entry) return [];
+    if (Array.isArray(entry.savedIn)) return cleanSavedRecs(entry.savedIn);
+    if (entry.savedTo || entry.savedSlug) return [{ slug: entry.savedSlug || '', name: entry.savedTo || entry.savedSlug || '', libId: 0 }];
+    return [];
+  }
+  function syncLegacySaved(entry) {
+    const list = savedList(entry);
+    entry.savedIn = list;
+    if (list.length) { entry.savedTo = list[list.length - 1].name; entry.savedSlug = list[list.length - 1].slug; }
+    else { entry.savedTo = ''; entry.savedSlug = ''; }
+  }
+  function mapSavedList(val) { return cleanSavedRecs(Array.isArray(val) ? val : (typeof val === 'string' ? [val] : [])); }
+  function withSavedRec(current, rec) {
+    const list = mapSavedList(current).filter((r) => !((rec.slug && r.slug === rec.slug) || (!rec.slug && r.name === rec.name)));
+    list.push({ slug: rec.slug || '', name: rec.name || rec.slug || '', libId: Number(rec.libId) || 0 });
+    return list;
+  }
+  function withoutSavedDb(current, slug, name) {
+    return mapSavedList(current).filter((r) => !((slug && r.slug === slug) || (name && r.name === name)));
+  }
+  function savedChipsHTML(list, showTemp) {
+    const arr = cleanSavedRecs(list);
+    if (!arr.length) return showTemp ? savedBadgeHTML('', false) : '';
+    return '<span class="fc-tsaves">' + arr.map((r) => savedBadgeHTML(r.name, true)).join('') + '</span>';
+  }
+  function itemSavedRecs(it) {
+    if (!it) return [];
+    if (it.kind === 'root') return savedList(it.entry);
+    if (it.kind === 'folder') return mapSavedList(it.entry.savedPaths && it.entry.savedPaths.get(it.node.relPath));
+    if (it.kind === 'file') {
+      const rel = (it.node.relPath ? it.node.relPath + '/' : '') + it.fileRec.name;
+      return mapSavedList(it.entry.savedFiles && it.entry.savedFiles.get(rel));
+    }
+    return [];
+  }
+  function itemSourceName(it) {
+    if (!it) return '';
+    if (it.kind === 'root') return it.entry.name || '';
+    if (it.kind === 'folder') return it.node.name || '';
+    return it.fileRec.name || '';
+  }
+  function tempEntries() {
+    return state.entries.filter((e) => e && !e.hidden && savedList(e).length === 0);
+  }
+  function savedForRoot(e) { const l = savedList(e); return l.length ? l[l.length - 1].name : ''; }
 
   /* ---------- temp that stays: case files kept in this browser ---------- */
   const TEMP_MAX_FILES = 4000;
@@ -458,7 +510,9 @@
           }
           rec.tree = tree; rec.size = budget.bytes;
         } else { rec.blob = entry.file || null; rec.size = entry.size || 0; }
-        rec.savedTo = entry.savedTo || ''; rec.savedSlug = entry.savedSlug || '';
+        const sl0 = savedList(entry);
+        rec.savedIn = sl0;
+        rec.savedTo = sl0.length ? sl0[sl0.length - 1].name : ''; rec.savedSlug = sl0.length ? sl0[sl0.length - 1].slug : '';
         if (entry.savedPaths && entry.savedPaths.size) rec.savedPaths = Array.from(entry.savedPaths);
         if (entry.savedFiles && entry.savedFiles.size) rec.savedFiles = Array.from(entry.savedFiles);
         const key = await cat.tempPut(rec);
@@ -476,8 +530,10 @@
   function persistEntrySaved(entry) {
     const cat = window.FileCraftCatalog;
     if (!cat || typeof cat.tempUpdate !== 'function' || !entry || !entry.tempKey) return;
+    const sl = savedList(entry);
     Promise.resolve(cat.tempUpdate(entry.tempKey, {
-      savedTo: entry.savedTo || '', savedSlug: entry.savedSlug || '',
+      savedIn: sl,
+      savedTo: sl.length ? sl[sl.length - 1].name : '', savedSlug: sl.length ? sl[sl.length - 1].slug : '',
       savedPaths: entry.savedPaths && entry.savedPaths.size ? Array.from(entry.savedPaths) : null,
       savedFiles: entry.savedFiles && entry.savedFiles.size ? Array.from(entry.savedFiles) : null,
     })).catch(() => {});
@@ -552,10 +608,18 @@
         }
       } catch (e) { continue; }
       entry.tempKey = rec.key;
-      entry.savedTo = rec.savedTo || '';
-      entry.savedSlug = rec.savedSlug || '';
-      if (Array.isArray(rec.savedPaths) && rec.savedPaths.length) entry.savedPaths = new Map(rec.savedPaths);
-      if (Array.isArray(rec.savedFiles) && rec.savedFiles.length) entry.savedFiles = new Map(rec.savedFiles);
+      if (Array.isArray(rec.savedIn)) entry.savedIn = cleanSavedRecs(rec.savedIn);
+      else if (rec.savedTo || rec.savedSlug) entry.savedIn = [{ slug: rec.savedSlug || '', name: rec.savedTo || rec.savedSlug || '', libId: 0 }];
+      else entry.savedIn = [];
+      syncLegacySaved(entry);
+      if (Array.isArray(rec.savedPaths) && rec.savedPaths.length) {
+        entry.savedPaths = new Map();
+        for (const pair of rec.savedPaths) { const list = mapSavedList(pair && pair[1]); if (pair && pair[0] != null && list.length) entry.savedPaths.set(pair[0], list); }
+      }
+      if (Array.isArray(rec.savedFiles) && rec.savedFiles.length) {
+        entry.savedFiles = new Map();
+        for (const pair of rec.savedFiles) { const list = mapSavedList(pair && pair[1]); if (pair && pair[0] != null && list.length) entry.savedFiles.set(pair[0], list); }
+      }
       state.entries.push(entry);
       added++;
     }
@@ -570,17 +634,24 @@
   }
   function revertSavedFromDb(name, slug) {
     let any = false;
+    const gone = (r) => (slug && r.slug === slug) || (name && r.name === name);
     for (const e of state.entries) {
       if (!e || e.hidden) continue;
       let changed = false;
-      if (e.savedTo || e.savedSlug) {
-        if ((slug && e.savedSlug === slug) || (name && e.savedTo === name)) { e.savedTo = ''; e.savedSlug = ''; changed = true; }
-      }
+      const list = savedList(e);
+      const keep = list.filter((r) => !gone(r));
+      if (keep.length !== list.length) { e.savedIn = keep; syncLegacySaved(e); changed = true; }
       if (e.savedPaths && e.savedPaths.size) {
-        for (const [rel, nm] of Array.from(e.savedPaths)) if (nm === name) { e.savedPaths.delete(rel); changed = true; }
+        for (const [rel, val] of Array.from(e.savedPaths)) {
+          const cur = mapSavedList(val), kept = cur.filter((r) => !gone(r));
+          if (kept.length !== cur.length) { if (kept.length) e.savedPaths.set(rel, kept); else e.savedPaths.delete(rel); changed = true; }
+        }
       }
       if (e.savedFiles && e.savedFiles.size) {
-        for (const [rel, nm] of Array.from(e.savedFiles)) if (nm === name) { e.savedFiles.delete(rel); changed = true; }
+        for (const [rel, val] of Array.from(e.savedFiles)) {
+          const cur = mapSavedList(val), kept = cur.filter((r) => !gone(r));
+          if (kept.length !== cur.length) { if (kept.length) e.savedFiles.set(rel, kept); else e.savedFiles.delete(rel); changed = true; }
+        }
       }
       if (changed) { any = true; persistEntry(e); }
     }
@@ -670,12 +741,23 @@
     if (it.kind === 'folder') return it.node.name + ' (folder)';
     return it.fileRec.name;
   }
+  function ctxSavedDbs(items) {
+    const out = [];
+    for (const it of items || []) {
+      for (const r of itemSavedRecs(it)) {
+        if (!r.name) continue;
+        if (!out.some((d) => (r.slug && d.slug === r.slug) || d.name === r.name)) out.push({ slug: r.slug || '', name: r.name });
+      }
+    }
+    return out;
+  }
   function treeCtxHTML(items, dbs, dbErr) {
     const label = items.length === 1 ? ctxItemLabel(items[0]) : items.length + ' selected items';
     const cur = dbs && dbs.current ? dbs.current : null;
     const named = ((dbs && dbs.databases) || []).filter((d) => !d.temp);
     const curNamed = cur && cur.slug && !cur.temp ? cur : null;
     const tempName = tempDbLabel();
+    const inDbs = ctxSavedDbs(items);
     let html = '<div class="fc-lib-ctx-head">' + esc(label) + '</div>';
     html += '<div class="fc-lib-ctx-sub">Put into database' + (curNamed ? ' · in use: "' + esc(curNamed.name) + '"' : '') + '</div>';
     if (curNamed) {
@@ -690,10 +772,15 @@
       html += '<div class="fc-ctx-note">' + esc(dbErr || 'No named database yet. Make one below.') + '</div>';
     }
     html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
+    if (inDbs.length) {
+      html += '<div class="fc-lib-ctx-sub">In databases · remove one stored copy</div>';
+      for (const d of inDbs) html += '<button type="button" role="menuitem" data-action="ctx-unput" data-slug="' + esc(d.slug) + '" data-name="' + esc(d.name) + '">Remove from "' + esc(d.name) + '"</button>';
+    }
     html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
     html += '<div class="fc-ctx-note">' + esc(tempName) + '. Temp items stay when you close and open this site.</div>';
     html += '<div class="fc-lib-ctx-sub">Selection</div>';
     if (items.some((it) => it.kind === 'root')) html += '<button type="button" role="menuitem" data-action="ctx-remove">Remove from case files</button>';
+    if (items.some((it) => it.kind === 'root') || inDbs.length) html += '<button type="button" role="menuitem" data-action="ctx-delete-everywhere">Delete everywhere' + (items.length > 1 ? ' (' + items.length + ' items)' : '') + '</button>';
     html += '<button type="button" role="menuitem" data-action="ctx-clear-sel">Clear selection</button>';
     return html;
   }
@@ -990,8 +1077,8 @@
     const lib = state.lib;
     if (!lib || !lib.name) return '';
     if (!state.dbAdding) {
-      const saved = folderEntry.savedTo || (folderEntry.savedPaths && folderEntry.savedPaths.get(node.relPath || ''));
-      if (saved) return '<span class="fc-pill ok" title="This folder is saved in database &quot;' + esc(saved) + '&quot;.">In "' + esc(saved) + '"</span>';
+      const list = node.relPath ? mapSavedList(folderEntry.savedPaths && folderEntry.savedPaths.get(node.relPath)) : savedList(folderEntry);
+      if (list.length) return list.map((r) => '<span class="fc-pill ok" title="This folder is saved in database &quot;' + esc(r.name) + '&quot;.">In "' + esc(r.name) + '"</span>').join('');
     }
     const busy = Boolean(state.dbAdding);
     const where = lib.browser ? 'this browser' : 'the local server';
@@ -1091,8 +1178,8 @@
     const on = entry.id === state.active && entry.type === 'folder' && (entry.openPath || '') === node.relPath;
     const d = Math.min(depth, 8);
     const meta = folderMetaText(node) + ' · ' + node.path;
-    const saved = depth === 0 ? savedForRoot(entry) : (!entry.savedTo && entry.savedPaths && entry.savedPaths.get(node.relPath)) || '';
-    const badge = saved ? savedBadgeHTML(saved, true) : (depth === 0 ? savedBadgeHTML('', false) : '');
+    const saved = depth === 0 ? savedList(entry) : mapSavedList(entry.savedPaths && entry.savedPaths.get(node.relPath));
+    const badge = savedChipsHTML(saved, depth === 0);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + d + '">' +
       '<button class="fc-twisty" type="button" data-action="tree-toggle" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(node.name) + '">' + (open ? '▾' : '▸') + '</button>' +
@@ -1119,7 +1206,7 @@
     const sel = state.sel.has(key);
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(fileRec.size || 0) + ' · ' + esc(node.path);
     const rel = (node.relPath ? node.relPath + '/' : '') + fileRec.name;
-    const saved = !folderEntry.savedTo && folderEntry.savedFiles && folderEntry.savedFiles.get(rel);
+    const saved = mapSavedList(folderEntry.savedFiles && folderEntry.savedFiles.get(rel));
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
@@ -1127,7 +1214,7 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(fileRec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      (saved ? savedBadgeHTML(saved, true) : '') + '</li>');
+      savedChipsHTML(saved, false) + '</li>');
   }
   function treeRootFileHTML(e) {
     const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e);
@@ -1136,7 +1223,7 @@
     const key = keyRoot(e.id);
     const sel = state.sel.has(key);
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
-    const saved = savedForRoot(e);
+    const saved = savedList(e);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
@@ -1144,7 +1231,7 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      (saved ? savedBadgeHTML(saved, true) : savedBadgeHTML('', false)) +
+      savedChipsHTML(saved, true) +
       '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button></li>';
   }
   function treeFlatRowHTML(item) {
@@ -1152,8 +1239,8 @@
       const key = keyFolder(item.entry.id, item.node.relPath);
       const sel = state.sel.has(key);
       const meta = folderMetaText(item.node) + ' · ' + item.node.path;
-      const saved = item.node.relPath === '' ? savedForRoot(item.entry) : (!item.entry.savedTo && item.entry.savedPaths && item.entry.savedPaths.get(item.node.relPath)) || '';
-      const badge = saved ? savedBadgeHTML(saved, true) : (item.node.relPath === '' ? savedBadgeHTML('', false) : '');
+      const saved = item.node.relPath === '' ? savedList(item.entry) : mapSavedList(item.entry.savedPaths && item.entry.savedPaths.get(item.node.relPath));
+      const badge = savedChipsHTML(saved, item.node.relPath === '');
       state.flatKeys.push(key);
       return '<li class="fc-item fc-item-folder fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
@@ -1167,7 +1254,7 @@
       const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
       const key = keyRoot(e.id);
       const sel = state.sel.has(key);
-      const saved = savedForRoot(e);
+      const saved = savedList(e);
       const meta = esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
       state.flatKeys.push(key);
       return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
@@ -1176,7 +1263,7 @@
         '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
         '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-        (saved ? savedBadgeHTML(saved, true) : savedBadgeHTML('', false)) + '</li>';
+        savedChipsHTML(saved, true) + '</li>';
     }
     const info = item.info, rec = item.fileRec;
     const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
@@ -1185,7 +1272,7 @@
     const loc = folderOf(rec.path) || item.folderEntry.name;
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(rec.size || 0) + ' · ' + esc(loc);
     const rel = (item.node.relPath ? item.node.relPath + '/' : '') + rec.name;
-    const saved = !item.folderEntry.savedTo && item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel);
+    const saved = mapSavedList(item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel));
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
@@ -1193,7 +1280,7 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(rec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      (saved ? savedBadgeHTML(saved, true) : '') + '</li>';
+      savedChipsHTML(saved, false) + '</li>';
   }
   function collectTreeMatches(out) {
     const addFile = (folderEntry, node, fileRec, index) => {
@@ -2678,20 +2765,30 @@
           addedJobs++;
           addedFiles += Number(res.library.fileCount || 0);
           const entry = job.item.entry;
+          const rec = putSavedRecord(target, dbName, res);
+          const oldFor = (val) => mapSavedList(val).find((r) => ((rec.slug && r.slug === rec.slug) || (!rec.slug && r.name === rec.name)) && r.libId && r.libId !== rec.libId) || null;
+          let oldCopy = null;
           if (job.kind === 'tree' || job.kind === 'file') {
-            entry.savedTo = dbName; entry.savedSlug = target.slug;
+            oldCopy = oldFor(savedList(entry));
+            entry.savedIn = withSavedRec(savedList(entry), rec); syncLegacySaved(entry);
           } else if (job.kind === 'node') {
-            if (!job.item.node.relPath) { entry.savedTo = dbName; entry.savedSlug = target.slug; }
-            else {
+            if (!job.item.node.relPath) {
+              oldCopy = oldFor(savedList(entry));
+              entry.savedIn = withSavedRec(savedList(entry), rec); syncLegacySaved(entry);
+            } else {
               if (!entry.savedPaths) entry.savedPaths = new Map();
-              entry.savedPaths.set(job.item.node.relPath, dbName);
+              const rel = job.item.node.relPath;
+              oldCopy = oldFor(entry.savedPaths.get(rel));
+              entry.savedPaths.set(rel, withSavedRec(entry.savedPaths.get(rel), rec));
             }
           } else if (job.kind === 'leaf') {
             const rel = (job.item.node.relPath ? job.item.node.relPath + '/' : '') + job.item.fileRec.name;
             if (!entry.savedFiles) entry.savedFiles = new Map();
-            entry.savedFiles.set(rel, dbName);
+            oldCopy = oldFor(entry.savedFiles.get(rel));
+            entry.savedFiles.set(rel, withSavedRec(entry.savedFiles.get(rel), rec));
           }
           persistEntry(entry);
+          if (oldCopy) dropOldCopy(cat, oldCopy);
         }
       } catch (e) {
         failed.push(job.name + ': ' + ((e && e.message) || e));
@@ -2709,6 +2806,126 @@
     }
     return addedJobs > 0;
   }
+  /* ---------- what-is-where: remove a stored copy or delete everywhere ---------- */
+  function putSavedRecord(target, dbName, res) {
+    const lib = (res && res.library) || {};
+    const slug = target.slug || (res && res.summary && res.summary.slug) || '';
+    const name = target.name || dbName || slug;
+    return { slug, name, libId: Number(lib.id) || 0 };
+  }
+  function dropOldCopy(cat, rec) {
+    if (!rec || !rec.libId || !rec.slug) return;
+    if (!cat || typeof cat.removeStoredCopy !== 'function') return;
+    Promise.resolve(cat.removeStoredCopy(rec.slug, rec.libId)).catch(() => {});
+  }
+  function clearItemSaved(it, slug, name) {
+    if (it.kind === 'root') {
+      it.entry.savedIn = withoutSavedDb(savedList(it.entry), slug, name);
+      syncLegacySaved(it.entry);
+      persistEntry(it.entry);
+    } else if (it.kind === 'folder') {
+      const rel = it.node.relPath;
+      if (!it.entry.savedPaths) return;
+      const kept = withoutSavedDb(it.entry.savedPaths.get(rel), slug, name);
+      if (kept.length) it.entry.savedPaths.set(rel, kept); else it.entry.savedPaths.delete(rel);
+      persistEntry(it.entry);
+    } else if (it.kind === 'file') {
+      const rel = (it.node.relPath ? it.node.relPath + '/' : '') + it.fileRec.name;
+      if (!it.entry.savedFiles) return;
+      const kept = withoutSavedDb(it.entry.savedFiles.get(rel), slug, name);
+      if (kept.length) it.entry.savedFiles.set(rel, kept); else it.entry.savedFiles.delete(rel);
+      persistEntry(it.entry);
+    }
+  }
+  async function removeStoredFromDb(items, slug, name) {
+    if (state.dbAdding) { toast('Wait for the current add or remove to finish.'); return; }
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.removeStoredRecord !== 'function') { toast('The File library is not available.'); return; }
+    const targets = [];
+    for (const it of items || []) {
+      const src = itemSourceName(it);
+      for (const rec of itemSavedRecs(it)) {
+        if ((slug && rec.slug === slug) || (name && rec.name === name)) targets.push({ it, rec, src });
+      }
+    }
+    if (!targets.length) { toast('No stored copy in "' + name + '".'); return; }
+    state.dbAdding = { name: 'Removing from "' + name + '"', dbName: name, done: 0, total: 0, phase: 'saving' };
+    renderDbBar();
+    let removed = 0, gone = 0; const failed = [];
+    try {
+      for (const t of targets) {
+        try {
+          await cat.removeStoredRecord(t.rec.slug || slug, t.rec.name || name, t.rec.libId || 0, t.src);
+          removed++;
+          clearItemSaved(t.it, t.rec.slug || slug, t.rec.name || name);
+        } catch (e) {
+          const msg = String((e && e.message) || e);
+          /* A copy that is already gone (deleted in the File library or an old record without a source): clear the chip. Other errors keep it for a retry. */
+          if (/not in "|not found/i.test(msg)) { gone++; clearItemSaved(t.it, t.rec.slug || slug, t.rec.name || name); }
+          else failed.push(msg);
+        }
+      }
+    } finally {
+      state.dbAdding = null;
+      try { await refreshDbBar(); } catch (e) { renderDbBar(); }
+    }
+    renderSidebar();
+    const cur = activeEntry(); if (cur && cur.type === 'folder') renderMain();
+    const again = gone ? ' ' + gone + ' stored cop' + (gone === 1 ? 'y was' : 'ies were') + ' already gone.' : '';
+    const bad = failed.length ? ' ' + failed.length + ' could not be removed: ' + failed[0] : '';
+    if (removed) toast('Removed ' + removed + ' stored cop' + (removed === 1 ? 'y' : 'ies') + ' from "' + name + '".' + again + bad);
+    else if (gone) toast('The stored copy is not in "' + name + '" now.' + bad);
+    else if (failed.length) toast('Could not remove from "' + name + '": ' + failed[0]);
+    else toast('Nothing removed from "' + name + '".');
+  }
+  async function deleteEverywhere(items) {
+    if (state.dbAdding) { toast('Wait for the current add or remove to finish.'); return; }
+    const roots = (items || []).filter((it) => it.kind === 'root');
+    const inDbs = ctxSavedDbs(items);
+    if (!roots.length && !inDbs.length) { toast('Nothing to delete.'); return; }
+    const bits = [];
+    if (roots.length) bits.push((roots.length === 1 ? '"' + roots[0].entry.name + '"' : roots.length + ' items') + ' will be removed from Case files.');
+    if (inDbs.length) bits.push('Stored copies are deleted from ' + inDbs.map((d) => '"' + d.name + '"').join(', ') + '.');
+    bits.push('Files and folders on disk do not change. This cannot be undone.');
+    if (!window.confirm('Delete everywhere? ' + bits.join(' '))) return;
+    const cat = window.FileCraftCatalog;
+    state.dbAdding = { name: 'Deleting everywhere', dbName: 'everywhere', done: 0, total: 0, phase: 'saving' };
+    renderDbBar();
+    let removed = 0, gone = 0; const failed = [];
+    try {
+      if (cat && typeof cat.removeStoredRecord === 'function') {
+        for (const it of items || []) {
+          const src = itemSourceName(it);
+          for (const rec of itemSavedRecs(it)) {
+            try { await cat.removeStoredRecord(rec.slug, rec.name, rec.libId || 0, src); removed++; clearItemSaved(it, rec.slug, rec.name); }
+            catch (e) {
+              const msg = String((e && e.message) || e);
+              if (/not in "|not found/i.test(msg)) { gone++; clearItemSaved(it, rec.slug, rec.name); }
+              else failed.push(msg);
+            }
+          }
+        }
+      } else if (inDbs.length) {
+        failed.push('The File library is not available.');
+      }
+      for (const it of roots) { if (it.entry && !it.entry.hidden) removeEntry(it.entry.id); }
+      for (const it of (items || [])) {
+        if (it.kind === 'folder' && it.entry.savedPaths) it.entry.savedPaths.delete(it.node.relPath);
+        if (it.kind === 'file' && it.entry.savedFiles) it.entry.savedFiles.delete((it.node.relPath ? it.node.relPath + '/' : '') + it.fileRec.name);
+      }
+    } finally {
+      state.dbAdding = null;
+      try { await refreshDbBar(); } catch (e) { renderDbBar(); }
+    }
+    renderSidebar();
+    const cur = activeEntry(); if (cur && cur.type === 'folder') renderMain();
+    const parts = [];
+    if (roots.length) parts.push('removed ' + roots.length + ' from Case files');
+    if (removed) parts.push('deleted ' + removed + ' stored cop' + (removed === 1 ? 'y' : 'ies'));
+    if (gone) parts.push(gone + ' stored cop' + (gone === 1 ? 'y was' : 'ies were') + ' already gone');
+    if (failed.length) parts.push(failed.length + ' stored cop' + (failed.length === 1 ? 'y' : 'ies') + ' not deleted: ' + String(failed[0]).replace(/\.$/, ''));
+    toast('Deleted everywhere: ' + (parts.join(', ') || 'nothing') + '.');
+  }
   function runCtxAction(a, btn) {
     const info = state.ctx;
     if (a === 'ctx-clear-sel') { hideTreeCtx(); state.sel.clear(); state.selAnchor = ''; renderSidebar(); return; }
@@ -2724,6 +2941,20 @@
       hideTreeCtx();
       if (!info || info.kind !== 'tree') return;
       putTreeItemsInDb(info.items, dbTargetFromList(info.dbs, slug));
+      return;
+    }
+    if (a === 'ctx-unput') {
+      const slug = btn.dataset.slug || '';
+      const name = btn.dataset.name || '';
+      hideTreeCtx();
+      if (!info || info.kind !== 'tree') return;
+      removeStoredFromDb(info.items, slug, name);
+      return;
+    }
+    if (a === 'ctx-delete-everywhere') {
+      hideTreeCtx();
+      if (!info || info.kind !== 'tree') return;
+      deleteEverywhere(info.items);
       return;
     }
     if (a === 'ctx-new-put') {
@@ -2864,12 +3095,19 @@
     const res = await runDbAdd(name, entries, null);
     if (res && res.library) {
       const dbName = (res.summary && res.summary.name) || res.database || ((state.lib && state.lib.name) || 'database');
-      if (!node.relPath) { folderEntry.savedTo = dbName; folderEntry.savedSlug = (res.summary && res.summary.slug) || ''; }
-      else {
+      const rec = putSavedRecord({ slug: (res.summary && res.summary.slug) || (state.lib && state.lib.slug) || '', name: dbName }, dbName, res);
+      const oldFor = (val) => mapSavedList(val).find((r) => ((rec.slug && r.slug === rec.slug) || (!rec.slug && r.name === rec.name)) && r.libId && r.libId !== rec.libId) || null;
+      let oldCopy = null;
+      if (!node.relPath) {
+        oldCopy = oldFor(savedList(folderEntry));
+        folderEntry.savedIn = withSavedRec(savedList(folderEntry), rec); syncLegacySaved(folderEntry);
+      } else {
         if (!folderEntry.savedPaths) folderEntry.savedPaths = new Map();
-        folderEntry.savedPaths.set(node.relPath, dbName);
+        oldCopy = oldFor(folderEntry.savedPaths.get(node.relPath));
+        folderEntry.savedPaths.set(node.relPath, withSavedRec(folderEntry.savedPaths.get(node.relPath), rec));
       }
       persistEntry(folderEntry);
+      if (oldCopy) dropOldCopy(window.FileCraftCatalog, oldCopy);
       const curEntry = activeEntry(); if (curEntry && curEntry.type === 'folder') renderMain();
       renderSidebar();
     }
