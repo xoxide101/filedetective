@@ -31,6 +31,10 @@ server on your own computer and keeps its catalog there too.
   pages** and **PDF**; text is cut at 200 KB for the preview), with **Save
   file** for the entry you are looking at, and **Unpack all files** makes a
   new ZIP.
+- **Open dropped folders.** Drop one or more folders and FileCraft adds the
+  files inside them to the case list, with the folder path kept in each name.
+  Empty folders are skipped. It adds up to 200 files from dropped folders in
+  name order; use **File library** for whole folders.
 - **Read the hex and the text.** A hex view and a strings view with encodings.
 - **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
   tables to CSV, HTML pages to a safe page that keeps its styles, and unpack
@@ -43,7 +47,7 @@ server on your own computer and keeps its catalog there too.
 
 1. Open [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/).
 2. Click **Try sample files** to load 8 made-up files, or click **Open files…**
-   or drop your own files on the page.
+   or drop your own files or folders on the page.
 3. Click a file in the case list. Use the **Overview**, **Preview**,
    **Convert** and **Hex & text** tabs.
 4. Click **Extension list** in the top bar to see all 682 extensions.
@@ -151,6 +155,10 @@ list inside the app.
 - Build 20: a ZIP with 9.3–9.96 MB entries (text, 1800 × 1800 PNG, padded PDF)
   opens each entry in Preview on the local server and on the live Pages site,
   instead of showing the old 8 MB limit message.
+- Build 21: dropped folders on the file detective were sent as synthetic folder
+  entries. A folder tree added 4 files with folder paths and no `Empty file`
+  rows; an empty folder added nothing and showed a message; a folder with 205
+  files added the first 200 and showed the limit message.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
@@ -158,7 +166,8 @@ list inside the app.
   made sample files were tried: real Word/Excel/EPUB files, real scanned PDFs,
   real Google Drive or OneDrive sync folders, the Tesseract command-line
   program, `pdftoppm`, a real operating-system folder drag and folders with
-  many thousands of files were not tried. The browser download dialog for the
+  many thousands of files were not tried (the Build 21 folder drop used
+  synthetic folder entries, not a real drag from the desktop). The browser download dialog for the
   export links was not observed in the cloud browser; the export requests were
   checked directly.
 

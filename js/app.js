@@ -8,7 +8,8 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 20;
+  const BUILD = 21;
+  const FOLDER_FILE_LIMIT = 200;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -74,11 +75,11 @@
 
   /* ---------- analysis ---------- */
   async function addFiles(fileList) {
-    const files = Array.from(fileList || []);
-    if (!files.length) return;
+    const items = Array.from(fileList || []).map((f) => (f && f.file ? f : { file: f, name: f.name || 'untitled' }));
+    if (!items.length) return;
     let firstId = null;
-    for (const f of files) {
-      const entry = await analyzeFile(f);
+    for (const it of items) {
+      const entry = await analyzeFile(it.file, it.name);
       state.entries.push(entry);
       if (firstId === null) firstId = entry.id;
     }
@@ -88,9 +89,9 @@
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
   }
 
-  async function analyzeFile(file) {
+  async function analyzeFile(file, displayName) {
     const entry = {
-      id: ++state.seq, file, name: file.name || 'untitled', size: file.size || 0, mtime: file.lastModified || Date.now(),
+      id: ++state.seq, file, name: displayName || file.name || 'untitled', size: file.size || 0, mtime: file.lastModified || Date.now(),
       bytes: null, verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null,
     };
     try {
@@ -202,6 +203,78 @@
       '<p class="fc-say' + (v.mismatch ? ' bad' : '') + '">' + esc(verdictSentence(v)) + '</p>' +
       '</div>' +
       '<div class="fc-vflags"><span class="fc-pill ' + pill[0] + '">' + pill[1] + '</span>' + guess + fixBtn + '</div>';
+  }
+
+  /* ---------- dropped folders ---------- */
+  function readDirEntries(reader) {
+    return new Promise((resolve) => {
+      const all = [];
+      const step = () => {
+        try {
+          reader.readEntries((batch) => {
+            if (!batch || !batch.length) { resolve({ entries: all, error: '' }); return; }
+            for (const b of batch) all.push(b);
+            step();
+          }, (err) => resolve({ entries: all, error: (err && err.message) || 'Could not read this folder.' }));
+        } catch (err) { resolve({ entries: all, error: (err && err.message) || 'Could not read this folder.' }); }
+      };
+      step();
+    });
+  }
+  function entryAsFile(entry) {
+    return new Promise((resolve, reject) => {
+      try { entry.file(resolve, reject); } catch (err) { reject(err); }
+    });
+  }
+  async function collectDroppedEntries(roots) {
+    const out = { files: [], folders: 0, emptyFolders: 0, skipped: 0, cut: false };
+    const seen = new Set();
+    async function walk(dirEntry, prefix, depth) {
+      if (out.files.length >= FOLDER_FILE_LIMIT) { out.cut = true; return; }
+      if (depth > 20) { out.skipped++; return; }
+      const key = dirEntry.fullPath || (prefix + dirEntry.name);
+      if (seen.has(key)) { out.skipped++; return; }
+      seen.add(key);
+      const res = await readDirEntries(dirEntry.createReader());
+      if (!res.entries.length) { if (!res.error) out.emptyFolders++; else out.skipped++; return; }
+      res.entries.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' }));
+      for (const child of res.entries) {
+        if (out.files.length >= FOLDER_FILE_LIMIT) { out.cut = true; return; }
+        if (child.isFile) {
+          try {
+            const file = await entryAsFile(child);
+            out.files.push({ file, name: prefix + child.name });
+          } catch (err) { out.skipped++; }
+        } else if (child.isDirectory) {
+          await walk(child, prefix + child.name + '/', depth + 1);
+        } else out.skipped++;
+      }
+    }
+    for (const root of roots) {
+      if (root.isFile) {
+        try {
+          const file = await entryAsFile(root);
+          out.files.push({ file, name: root.name || file.name || 'file' });
+        } catch (err) { out.skipped++; }
+      } else if (root.isDirectory) {
+        out.folders++;
+        await walk(root, (root.name || 'Folder') + '/', 0);
+      } else out.skipped++;
+    }
+    return out;
+  }
+  async function addDroppedEntries(roots) {
+    let found;
+    try { found = await collectDroppedEntries(roots); }
+    catch (e) { toast('Could not read the dropped folder: ' + (e.message || e)); return; }
+    if (!found.files.length) {
+      if (found.emptyFolders && !found.skipped) toast(found.folders === 1 ? 'That folder is empty.' : 'Those folders are empty.');
+      else toast('No files found in the dropped folder' + (found.folders === 1 ? '.' : 's.'));
+      return;
+    }
+    await addFiles(found.files);
+    if (found.cut) toast('Added the first ' + FOLDER_FILE_LIMIT + ' files. Use File library to scan the whole folder.');
+    else if (found.skipped) toast('Skipped ' + found.skipped + ' item' + (found.skipped === 1 ? '' : 's') + ' that could not be read.');
   }
 
   /* ---------- sidebar ---------- */
@@ -1408,7 +1481,16 @@
       if (document.body.classList.contains('lib-mode')) return;
       if (!hasFiles(e)) return;
       e.preventDefault(); dragDepth = 0; overlay.hidden = true;
-      if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+      const roots = [];
+      const items = e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+      for (const it of items) {
+        if (it.kind && it.kind !== 'file') continue;
+        let en = null;
+        try { en = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; } catch (err) { en = null; }
+        if (en) roots.push(en);
+      }
+      if (roots.length) addDroppedEntries(roots);
+      else if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
     });
     window.addEventListener('fc-library-close', () => { render(); });
     window.addEventListener('fc-open-file', async (e) => {
