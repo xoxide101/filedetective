@@ -9,11 +9,11 @@ It says what the file really is, shows its facts, checksums, strings, a preview
 and a hex view, and converts it to a copy that is easy to use.
 
 No account, no upload. The file detective stays in the browser on this
-computer. An optional **File library** runs on a small local Node server to
-catalog, OCR and search folders on the same computer (see
-[docs/CATALOG.md](docs/CATALOG.md)).
+computer. **File library** has a built-in database in each browser by
+default. An optional local Node server adds typed folder paths, OCR and
+SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 29** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 30** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -27,11 +27,13 @@ python3 -m http.server 3000
 Open `http://localhost:3000/`. Use a local server, not a double-click on
 `index.html`: the PDF reader loads its worker from the page address.
 
-### Run the file library (local)
+### Run the file library (optional local server)
 
-The catalog needs Node 22.5 or newer (it uses the built-in `node:sqlite`).
-On a static host (for example GitHub Pages), the **File library** page shows
-the setup steps and the rest of FileCraft still works.
+The **File library** works in the browser with no server: on first open it
+makes its own database in this browser, named after the browser and a unique
+tag (for example `My browser (Chrome-DX97)`). The local server adds typed
+folder paths, OCR and SQLite + FTS5 search, and needs Node 22.5 or newer (it
+uses the built-in `node:sqlite`).
 
 ```
 cd apps/filecraft
@@ -404,6 +406,25 @@ copy after a rescan in the first database. Each database keeps its own
 sources. Google Drive now finds Windows drive-letter mounts such as
 `G:\My Drive` and `G:\Shared drives`, and an unreadable root folder shows an
 error instead of a ready source with zero files.
+
+Build 30 makes **This browser** the default storage for the **File library**.
+On first open, FileCraft makes a built-in database named
+`My browser (<Browser-TAG>)` (for example `My browser (Chrome-DX97)`). The
+tag is unique to this browser and saved in it. **Save now** saves the
+database, **Clear data** removes its sources and files, **Set as default**
+makes the current database the default, and **Remove current** removes a
+database that is not the default. Use **Local server** in the Storage row
+when the Node server runs on the same address; switching modes keeps each
+side separate. Browser storage is IndexedDB, not MySQL.
+
+**Add folder…** asks for a folder and makes a database file inside it:
+`FileCraft-<database>-<Browser-TAG>.filedb.json` (it reuses a
+`FileCraft-*.filedb.json` file already there). The file holds the folder
+index for that browser database. **Choose folder…** and drop index the folder
+in the browser for this session only and do not write a database file. Chrome
+or Edge is needed for **Add folder…** to write the database file into the
+folder. Browser mode reads names, types and plain text; it has no OCR and no
+typed folder paths.
 
 ### 2. Inspect it
 
@@ -1059,11 +1080,34 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-41-build29-pulled-again-1280.png` and
   `shots/filecraft-41-build29-mobile-600.png` viewed.
 
+- Build 30 (browser storage default, database file in added folder, server
+  optional): browser checks on the preview host, 1280 × 800 and 600 × 900.
+  First open made `My browser (Chrome-DX97)` as the default; Save now, Set as
+  default and Clear data showed, and the server-only Kind, path, OCR and Scan
+  controls were hidden. Added folder `My Drive` through the Choose folder
+  input path (4 files), searched `banana` (found `Docs/Sub/b.txt`) and opened
+  it in FileCraft. Made `Field Work`; with a test directory handle, Add folder
+  `Project Folder` (2 files) wrote `FileCraft-field-work-Chrome-DX97.filedb.json`
+  inside the folder with database name `Field Work` and 2 files; the source
+  bar showed the file name. Save now rewrote the file; Set as default showed
+  `Field Work (default)` and stayed after reload; Clear data removed its
+  sources; removing the old default `My browser (Chrome-DX97)` fell back to
+  `Field Work`. Switch to Local server mode showed SQLite + FTS5 and the
+  server databases; switch back kept the browser databases. At 600 × 900 no
+  sideways scroll (document width 585). Screenshots
+  `shots/filecraft-42-build30-browser-mode-1280.png`,
+  `shots/filecraft-42-build30-fieldwork-dbfile-1280.png` and
+  `shots/filecraft-42-build30-browser-mobile-600.png` viewed.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
 shared CraftWorks reader handles them, but only DOCX, XLSX and EPUB were tried);
 very large files over a few hundred MB; encrypted ZIPs and Office files. For
+Build 30, a real browser folder picker was not used (a directory handle was
+made in the page), no database file was written to a real folder on disk, and
+a picked folder was not kept across a browser restart; browser mode was tried
+in Chromium only and has no OCR. For
 Build 3, real files made by other apps (Krita, Nikon, AVCHD) were not tried, and
 the 600 × 900 layout was not checked again. For Build 8, real files from
 ASP/ASP.NET, Stata, RealPlayer, BinHex and ARC tools were not tried, and the

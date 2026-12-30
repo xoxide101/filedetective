@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=29">
+<link rel="stylesheet" href="./app.css?v=30">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 29</span>
+    <span class="fc-build" id="fc-build">Build 30</span>
   </div>
 </header>
 
@@ -120,12 +120,20 @@
     <p>For the library, open a terminal in <code>apps/filecraft</code> and run:</p>
     <pre><code>node server/server.js</code></pre>
     <p>Then open <code>http://127.0.0.1:4318/</code> and press <b>File library</b>. This needs Node 22.5 or newer. OCR works with Tesseract installed, or after <code>npm install</code> adds the optional <code>tesseract.js</code> package.</p>
+    <p><button class="btn sm" type="button" data-action="lib-mode" data-mode="browser">Use this browser instead</button> FileCraft can keep the library in this browser with no local server.</p>
   </div>
   <div class="fc-lib-wrap" id="fc-lib-wrap" hidden>
     <section class="fc-lib-dbs" aria-labelledby="fc-lib-dbs-title">
       <div class="fc-lib-dbs-head">
-        <h2 id="fc-lib-dbs-title">Databases</h2>
-        <p>Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.</p>
+        <div class="fc-lib-dbs-headrow">
+          <h2 id="fc-lib-dbs-title">Databases</h2>
+          <div class="fc-lib-modes" id="fc-lib-modes" aria-label="Library storage">
+            <span>Storage:</span>
+            <button class="fc-lib-modebtn on" type="button" data-action="lib-mode" data-mode="browser" aria-pressed="true">This browser</button>
+            <button class="fc-lib-modebtn" type="button" data-action="lib-mode" data-mode="server" id="fc-lib-mode-server" aria-pressed="false" hidden>Local server</button>
+          </div>
+        </div>
+        <p id="fc-lib-dbs-explain">This browser has its own built-in database with a unique name. Save it, clear it, or set it as the default. Add a folder to make a database file inside that folder and index its files.</p>
       </div>
       <div class="fc-lib-dbs-row">
         <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
@@ -133,6 +141,9 @@
         <label>New database <input id="fc-lib-db-name" type="text" maxlength="60" placeholder="Name, e.g. OneDrive" autocomplete="off"></label>
         <button class="btn sm" type="button" data-action="lib-db-new">Save and use</button>
         <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-save">Save now</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default">Set as default</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear">Clear data</button>
       </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
@@ -142,8 +153,12 @@
       <ul id="fc-lib-sources" class="fc-lib-sources"></ul>
       <div class="fc-lib-add">
         <h3>Add a source</h3>
+        <div class="fc-lib-browser-add" id="fc-lib-browser-add" hidden>
+          <button class="btn primary sm" type="button" data-action="lib-browser-add">Add folder…</button>
+          <p class="fc-lib-hint" id="fc-lib-browser-hint"></p>
+        </div>
         <label>Name <input id="fc-lib-name" type="text" maxlength="80" placeholder="Documents" autocomplete="off"></label>
-        <label>Kind
+        <label class="fc-lib-server-only">Kind
           <select id="fc-lib-kind">
             <option value="folder">Folder</option>
             <option value="documents">Documents</option>
@@ -151,12 +166,12 @@
             <option value="onedrive">OneDrive</option>
           </select>
         </label>
-        <label>Folder path on this computer <input id="fc-lib-path" type="text" placeholder="C:\Users\you\Documents" autocomplete="off"></label>
-        <div class="fc-lib-suggest" id="fc-lib-suggest"></div>
-        <p class="fc-lib-hint">Google Drive and OneDrive use their local synced folder on this computer. FileCraft does not sign in to them. On Windows, Google Drive is often <code>G:\My Drive</code>.</p>
-        <label class="fc-lib-check"><input type="checkbox" id="fc-lib-ocr" checked> OCR images and scanned PDFs</label>
-        <button class="btn primary sm" id="fc-lib-scan" type="button">Scan folder</button>
-        <p class="fc-lib-hint" id="fc-lib-ocrhint"></p>
+        <label class="fc-lib-server-only">Folder path on this computer <input id="fc-lib-path" type="text" placeholder="C:\Users\you\Documents" autocomplete="off"></label>
+        <div class="fc-lib-suggest fc-lib-server-only" id="fc-lib-suggest"></div>
+        <p class="fc-lib-hint fc-lib-server-only">Google Drive and OneDrive use their local synced folder on this computer. FileCraft does not sign in to them. On Windows, Google Drive is often <code>G:\My Drive</code>.</p>
+        <label class="fc-lib-check fc-lib-server-only"><input type="checkbox" id="fc-lib-ocr" checked> OCR images and scanned PDFs</label>
+        <button class="btn primary sm fc-lib-server-only" id="fc-lib-scan" type="button">Scan folder</button>
+        <p class="fc-lib-hint fc-lib-server-only" id="fc-lib-ocrhint"></p>
         <div class="fc-lib-drop" id="fc-lib-dropzone" tabindex="0" role="button">Drop a folder here to copy it in.<br>The folder tree stays the same.</div>
         <button class="btn sm" type="button" data-action="lib-pick-folder">Choose folder…</button>
         <input type="file" id="fc-lib-folder" webkitdirectory multiple hidden>
@@ -234,12 +249,13 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=29"></script>
-<script src="./js/identify.js?v=29"></script>
-<script src="./js/hash.js?v=29"></script>
-<script src="./js/zip.js?v=29"></script>
-<script src="./js/tables.js?v=29"></script>
-<script src="./js/app.js?v=29"></script>
-<script src="./js/catalog.js?v=29"></script>
+<script src="./js/types.js?v=30"></script>
+<script src="./js/identify.js?v=30"></script>
+<script src="./js/hash.js?v=30"></script>
+<script src="./js/zip.js?v=30"></script>
+<script src="./js/tables.js?v=30"></script>
+<script src="./js/app.js?v=30"></script>
+<script src="./js/catalog-browser.js?v=30"></script>
+<script src="./js/catalog.js?v=30"></script>
 </body>
 </html>

@@ -7,8 +7,9 @@ and bytes, and converts it to a copy that is easy to use.
 **Live app: [xoxide101.github.io/filedetective](https://xoxide101.github.io/filedetective/)**
 
 No account, no cloud service. The file detective keeps every file in your
-browser on your computer. The optional **File library** runs on a small Node
-server on your own computer and keeps its catalog there too.
+browser on your computer. **File library** has a built-in database in each
+browser by default; an optional local Node server adds typed folder paths, OCR
+and SQLite + FTS5 search.
 
 ![FileCraft showing the sample PDF in the preview tab](docs/screenshot.png)
 
@@ -187,6 +188,7 @@ list inside the app.
   check boxes or a right-click, store them in a 2nd or 3rd database, and use
   Pull again to refresh the copy. Google Drive suggestions add Windows drive
   letters such as G:\My Drive and G:\Shared drives.
+- Build 30: File library browser storage is now the default. First open makes a built-in database named `My browser (<Browser-TAG>)`, unique to this browser and saved in it. Save now, Clear data, Set as default, and Remove current; the default cannot be removed. Add folder makes and uses `FileCraft-<database>-<Browser-TAG>.filedb.json` inside the chosen folder. Choose folder and drop index for this session only. Local server mode is optional for typed paths and OCR; both sides keep separate data. Browser storage is IndexedDB, not MySQL.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
