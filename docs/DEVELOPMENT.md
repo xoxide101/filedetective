@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 25** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 26** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -369,6 +369,15 @@ The file data row sits below. `.brush` and `.brushset` files now show their own
 file type in the tree and the data row, for example
 `BRUSH file · ZIP archive`, instead of only `ZIP archive`. 682 extensions are
 listed and 610 are supported.
+
+Build 26 fixes embedded pictures in EPUB books. The reader now loads the image
+files from inside the EPUB and embeds them, so `<img>` pictures show. It also
+adds a **Full path** row with a **Copy** button in the Overview identity card
+and at the top of the Preview data row. **File** now shows only the file name,
+and **Location** shows the folder path. Browsers do not give the real disk
+path (for example `C:\Users\...`); **Full path** is the full path from the
+opened folder or dropped folder root. For one file opened on its own, it is
+only the file name. 682 extensions are listed and 610 are supported.
 
 ### 2. Inspect it
 
@@ -944,6 +953,20 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   and the data row below (663–740). No page errors, no sideways scroll at
   1280. Screenshots `shots/filecraft-37-build25-rar-1280.png` and
   `shots/filecraft-37-build25-brushset-1280.png` (viewed).
+
+- Build 26 (EPUB pictures and full path): a made EPUB with two chapters and
+  PNG images at `OEBPS/Images/cover.png` and `OEBPS/Images/inline.png` (one
+  linked as `../Images/cover.png`, one as a plain `Images/inline.png`)
+  opened with both `<img>` pictures loaded as `data:image/png;base64,...`
+  at 420 × 580 and 620 × 320. Overview showed File name `picture-test.epub`
+  and Full path `OneDrive/_Books_To_Import/picture-test.epub` with Copy;
+  Preview showed the same Full path with Copy, File, Type, Size, Location
+  and Modified. At 1280 × 800 the EPUB data row ended at 788; PDF data row
+  786; DOCX data row 687; image data row 648. At 600 × 900 no sideways
+  scroll (document width 585). Screenshots
+  `shots/filecraft-38-build26-epub-images-1280.png`,
+  `shots/filecraft-38-build26-path-overview-1280.png` and
+  `shots/filecraft-38-build26-pdf-path-1280.png` (viewed).
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

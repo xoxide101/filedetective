@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 25;
+  const BUILD = 26;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -27,6 +27,7 @@
     return s.replace(/\.[^./\\]+$/, '') || 'file';
   }
   function folderOf(rel) { const r = String(rel || ''); const i = r.lastIndexOf('/'); return i >= 0 ? r.slice(0, i) : ''; }
+  function baseFileName(name) { return String(name || '').replace(/^.*[\\/]/, ''); }
   const ENC_NAMES = { 'utf-8': 'UTF-8', 'windows-1252': 'Windows-1252', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', iso88591: 'ISO-8859-1' };
   const encName = (e) => ENC_NAMES[e] || e;
 
@@ -691,7 +692,8 @@
     const ent = Hash.entropy(entry.bytes);
     const nameCheck = nameCheckText(v);
     let out = '<section class="fc-card"><h3>Identity</h3><dl class="fc-facts">';
-    out += dlRow('File name', esc(entry.name));
+    out += dlRow('File name', esc(baseFileName(entry.name)));
+    out += dlRow('Full path', '<span class="fc-fullpath">' + esc(entry.name) + '</span>' + copyBtn(entry.name));
     out += dlRow('Size', Hash.size(entry.size) + ' <span class="fc-dim">(' + entry.size.toLocaleString('en-US') + ' bytes)</span>');
     out += dlRow('Detected type', '<strong>' + esc(v.family) + '</strong>');
     out += dlRow('MIME type', '<code>' + esc(v.mime) + '</code>');
@@ -954,9 +956,11 @@
   }
   function previewFooterHTML(entry) {
     const v = entry.verdict || {};
-    const loc = folderOf(entry.name) || 'Case files';
+    const full = entry.name || '';
+    const loc = folderOf(full) || 'Case files';
     return '<div class="fc-pv-foot">' +
-      '<div><span>File</span><b>' + esc(entry.name) + '</b></div>' +
+      '<div class="fc-pv-path"><span>Full path</span><b>' + esc(full) + '</b>' + copyBtn(full) + '</div>' +
+      '<div><span>File</span><b>' + esc(baseFileName(full)) + '</b></div>' +
       '<div><span>Type</span><b>' + esc(typeLabelFor(entry.name, v)) + '</b></div>' +
       '<div><span>Size</span><b>' + Hash.size(entry.size) + '</b></div>' +
       '<div><span>Location</span><b>' + esc(loc) + '</b></div>' +
@@ -1284,7 +1288,7 @@
         const mainTop = main ? main.getBoundingClientRect().top : 0;
         top = 154 + Math.max(0, top - mainTop);
       }
-      const availH = Math.max(180, window.innerHeight - top - (mobile ? 170 : 100));
+      const availH = Math.max(180, window.innerHeight - top - (mobile ? 215 : 140));
       const probe = await rec.doc.getPage(rec.page);
       const base = probe.getViewport({ scale: 1 });
       const scale = Math.max(0.2, Math.min(2.5, Math.min(wrapW / base.width, availH / base.height)));

@@ -175,6 +175,9 @@ list inside the app.
 - Build 25: RAR and 7z open on Preview with a centred archive card and the
   file data below. `.brush` and `.brushset` show their own file type in the
   tree and data row, for example `BRUSH file · ZIP archive`.
+- Build 26: embedded EPUB pictures now load from inside the EPUB. Overview
+  and Preview show a Full path row with Copy. Browsers do not give the disk
+  path; Full path is the path from the opened folder or dropped folder root.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

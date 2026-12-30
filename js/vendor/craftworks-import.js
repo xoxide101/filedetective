@@ -514,8 +514,29 @@
     return { slides: slides.length ? slides : [{ title: 'Empty Presentation', subtitle: '', body: '', html: '', notes: '' }], rawSource: xmlStr };
   }
 
+  const EPUB_IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+  const EPUB_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif' };
+  function epubResolve(baseDir, href) {
+    const clean = String(href || '').split('#')[0].split('?')[0].replace(/\\/g, '/');
+    let decoded = clean;
+    try { decoded = decodeURIComponent(clean); } catch (e) { /* keep raw */ }
+    if (!decoded || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith('//')) return '';
+    const parts = (decoded.startsWith('/') ? '' : baseDir).split('/').concat(decoded.split('/'));
+    const out = [];
+    for (const p of parts) { if (!p || p === '.') continue; if (p === '..') out.pop(); else out.push(p); }
+    return out.join('/');
+  }
+  function epubDataUrl(bytes, name) {
+    const ext = (String(name).toLowerCase().match(/\.([a-z0-9]+)$/) || ['', ''])[1];
+    const mime = EPUB_MIME[ext];
+    if (!mime) return '';
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    if (typeof btoa === 'function') return 'data:' + mime + ';base64,' + btoa(bin);
+    return 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64');
+  }
   async function parseEpubToHtml(buf) {
-    const files = await unzip(buf, (n) => n === 'META-INF/container.xml' || /\.(opf|x?html?|ncx)$/i.test(n));
+    const files = await unzip(buf, (n) => n === 'META-INF/container.xml' || /\.(opf|x?html?|ncx)$/i.test(n) || EPUB_IMG_EXT.test(n));
     let opfPath = '';
     if (files.has('META-INF/container.xml')) {
       const cXml = await files.get('META-INF/container.xml').text();
@@ -542,7 +563,31 @@
         if (path && files.has(path)) {
           const chHtml = await files.get(path).text();
           const b = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(chHtml);
-          htmlParts.push(cleanHtml(b ? b[1] : chHtml));
+          let chBody = b ? b[1] : chHtml;
+          const chDir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+          const jobs = [];
+          const imgKeys = [...files.keys()].filter((k) => EPUB_IMG_EXT.test(k));
+          chBody = chBody.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])(.*?)\2/gi, (full, pre, q, src) => {
+            const resolved = epubResolve(chDir, src);
+            if (!resolved || !EPUB_IMG_EXT.test(resolved)) return full;
+            const low = resolved.toLowerCase();
+            let key = files.has(resolved) ? resolved : '';
+            if (!key) key = imgKeys.find((k) => k.toLowerCase() === low || k.toLowerCase().endsWith('/' + low)) || '';
+            if (!key) {
+              const base = low.split('/').pop();
+              const same = imgKeys.filter((k) => k.toLowerCase().split('/').pop() === base);
+              if (same.length === 1) key = same[0];
+            }
+            if (!key || !files.has(key)) return full;
+            const at = jobs.length;
+            jobs.push(files.get(key).bytes().then((bytes) => epubDataUrl(bytes, key)).catch(() => ''));
+            return pre + '"' + '%%FC_EPUB_IMG_' + at + '%%' + '"';
+          });
+          if (jobs.length) {
+            const urls = await Promise.all(jobs);
+            for (let i = 0; i < urls.length; i++) chBody = chBody.split('%%FC_EPUB_IMG_' + i + '%%').join(urls[i] || '');
+          }
+          htmlParts.push(cleanHtml(chBody));
         }
       }
     }
