@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 35** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 38** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -553,6 +553,28 @@ database row name the earlier database, for example `"My browser
 (Chrome-XXXX)" keeps its files; pick it in the Database list to see them.` If
 the earlier database had no files, the message says it is still in the
 Database list. The note goes away when you change database.
+
+Build 38 connects the file detective page to the library database.
+
+- A bar under the top bar on the file detective page shows the current
+  library database, for example `Library database: "C38 Files" · this browser
+  · 1 source · 2 files · 9 B · Case files are not saved here until you add
+  them.` It has **Add folder to database…** (saves a folder's files into the
+  current database, in this browser or on the local server) and **Open
+  library**.
+- **Case files** now says that it is for inspection only and that its files
+  are not in a database. The hint on **Open folder…** says the same.
+- Every folder view has an **Add folder to "<database>"** button. It saves
+  all files in that folder (or the subfolder you are in) into the current
+  database, shows progress in the bar, then updates the bar counts.
+- The File library side names the target database: **Add a source to
+  "<database>"**, the browser hint (`Saves into database "<database>" in this
+  browser …`), the drop zone, the empty message (`No sources yet in
+  "<database>" …`), and the toasts after **Add folder…**, **Choose folder…**
+  or **Scan folder**. In **This browser** mode the duplicate **Choose
+  folder…** button is hidden; the primary **Add folder…** button covers both
+  cases. The **Name** box is now above **Add folder…**.
+- Files added from either page go into the same current database.
 
 ### 2. Inspect it
 
@@ -1386,6 +1408,48 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   page errors. Screenshot viewed:
   `shots/filecraft-51-build37-old-db-named-1280.png`.
 
+- Build 38 (database link between the two pages): preview browser checks,
+  1280 × 820, browser mode on a static host. On load the bar showed
+  `Library database: "C38 Target" · this browser · 2 sources · 3 files ·
+  11 bytes · Case files are not saved here until you add them.`; an opened
+  case folder `CheckFolder` showed **Add folder to "C38 Target"** with title
+  `Save all files in this folder into database "C38 Target" (this browser).
+  Case files stay here for inspection.`; adding the `sub` subfolder gave toast
+  `Added "sub" to database "C38 Target" (1 file). Open the File library to
+  search it.` and bar counts `3 sources · 4 files · 19 bytes`. The bar's
+  **Add folder to database…** with the browser folder picker hidden clicked the
+  hidden folder input; adding `BarFolder` through it gave toast `Added
+  "BarFolder" to database "C38 Target" (1 file). …` and `2 sources · 3 files
+  · 11 bytes`. Opening the library from the bar hid the bar and showed `Add a
+  source to "C38 Target"`, hint `Saves into database "C38 Target" in this
+  browser (Chrome-TF5W). …`, drop text `Drop a folder here to save it into
+  database "C38 Target". …`, hidden **Choose folder…**, source `C38Folder ·
+  Browser folder · 2 files`, and the Build 37 old-database note. Created
+  `C38 Empty3`: empty message `No sources yet in "C38 Empty3". Press Add
+  folder… on the left …`, heading and hint named `C38 Empty3`, toast named
+  `C38 Target` keeping its files. Added `LibFolder` in the library: toast
+  `Added "LibFolder" to database "C38 Target" (2 files). …`; switching back
+  to `C38 Target` and closing the library showed `Library database: "C38
+  Target" · this browser · 3 sources · 4 files · 19 bytes …`. Reload showed
+  the saved counts before the library was opened. No page errors. Screenshots
+  viewed: `shots/filecraft-52-build38-file-detective-db-bar-1280.png`,
+  `shots/filecraft-53-build38-library-target-db-1280.png`.
+- Build 38 (Local server mode): local Node server (`--port 3000 --data` to a
+  temporary folder) through the preview host, 1280 × 820. Bar showed
+  `Library database: "Default" · local server · 0 sources · 0 files …`;
+  created `C38 Server DB` (toast named `Default`; heading, drop text and empty
+  message named `C38 Server DB`; **Choose folder…** stayed visible; scan
+  button `Scan folder`); after closing the library the bar showed `Library
+  database: "C38 Server DB" · local server …`. **Add folder to database…**
+  (folder picker hidden, folder input) added `ServerFolder` with 2 files and
+  2 folders: toast `Added "ServerFolder" to database "C38 Server DB" (2
+  files). …`, bar `1 source · 2 files · 17 bytes`, API libraries list
+  `{name: "ServerFolder", files: 2, folders: 2, status: "ready", source:
+  "upload"}`. Open folder `SrvCase` (2 files) → **Add folder to "C38 Server
+  DB"** gave toast `Added "SrvCase" to database "C38 Server DB" (2 files).
+  …`, bar `2 sources · 4 files · 22 bytes`, API showed both sources ready. No
+  page errors.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1402,7 +1466,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

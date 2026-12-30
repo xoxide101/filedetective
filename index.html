@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=37">
+<link rel="stylesheet" href="./app.css?v=38">
 </head>
 <body>
 
@@ -32,14 +32,23 @@
   <div class="fc-top-actions">
     <input type="file" id="fc-file" multiple hidden>
     <input type="file" id="fc-folder" webkitdirectory directory multiple hidden>
-    <button class="btn primary" id="fc-open" data-action="open">Open file…</button>
-    <button class="btn ghost" id="fc-open-folder" data-action="folder">Open folder…</button>
+    <button class="btn primary" id="fc-open" data-action="open" title="Open files in Case files to inspect them. Case files are not saved in a database.">Open file…</button>
+    <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Open a folder in Case files to inspect it. It is not saved in a database until you add it.">Open folder…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 37</span>
+    <span class="fc-build" id="fc-build">Build 38</span>
   </div>
 </header>
+
+<div class="fc-libbar" id="fc-libbar" hidden>
+  <div class="fc-libbar-text" id="fc-libbar-text"></div>
+  <div class="fc-libbar-acts">
+    <button class="btn sm primary" type="button" id="fc-db-add-folder" data-action="db-add-folder" title="Save every file in a folder into the current library database. The folder stays where it is.">Add folder to database…</button>
+    <button class="btn sm" type="button" data-action="library">Open library</button>
+  </div>
+</div>
+<input type="file" id="fc-db-folder" webkitdirectory directory multiple hidden>
 
 <main class="fc-empty" id="fc-empty">
   <div class="fc-dropzone" id="fc-dropzone" role="button" tabindex="0" aria-label="Open files or drop them here">
@@ -86,7 +95,7 @@
       <select id="fc-tree-type" aria-label="Filter by file type"><option value="">All types</option></select>
     </div>
     <ul class="fc-list" id="fc-list"></ul>
-    <p class="fc-side-foot">Files stay in this browser. Nothing is uploaded.</p>
+    <p class="fc-side-foot">Case files stay in this tab for inspection only. They are not in a database. Nothing is uploaded.</p>
   </aside>
   <section class="fc-main" id="fc-main" aria-label="File report">
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
@@ -157,12 +166,12 @@
       <div class="fc-lib-side-head"><span>Sources</span><span id="fc-lib-totals" class="fc-dim"></span></div>
       <ul id="fc-lib-sources" class="fc-lib-sources"></ul>
       <div class="fc-lib-add">
-        <h3>Add a source</h3>
+        <h3 id="fc-lib-add-h3">Add a source</h3>
+        <label>Name <input id="fc-lib-name" type="text" maxlength="80" placeholder="Documents" autocomplete="off"></label>
         <div class="fc-lib-browser-add" id="fc-lib-browser-add" hidden>
           <button class="btn primary sm" type="button" data-action="lib-browser-add">Add folder…</button>
           <p class="fc-lib-hint" id="fc-lib-browser-hint"></p>
         </div>
-        <label>Name <input id="fc-lib-name" type="text" maxlength="80" placeholder="Documents" autocomplete="off"></label>
         <label class="fc-lib-server-only">Kind
           <select id="fc-lib-kind">
             <option value="folder">Folder</option>
@@ -330,13 +339,13 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=37"></script>
-<script src="./js/identify.js?v=37"></script>
-<script src="./js/hash.js?v=37"></script>
-<script src="./js/zip.js?v=37"></script>
-<script src="./js/tables.js?v=37"></script>
-<script src="./js/app.js?v=37"></script>
-<script src="./js/catalog-browser.js?v=37"></script>
-<script src="./js/catalog.js?v=37"></script>
+<script src="./js/types.js?v=38"></script>
+<script src="./js/identify.js?v=38"></script>
+<script src="./js/hash.js?v=38"></script>
+<script src="./js/zip.js?v=38"></script>
+<script src="./js/tables.js?v=38"></script>
+<script src="./js/app.js?v=38"></script>
+<script src="./js/catalog-browser.js?v=38"></script>
+<script src="./js/catalog.js?v=38"></script>
 </body>
 </html>

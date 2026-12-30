@@ -76,6 +76,19 @@ code { font-family: var(--mono); font-size: .92em; }
 .fc-empty .btn.ghost { color: var(--ink); border-color: var(--line); background: var(--card); }
 .fc-empty .btn.ghost:hover { background: var(--paper-2); }
 
+/* ---------- library database bar (file detective page) ---------- */
+.fc-libbar {
+  width: min(1320px, calc(100% - 24px)); margin: 12px auto 0; padding: 9px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap;
+  background: #fff8ea; border: 1px solid var(--line); border-left: 4px solid var(--amber);
+  border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; color: var(--ink-2);
+}
+body.lib-mode .fc-libbar { display: none; }
+.fc-libbar-text { min-width: 0; overflow-wrap: anywhere; }
+.fc-libbar-text b { color: var(--ink); }
+.fc-libbar-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fc-vflags .fc-dbadd { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; }
+
 /* ---------- empty state ---------- */
 .fc-empty { max-width: 1040px; margin: 0 auto; padding: 34px 20px 50px; }
 .fc-dropzone {

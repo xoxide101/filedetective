@@ -439,8 +439,12 @@
   function showNoSource() {
     setMeta('');
     renderCrumbs();
-    if (!L.libs.length) showEmpty('<b>No sources yet.</b> Type a folder path on the left and press <b>Scan folder</b>, or drop a folder in. The folder tree stays the same under its source.');
-    else showEmpty('<b>Pick a source</b> on the left to browse its folder tree, or press <b>All sources</b> and type in the search box.');
+    const nm = currentDbName();
+    const dbTxt = nm ? '<b>"' + esc(nm) + '"</b>' : 'this database';
+    if (!L.libs.length) {
+      if (L.storeMode === 'browser') showEmpty('<b>No sources yet in ' + dbTxt + '.</b> Press <b>Add folder…</b> on the left, or drop a folder in, to save its files into this database.');
+      else showEmpty('<b>No sources yet in ' + dbTxt + '.</b> Type a folder path on the left and press <b>Scan folder</b>, or drop a folder in. The folder tree stays the same under its source.');
+    } else showEmpty('<b>Pick a source</b> on the left to browse its folder tree, or press <b>All sources</b> and type in the search box.');
   }
   function showLoadError(message) {
     setMeta('');
@@ -495,6 +499,7 @@
       }
     }
     schedulePoll();
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
   }
   async function selectLibrary(id) {
     L.activeId = id;
@@ -1621,7 +1626,12 @@
     const tokens = ops.q ? tokensFor(ops.q) : [];
     const html = L.rows.map((r) => fileRowHTML(r, tokens, true));
     if (!html.length) {
-      if (!L.libs.length) { showEmpty('<b>No sources yet.</b> Add a folder on the left, then search its names and text here.'); return; }
+      if (!L.libs.length) {
+        const nm = currentDbName();
+        const dbTxt = nm ? '<b>"' + esc(nm) + '"</b>' : 'this database';
+        showEmpty('<b>No sources yet in ' + dbTxt + '.</b> ' + (L.storeMode === 'browser' ? 'Press <b>Add folder…</b> on the left to save a folder into this database, then search its names and text here.' : 'Add a folder on the left, then search its names and text here.'));
+        return;
+      }
       if (L.q) showEmpty('No files match <b>' + esc(L.q) + '</b> in ' + esc(scope) + '. Try fewer words, All words, or another source.');
       else showEmpty('This source has no files yet. Scan it again, or add another source.');
     } else if (L.view === 'grid') {
@@ -1941,7 +1951,7 @@
       const out = await api('/api/libraries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, kind, path: pathVal, ocr }) });
       const lib = out.library;
       $('fc-lib-path').value = ''; $('fc-lib-name').value = ''; L.autoName = '';
-      toast('Scanning ' + lib.name + '…');
+      toast('Scanning ' + lib.name + ' into "' + ((dbInfo(L.db) || {}).name || L.db) + '"…');
       L.activeId = lib.id; L.needLoad = false;
       await refreshLibraries();
       await selectLibrary(lib.id);
@@ -2139,12 +2149,141 @@
     }
   }
 
+  /* ---------- database link for the file detective page ---------- */
+  function summarizeLibs(list) {
+    let files = 0, bytes = 0, folders = 0;
+    for (const l of list || []) { files += Number(l.fileCount) || 0; bytes += Number(l.totalBytes) || 0; folders += Number(l.folderCount) || 0; }
+    return { sources: (list || []).length, files, bytes, folders };
+  }
+  async function currentServerSummary(db) {
+    const res = await fetch(withDb('/api/health', db), { cache: 'no-store' });
+    if (!res.ok) return null;
+    const h = await res.json();
+    const cur = (h && h.database) || { slug: db, name: db };
+    const lr = await fetch(withDb('/api/libraries', cur.slug), { cache: 'no-store' });
+    if (!lr.ok) return null;
+    const data = await lr.json();
+    return Object.assign({ mode: 'server', browser: false, slug: cur.slug, name: cur.name }, summarizeLibs(data.libraries));
+  }
+  async function currentDbSummary() {
+    if (L.booted && L.health && L.bootedMode === L.storeMode) {
+      const cur = dbInfo(L.db);
+      if (cur) return Object.assign({ mode: L.storeMode, browser: L.storeMode === 'browser', slug: L.db, name: cur.name }, summarizeLibs(L.libs));
+    }
+    if (L.storeMode === 'server') {
+      try { const s = await currentServerSummary(L.db || 'default'); if (s) return s; } catch (e) { /* server not running */ }
+    }
+    if (window.FileCraftBrowser) {
+      try {
+        const out = await window.FileCraftBrowser.api('/api/databases', {}, L.storeMode === 'browser' ? (L.db || '') : '');
+        const cur = (out && out.current) || {};
+        const libs = await window.FileCraftBrowser.api('/api/libraries', {}, cur.slug || '');
+        return Object.assign({ mode: 'browser', browser: true, slug: cur.slug || '', name: cur.name || '' }, summarizeLibs(libs.libraries));
+      } catch (e) { /* browser storage off */ }
+    }
+    return null;
+  }
+  async function fetchJsonDb(db, path, opts) {
+    const res = await fetch(withDb(path, db), opts || {});
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text || res.statusText }; }
+    if (!res.ok) { const er = new Error(data.error || ('Request failed (' + res.status + ')')); er.status = res.status; throw er; }
+    return data;
+  }
+  async function uploadEntriesToServerDb(db, name, entries, onProgress) {
+    const files = entries.files || [], dirs = entries.dirs || [];
+    const total = files.length, bytesTotal = files.reduce((s, x) => s + (x.file.size || 0), 0);
+    const created = await fetchJsonDb(db, '/api/libraries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, upload: true, kind: 'drop', ocr: true }) });
+    const lib = created.library;
+    let failed = 0, lastErr = '', next = 0, done = 0, bytesDone = 0;
+    const worker = async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= files.length) return;
+        const ent = files[i];
+        try {
+          const res = await fetch(withDb('/api/libraries/' + lib.id + '/files?path=' + encodeURIComponent(ent.rel), db), {
+            method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'x-fc-mtime': String(ent.file.lastModified || Date.now()) }, body: ent.file,
+          });
+          if (!res.ok) { let msg = 'Copy failed (' + res.status + ')'; try { const j = await res.json(); if (j.error) msg = j.error; } catch (e2) { /* use default */ } throw new Error(msg); }
+        } catch (e) { failed++; lastErr = e.message || String(e); }
+        done++; bytesDone += ent.file.size || 0;
+        if (onProgress) onProgress({ phase: 'copy', done, total, bytesDone, bytesTotal });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, Math.max(1, files.length)) }, worker));
+    const prefixes = new Set();
+    for (const f of files) { let p = f.rel; while (p.includes('/')) { p = p.slice(0, p.lastIndexOf('/')); prefixes.add(p); } }
+    for (const d of dirs) {
+      if (prefixes.has(d)) continue;
+      let hasChild = false;
+      for (const p of prefixes) { if (p === d || p.indexOf(d + '/') === 0) { hasChild = true; break; } }
+      if (hasChild) continue;
+      try { await fetchJsonDb(db, '/api/libraries/' + lib.id + '/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: d }) }); } catch (e) { /* skip an unnamed folder */ }
+    }
+    if (onProgress) onProgress({ phase: 'indexing', done, total, bytesDone, bytesTotal });
+    await fetchJsonDb(db, '/api/libraries/' + lib.id + '/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (failed) throw new Error('Copied ' + (total - failed) + ' of ' + total + ' files. ' + failed + ' failed. ' + lastErr);
+    return Object.assign({}, lib, { fileCount: total, totalBytes: bytesTotal });
+  }
+  async function addFolderToCurrentDb(sourceName, entries, opts) {
+    const o = opts || {};
+    const name = String(sourceName || 'Folder').trim().slice(0, 80) || 'Folder';
+    let mode = L.storeMode;
+    if (mode === 'server') {
+      let up = false;
+      try { up = await checkServerAvailable(); } catch (e) { up = false; }
+      if (up) {
+        const db = L.db || 'default';
+        if (o.onProgress) o.onProgress({ phase: 'copy', done: 0, total: (entries.files || []).length, bytesDone: 0, bytesTotal: 0 });
+        const lib = await uploadEntriesToServerDb(db, name, entries, o.onProgress);
+        if (L.booted && L.bootedMode === 'server') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+        window.dispatchEvent(new CustomEvent('fc-library-changed'));
+        let summary = null;
+        try { summary = await currentServerSummary(db); } catch (e) { summary = null; }
+        return { mode: 'server', database: (summary && summary.name) || db, summary, library: lib };
+      }
+      if (!window.FileCraftBrowser) throw new Error('Local server is not running and this browser cannot store the library.');
+      mode = 'browser';
+    }
+    if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
+    if (o.onProgress) o.onProgress({ phase: 'saving', done: 0, total: (entries.files || []).length });
+    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
+    const curSlug = (dbOut.current && dbOut.current.slug) || L.db || '';
+    const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug);
+    if (o.onProgress) o.onProgress({ phase: 'done', done: (entries.files || []).length, total: (entries.files || []).length });
+    if (L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
+    const summary = await currentDbSummary();
+    return { mode: 'browser', database: (summary && summary.name) || (dbOut.current && dbOut.current.name) || '', summary, library: lib };
+  }
+  async function addFolderHandleToCurrentDb(handle, opts) {
+    const o = opts || {};
+    if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
+    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
+    const curSlug = (dbOut.current && dbOut.current.slug) || L.db || '';
+    if (o.onProgress) o.onProgress({ phase: 'saving', done: 0, total: 0 });
+    const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, curSlug);
+    if (o.onProgress) o.onProgress({ phase: 'done', done: lib.fileCount || 0, total: lib.fileCount || 0 });
+    if (L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
+    const summary = await currentDbSummary();
+    return { mode: 'browser', database: (summary && summary.name) || (dbOut.current && dbOut.current.name) || '', summary, library: lib };
+  }
+
   /* ---------- open and close the page ---------- */
   function showExports(on) {
     $('fc-lib-export').hidden = !on;
     $('fc-lib-export-csv').hidden = !on;
   }
   function dbInfo(slug) { return L.dbs.find((d) => d.slug === slug) || null; }
+  function currentDbName() {
+    const cur = dbInfo(L.db);
+    if (cur && cur.name) return cur.name;
+    if (L.health && L.health.database && L.health.database.slug === L.db && L.health.database.name) return L.health.database.name;
+    return '';
+  }
   function dbNoteText() {
     const n = L.dbNote;
     if (!n || n.slug === L.db) return '';
@@ -2173,6 +2312,16 @@
     if (hint) hint.textContent = cur ? (isBrowser
       ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Adding a folder saves its files here. ' + (note || 'New database starts empty; earlier databases keep their files.'))
       : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path + (note ? ' ' + note : ''))) : '';
+    const addH3 = $('fc-lib-add-h3');
+    if (addH3) addH3.textContent = cur ? 'Add a source to "' + cur.name + '"' : 'Add a source';
+    const drop = $('fc-lib-dropzone');
+    if (drop && cur) drop.innerHTML = isBrowser
+      ? 'Drop a folder here to save it into database "' + esc(cur.name) + '".<br>Add folder saves a database file inside it.'
+      : 'Drop a folder here to copy it into database "' + esc(cur.name) + '".<br>The folder tree stays the same.';
+    const bh = $('fc-lib-browser-hint');
+    if (bh && isBrowser && window.FileCraftBrowser) bh.textContent = cur
+      ? ('Saves into database "' + cur.name + '" in this browser (' + window.FileCraftBrowser.tag() + '). ' + (window.showDirectoryPicker ? 'Pick a folder to make a database file inside it.' : 'Drop or choose a folder to index it for this session.'))
+      : '';
     updateSelBar();
   }
   async function loadDatabases() {
@@ -2183,6 +2332,7 @@
       rememberDb(def ? def.slug : (L.storeMode === 'browser' ? '' : 'default'));
     }
     renderDatabases();
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
   }
   async function refreshAfterDbChange() {
     L.health = await api('/api/health');
@@ -2323,6 +2473,8 @@
       : 'Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.';
     const drop = $('fc-lib-dropzone');
     if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder saves a database file inside it.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
+    const pickBtn = document.querySelector('[data-action="lib-pick-folder"]');
+    if (pickBtn) pickBtn.hidden = browser;
     const scan = $('fc-lib-scan'); if (scan) scan.textContent = browser ? 'Add folder' : 'Scan folder';
     const bh = $('fc-lib-browser-hint');
     if (bh && window.FileCraftBrowser) bh.textContent = browser ? ('This browser: ' + window.FileCraftBrowser.tag() + (window.showDirectoryPicker ? '. Pick a folder to make a database file inside it.' : '. This browser cannot pick a folder for writing. Drop or choose a folder to index it for this session.')) : '';
@@ -2356,7 +2508,7 @@
       try {
         const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, dbSlug());
         err.textContent = '';
-        toast('Added "' + lib.name + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
+        toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
         L.activeId = lib.id; L.needLoad = false;
         await refreshLibraries();
         await selectLibrary(lib.id);
@@ -2378,7 +2530,7 @@
       const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, dbSlug());
       if ($('fc-lib-name')) $('fc-lib-name').value = '';
       err.textContent = '';
-      toast('Added "' + lib.name + '" to this browser database (' + lib.fileCount + ' files).' + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
+      toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '" (' + lib.fileCount + ' files).' + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
       L.activeId = lib.id; L.needLoad = false;
       await refreshLibraries();
       await selectLibrary(lib.id);
@@ -2824,5 +2976,5 @@
   else initCatalog();
 
   // Small hook for tests and debugging.
-  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary };
+  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb };
 })();

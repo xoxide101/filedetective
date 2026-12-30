@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 37;
+  const BUILD = 38;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -48,6 +48,7 @@
     urls: [],
     busy: false,
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
+    lib: null, dbAdding: null,
     types: { q: '', state: 'all', group: 'all' },
   };
 
@@ -432,6 +433,14 @@
       (fileRec.file ? '<div class="fc-fold-acts"><button class="btn sm" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '" data-index="' + index + '">Inspect</button></div>' : '') +
     '</div>';
   }
+  function dbAddCaseBtnHTML(folderEntry, node) {
+    const lib = state.lib;
+    if (!lib || !lib.name) return '';
+    const busy = Boolean(state.dbAdding);
+    const where = lib.browser ? 'this browser' : 'the local server';
+    return '<button class="btn sm primary fc-dbadd" type="button" data-action="db-add-case" data-id="' + folderEntry.id + '" data-path="' + esc(node.relPath || '') + '"' + (busy ? ' disabled' : '') +
+      ' title="Save all files in this folder into database &quot;' + esc(lib.name) + '&quot; (' + where + '). Case files stay here for inspection.">Add folder to "' + esc(lib.name) + '"</button>';
+  }
   function folderVerdictHTML(entry, node) {
     return '<span class="fc-chip" style="--k:#8a6d1f">DIR</span>' +
       '<div class="fc-vtext">' +
@@ -439,7 +448,7 @@
       '<p class="fc-vline"><strong>Folder</strong> · ' + esc(node.path) + '</p>' +
       '<p class="fc-say">Press a folder below to go into it, or press a file to inspect it.</p>' +
       '</div>' +
-      '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span></div>';
+      '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + dbAddCaseBtnHTML(entry, node) + '</div>';
   }
   function folderPanelHTML(folderEntry, node) {
     const parts = [];
@@ -1590,6 +1599,141 @@
     }
   }
 
+  /* ---------- library database link ---------- */
+  function dbAddingText() {
+    const p = state.dbAdding;
+    if (!p) return '';
+    if (p.phase === 'reading') return 'Reading folder "' + p.name + '"…' + (p.done ? ' ' + Number(p.done).toLocaleString('en-US') + ' files found' : '');
+    if (p.phase === 'copy' && p.total) return 'Copying "' + p.name + '" into "' + p.dbName + '"… ' + p.done + ' of ' + p.total + ' files';
+    if (p.phase === 'indexing') return 'Indexing "' + p.name + '" in "' + p.dbName + '"…';
+    if (p.total) return 'Adding "' + p.name + '" to "' + p.dbName + '"… ' + p.done + ' of ' + p.total + ' files';
+    return 'Adding "' + p.name + '" to "' + p.dbName + '"…';
+  }
+  function renderDbBar() {
+    const bar = $('fc-libbar');
+    if (!bar) return;
+    const lib = state.lib;
+    if (!lib || !lib.name) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const txt = $('fc-libbar-text');
+    if (txt) {
+      if (state.dbAdding) txt.innerHTML = '<b>' + esc(dbAddingText()) + '</b>';
+      else txt.innerHTML = '<b>Library database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + Number(lib.files || 0).toLocaleString('en-US') + ' files · ' + Hash.size(lib.bytes || 0) + ' · Case files are not saved here until you add them.';
+    }
+    const add = $('fc-db-add-folder');
+    if (add) add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
+  }
+  async function refreshDbBar() {
+    if (document.body.classList.contains('lib-mode')) return;
+    if (state.dbAdding) { renderDbBar(); return; }
+    if (!window.FileCraftCatalog || typeof window.FileCraftCatalog.dbSummary !== 'function') { renderDbBar(); return; }
+    try {
+      const prev = state.lib;
+      const sum = await window.FileCraftCatalog.dbSummary();
+      if (state.dbAdding) return;
+      state.lib = sum || null;
+      renderDbBar();
+      const changed = !prev || !sum || prev.name !== sum.name || prev.browser !== sum.browser;
+      const a = activeEntry();
+      if (changed && a && a.type === 'folder') renderMain();
+    } catch (e) { renderDbBar(); }
+  }
+  async function collectNodeEntries(node, prefix, out) {
+    await loadFolderNode(node);
+    if (node.error) { out.errors.push(node.error); return; }
+    for (const d of node.dirs) {
+      const rel = prefix ? prefix + '/' + d.name : d.name;
+      out.dirs.push(rel);
+      await collectNodeEntries(d, rel, out);
+    }
+    for (const f of node.files) {
+      if (!f.file) continue;
+      const rel = prefix ? prefix + '/' + f.name : f.name;
+      out.files.push({ file: f.file, rel });
+      if (state.dbAdding && out.files.length % 25 === 0) { state.dbAdding.done = out.files.length; renderDbBar(); }
+    }
+  }
+  async function runDbAdd(displayName, entries, handle) {
+    const cat = window.FileCraftCatalog;
+    if (!cat) { toast('The File library is not available.'); return; }
+    const target = state.lib || {};
+    state.dbAdding = { name: displayName || 'Folder', dbName: target.name || 'the database', done: 0, total: entries && entries.files ? entries.files.length : 0, phase: 'saving' };
+    renderDbBar();
+    if (activeEntry() && activeEntry().type === 'folder') renderMain();
+    const opts = {
+      onProgress: (p) => {
+        if (!state.dbAdding || !p) return;
+        if (p.phase) state.dbAdding.phase = p.phase;
+        if (p.total) state.dbAdding.total = p.total;
+        if (p.done != null) state.dbAdding.done = p.done;
+        renderDbBar();
+      },
+    };
+    let result;
+    try {
+      result = handle ? await cat.addFolderHandleToCurrentDb(handle, opts) : await cat.addFolderToCurrentDb(displayName, entries, opts);
+    } catch (e) {
+      state.dbAdding = null;
+      renderDbBar();
+      const a = activeEntry();
+      if (a && a.type === 'folder') renderMain();
+      toast('Could not add the folder to the database: ' + ((e && e.message) || e));
+      return;
+    }
+    state.dbAdding = null;
+    if (result && result.summary) state.lib = result.summary;
+    renderDbBar();
+    const cur = activeEntry();
+    if (cur && cur.type === 'folder') renderMain();
+    const lib = result && result.library;
+    if (lib) {
+      const s = result.summary || {};
+      const n = Number(lib.fileCount || 0);
+      toast('Added "' + lib.name + '" to database "' + (s.name || result.database || 'the database') + '" (' + n.toLocaleString('en-US') + (n === 1 ? ' file' : ' files') + '). Open the File library to search it.');
+    }
+  }
+  async function addCaseFolderToDb(entryId, relPath) {
+    if (state.dbAdding) { toast('Wait for the folder add to finish.'); return; }
+    const folderEntry = state.entries.find((e) => e.id === entryId && e.type === 'folder');
+    if (!folderEntry) return;
+    const node = findFolderNode(folderEntry.node, relPath || '') || folderEntry.node;
+    const name = node.name || folderEntry.name;
+    state.dbAdding = { name, dbName: (state.lib && state.lib.name) || 'the database', done: 0, total: 0, phase: 'reading' };
+    renderDbBar();
+    if (activeEntry() && activeEntry().type === 'folder') renderMain();
+    const entries = { files: [], dirs: [], errors: [] };
+    try { await collectNodeEntries(node, '', entries); }
+    catch (e) {
+      state.dbAdding = null; renderDbBar();
+      const a = activeEntry(); if (a && a.type === 'folder') renderMain();
+      toast('Could not read the folder: ' + ((e && e.message) || e));
+      return;
+    }
+    const skipped = entries.errors.length;
+    if (!entries.files.length && !entries.dirs.length) {
+      state.dbAdding = null; renderDbBar();
+      const a = activeEntry(); if (a && a.type === 'folder') renderMain();
+      toast(skipped ? 'Could not read files in that folder.' : 'That folder has no files to add.');
+      return;
+    }
+    await runDbAdd(name, entries, null);
+    if (skipped) toast('Added the files that could be read. ' + skipped + ' folder' + (skipped === 1 ? '' : 's') + ' could not be read.');
+  }
+  async function addFolderToDbFromPicker() {
+    if (state.dbAdding) { toast('Wait for the folder add to finish.'); return; }
+    if (!window.FileCraftCatalog) { toast('The File library is not available.'); return; }
+    const browserTarget = state.lib && state.lib.browser;
+    if (browserTarget && typeof window.showDirectoryPicker === 'function' && window.FileCraftCatalog.addFolderHandleToCurrentDb) {
+      let handle;
+      try { handle = await window.showDirectoryPicker({ id: 'filecraft-library', mode: 'readwrite' }); }
+      catch (e) { if (e && e.name === 'AbortError') return; toast('Could not open the folder: ' + ((e && e.message) || e)); return; }
+      await runDbAdd((handle && handle.name) || 'Folder', null, handle);
+      return;
+    }
+    const inp = $('fc-db-folder');
+    if (inp) inp.click();
+  }
+
   /* ---------- render ---------- */
   function leaveLibrary() {
     document.body.classList.remove('lib-mode');
@@ -1855,6 +1999,8 @@
     }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
+    if (a === 'db-add-folder') { addFolderToDbFromPicker(); return; }
+    if (a === 'db-add-case') { addCaseFolderToDb(Number(btn.dataset.id), btn.dataset.path || ''); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') {
@@ -1956,10 +2102,33 @@
   function init() {
     const badge = $('fc-build');
     if (badge) badge.textContent = 'Build ' + BUILD;
+    document.querySelectorAll('[data-action="open"]').forEach((b) => { if (!b.title) b.title = 'Open files in Case files to inspect them. Case files are not saved in a database.'; });
+    document.querySelectorAll('[data-action="folder"]').forEach((b) => { if (!b.title) b.title = 'Open a folder in Case files to inspect it. It is not saved in a database until you add it.'; });
     $('fc-file').addEventListener('change', (e) => {
       const files = e.target.files;
       if (files && files.length) addFiles(files);
       e.target.value = '';
+    });
+    const dbFolder = $('fc-db-folder');
+    if (dbFolder) dbFolder.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      const firstParts = String(files[0].webkitRelativePath || '').split('/').filter(Boolean);
+      const rootName = firstParts.length > 1 ? firstParts[0] : (files[0].name || 'Folder');
+      const entries = { files: [], dirs: [] };
+      const dirs = new Set();
+      for (const f of files) {
+        let rel = String(f.webkitRelativePath || f.name);
+        if (firstParts.length > 1 && rel.indexOf(rootName + '/') === 0) rel = rel.slice(rootName.length + 1);
+        if (!rel) continue;
+        entries.files.push({ file: f, rel });
+        let p = rel;
+        while (p.includes('/')) { p = p.slice(0, p.lastIndexOf('/')); dirs.add(p); }
+      }
+      entries.dirs = Array.from(dirs);
+      if (!entries.files.length && !entries.dirs.length) { toast('That folder has no files to add.'); return; }
+      runDbAdd(rootName, entries, null);
     });
     $('fc-folder').addEventListener('change', (e) => {
       const files = e.target.files;
@@ -2048,7 +2217,8 @@
       if (roots.length) addDroppedRoots(roots);
       else if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
     });
-    window.addEventListener('fc-library-close', () => { render(); });
+    window.addEventListener('fc-library-close', () => { render(); refreshDbBar(); });
+    window.addEventListener('fc-library-changed', () => { if (!document.body.classList.contains('lib-mode')) refreshDbBar(); });
     window.addEventListener('fc-open-file', async (e) => {
       const d = (e && e.detail) || {};
       leaveLibrary();
@@ -2059,6 +2229,7 @@
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
     });
     render();
+    refreshDbBar();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
