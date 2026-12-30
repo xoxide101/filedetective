@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 24** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 25** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -361,6 +361,14 @@ tree. The folder opens in the report, its subfolders and files expand in the
 tree, and pressing a file opens it like a file from a dropped folder. The
 folder stays in the browser; nothing is uploaded. 682 extensions are listed
 and 610 are supported.
+
+Build 25 shows archive types FileCraft cannot unpack (RAR, 7z and other
+archives) on the **Preview** tab with a centred archive card: type chip,
+family, name, size and a note that FileCraft cannot unpack it in the browser.
+The file data row sits below. `.brush` and `.brushset` files now show their own
+file type in the tree and the data row, for example
+`BRUSH file · ZIP archive`, instead of only `ZIP archive`. 682 extensions are
+listed and 610 are supported.
 
 ### 2. Inspect it
 
@@ -926,6 +934,16 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   Screenshots `shots/filecraft-36-build24-folder-picker-1280.png`,
   `shots/filecraft-36-build24-open-file-preview-1280.png` and
   `shots/filecraft-36-build24-empty-600.png` (viewed).
+
+- Build 25 (archive cards and brush type labels): made `photos.rar` (RAR v4
+  bytes), `backup.7z` (7z bytes) and `watercolor.brushset` (ZIP with a
+  1400 × 900 PNG) opened on Preview by default. RAR and 7z showed centred
+  archive cards (`RAR archive`, `7-Zip archive`) with the data row below
+  (RAR card 210 tall, data 362–420); the header was hidden. The `.brushset`
+  row showed `BRUSH` and `BRUSHSET file · ZIP archive`, a 754 × 485 picture
+  and the data row below (663–740). No page errors, no sideways scroll at
+  1280. Screenshots `shots/filecraft-37-build25-rar-1280.png` and
+  `shots/filecraft-37-build25-brushset-1280.png` (viewed).
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

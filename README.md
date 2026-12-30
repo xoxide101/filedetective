@@ -172,6 +172,9 @@ list inside the app.
 - Build 24: separate Open file and Open folder buttons in the top bar, start
   card and file tabs. Open folder uses the browser folder picker and adds the
   folder to the Case files tree; pressing a file in it opens the file.
+- Build 25: RAR and 7z open on Preview with a centred archive card and the
+  file data below. `.brush` and `.brushset` show their own file type in the
+  tree and data row, for example `BRUSH file · ZIP archive`.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

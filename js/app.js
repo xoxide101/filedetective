@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 24;
+  const BUILD = 25;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -478,14 +478,28 @@
     }
     return { ext: (t.ext || rawExt).toUpperCase().slice(0, 5), rawExt, kind: t.kind || 'other', family: t.name || ((rawExt || '').toUpperCase() + ' file') };
   }
+  function typeLabelFor(name, verdict) {
+    const v = verdict || {};
+    const raw = Identify.extOf(name || '') || '';
+    const cat = window.FileCraftTypes;
+    const known = !!(cat && cat.byExt && raw && cat.byExt[raw]);
+    const fam = v.family || 'File';
+    if (raw && !known) {
+      const up = raw.toUpperCase();
+      return up + ' file' + (fam && fam !== 'Unknown file' && fam !== up + ' file' ? ' · ' + fam : '');
+    }
+    return fam;
+  }
   function treeFileInfo(fileRec, entry) {
-    const base = catalogInfoForName(fileRec.name || (entry && entry.name) || '');
+    const infoName = fileRec.name || (entry && entry.name) || '';
+    const base = catalogInfoForName(infoName);
     if (entry && entry.verdict) {
       const v = entry.verdict;
       const cat = window.FileCraftTypes;
       const known = cat && cat.byExt && cat.byExt[base.rawExt];
       const chip = !known && base.rawExt ? base.rawExt.toUpperCase().slice(0, 5) : ((v.ext || base.rawExt || '?').toUpperCase().slice(0, 5));
-      return { chip, kind: v.kind || base.kind, family: v.family || base.family, rawExt: base.rawExt, mismatch: Boolean(v.mismatch), entry };
+      const family = !known && base.rawExt ? typeLabelFor(infoName, v) : (v.family || base.family);
+      return { chip, kind: v.kind || base.kind, family, rawExt: base.rawExt, mismatch: Boolean(v.mismatch), entry };
     }
     return { chip: base.ext, kind: base.kind, family: base.family, rawExt: base.rawExt, mismatch: false, entry: entry || null };
   }
@@ -771,6 +785,7 @@
     if (v.kind === 'font') return 'font';
     if (READER_KIND[v.ext]) return 'reader';
     if (Zip.isZip(entry.bytes)) return entry.zip ? 'zip' : 'none';
+    if (v.kind === 'archive') return 'archive';
     if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') return 'text';
     return 'none';
   }
@@ -893,6 +908,10 @@
         '<div class="fc-zipcard"><table class="fc-ztable"><thead><tr><th>File</th><th>Size</th><th>Packed</th><th>Date</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<div class="fc-entry-view" id="fc-entry-view" hidden></div>';
     }
+    if (kind === 'archive') {
+      const fam = (entry.verdict && entry.verdict.family) || 'archive';
+      return '<div class="fc-archive-hero" id="fc-archive-hero">' + archiveKindHTML(entry, 'FileCraft can name this ' + fam + ', but cannot unpack it in the browser.') + '</div>';
+    }
     if (kind === 'media') {
       const isVideo = entry.verdict.kind === 'video';
       const tag = isVideo ? 'video' : 'audio';
@@ -938,7 +957,7 @@
     const loc = folderOf(entry.name) || 'Case files';
     return '<div class="fc-pv-foot">' +
       '<div><span>File</span><b>' + esc(entry.name) + '</b></div>' +
-      '<div><span>Type</span><b>' + esc(v.family || 'File') + '</b></div>' +
+      '<div><span>Type</span><b>' + esc(typeLabelFor(entry.name, v)) + '</b></div>' +
       '<div><span>Size</span><b>' + Hash.size(entry.size) + '</b></div>' +
       '<div><span>Location</span><b>' + esc(loc) + '</b></div>' +
       '<div><span>Modified</span><b>' + esc(fmtDate(entry.mtime)) + '</b></div>' +
@@ -989,7 +1008,7 @@
     const files = z ? z.entries.filter((e) => !e.dir) : [];
     const total = z ? files.reduce((s, e) => s + e.size, 0) : entry.size;
     return '<div class="fc-archive-kind"><span class="fc-chip" style="--k:' + color + '">' + esc(chip.trim()) + '</span>' +
-      '<b>' + esc((entry.verdict && entry.verdict.family) || info.family) + '</b>' +
+      '<b>' + esc(typeLabelFor(entry.name, entry.verdict) || info.family) + '</b>' +
       '<small>' + esc(entry.name) + ' · ' + (z ? files.length + ' files · ' : '') + Hash.size(total) + '</small>' +
       (note ? '<small>' + esc(note) + '</small>' : '') + '</div>';
   }
