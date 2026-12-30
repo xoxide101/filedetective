@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 22** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 23** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -338,6 +338,21 @@ folder joins **Case files** with its folder path. Empty folders show
 `This folder is empty.`. Folders now load one level at a time instead of
 flattening up to 200 files (Build 21), so there is no 200-file limit for
 dropped folders. 682 extensions are listed and 610 are supported.
+
+Build 23 turns **Case files** into a file tree. Folders open and close with a
+twisty, and each file row shows a type chip, name, type, size and location.
+The search box finds by name or path, and the type menu filters folders, PDF,
+images, documents, spreadsheets, presentations, ebooks, comics, archives, text,
+code, audio, video, fonts, messages, data and other. Pressing a previewable
+file opens the **Preview** tab first. In Preview the report header is hidden,
+the preview scales to fit the window, and the file data (file, type, size,
+location, modified) sits below it. PDF pages fit both width and height.
+Images, documents and ebooks fit the window. A ZIP, `.brush`, `.brushset` or
+other ZIP archive shows a large centred preview picture (a picture named
+preview, thumb, thumbnail, cover or brush is used first), with the file data
+below it and the entry list after it. Archive types FileCraft cannot unpack
+(RAR, 7z) show their type and file data. 682 extensions are listed and 610
+are supported.
 
 ### 2. Inspect it
 
@@ -867,6 +882,30 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-34-build22-folder-view-1280.png`,
   `shots/filecraft-34-build22-file-from-folder-1280.png` (viewed) and
   `shots/filecraft-34-build22-folder-view-600.png`.
+
+- Build 23 (file tree, search and type filter, preview fit and archive
+  preview): a synthetic folder drop showed `ansel` > `2026`, `root.txt`,
+  `Contacts` > `ada.vcf`, `Links`, `go` and `loose.txt` as an indented tree;
+  the `Contacts` twisty opened `ada.vcf`, search `notes` returned only
+  `ansel/2026/notes.txt`, and the `Folders` type filter returned the folders.
+  With the sample files, the PNG, PDF and DOCX opened on Preview with the
+  report header hidden and a data row below; at 1280 × 800 the PDF canvas was
+  388 × 502 (bottom 712) with the data row at 733–790, the DOCX reader was 350
+  tall, and the PNG data row sat at 535–592. A made EPUB (`test-book.epub`)
+  opened on Preview and showed `Chapter One` in the reader. A made ZIP named
+  `watercolor-set.brush` (7 entries, 1.6 MB, with a 1600 × 1000 PNG) showed the
+  picture centred at 776 × 485, the data row at 663–720 and the entry table at
+  771; the tree row showed `BRUSH` and `ZIP archive`. No page errors. At
+  600 × 900 no sideways scroll (document width 585), and pressing a file
+  scrolled the preview into view. Screenshots
+  `shots/filecraft-35-build23-tree-1280.png`,
+  `shots/filecraft-35-build23-pdf-1280.png`,
+  `shots/filecraft-35-build23-docx-1280.png`,
+  `shots/filecraft-35-build23-image-1280.png`,
+  `shots/filecraft-35-build23-epub-1280.png`,
+  `shots/filecraft-35-build23-brush-1280.png` (all viewed) and
+  `shots/filecraft-35-build23-pdf-600.png`,
+  `shots/filecraft-35-build23-image-600.png`.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

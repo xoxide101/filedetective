@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=22">
+<link rel="stylesheet" href="./app.css?v=23">
 </head>
 <body>
 
@@ -35,7 +35,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 22</span>
+    <span class="fc-build" id="fc-build">Build 23</span>
   </div>
 </header>
 
@@ -78,10 +78,14 @@
       <span class="fc-side-title">Case files <span id="fc-count" class="fc-dim"></span></span>
       <button class="btn sm" id="fc-clear" data-action="clear">Clear all</button>
     </div>
+    <div class="fc-tree-tools">
+      <input type="search" id="fc-tree-q" placeholder="Search name or path…" aria-label="Search case files" autocomplete="off">
+      <select id="fc-tree-type" aria-label="Filter by file type"><option value="">All types</option></select>
+    </div>
     <ul class="fc-list" id="fc-list"></ul>
     <p class="fc-side-foot">Files stay in this browser. Nothing is uploaded.</p>
   </aside>
-  <section class="fc-main" aria-label="File report">
+  <section class="fc-main" id="fc-main" aria-label="File report">
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
     <nav class="fc-tabs" role="tablist" aria-label="File views">
       <button class="fc-tab on" role="tab" data-action="tab" data-tab="overview" aria-selected="true">Overview</button>
@@ -208,12 +212,12 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=1"></script>
-<script src="./js/types.js?v=22"></script>
-<script src="./js/identify.js?v=22"></script>
-<script src="./js/hash.js?v=22"></script>
-<script src="./js/zip.js?v=22"></script>
-<script src="./js/tables.js?v=22"></script>
-<script src="./js/app.js?v=22"></script>
-<script src="./js/catalog.js?v=22"></script>
+<script src="./js/types.js?v=23"></script>
+<script src="./js/identify.js?v=23"></script>
+<script src="./js/hash.js?v=23"></script>
+<script src="./js/zip.js?v=23"></script>
+<script src="./js/tables.js?v=23"></script>
+<script src="./js/app.js?v=23"></script>
+<script src="./js/catalog.js?v=23"></script>
 </body>
 </html>

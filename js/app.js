@@ -8,8 +8,13 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 22;
+  const BUILD = 23;
   const FOLDER_DEPTH_LIMIT = 20;
+  const TREE_TYPES = [
+    ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
+    ['ebook', 'Ebooks'], ['comic', 'Comics'], ['archive', 'Archives'], ['text', 'Text'], ['code', 'Code'], ['audio', 'Audio'],
+    ['video', 'Video'], ['font', 'Fonts'], ['mail', 'Messages'], ['data', 'Data'], ['other', 'Other'],
+  ];
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,6 +26,7 @@
     if (/^\.[^.]+$/.test(s)) return 'file';
     return s.replace(/\.[^./\\]+$/, '') || 'file';
   }
+  function folderOf(rel) { const r = String(rel || ''); const i = r.lastIndexOf('/'); return i >= 0 ? r.slice(0, i) : ''; }
   const ENC_NAMES = { 'utf-8': 'UTF-8', 'windows-1252': 'Windows-1252', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', iso88591: 'ISO-8859-1' };
   const encName = (e) => ENC_NAMES[e] || e;
 
@@ -40,10 +46,15 @@
     lastConv: {},
     urls: [],
     busy: false,
+    treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
     types: { q: '', state: 'all', group: 'all' },
   };
 
   function activeEntry() { return state.entries.find((e) => e.id === state.active) || null; }
+  function defaultTabFor(entry) {
+    if (!entry || entry.type === 'folder') return 'overview';
+    return viewerKind(entry) === 'none' ? 'overview' : 'preview';
+  }
   function trackUrl(url) { state.urls.push(url); return url; }
 
   /* ---------- toast ---------- */
@@ -84,6 +95,8 @@
       if (firstId === null) firstId = entry.id;
     }
     state.active = firstId;
+    const first = activeEntry();
+    if (first && first.type !== 'folder') state.tab = defaultTabFor(first);
     render();
     const a = activeEntry();
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
@@ -229,39 +242,43 @@
   function makeFolderNode(name, relPath, path, entry, parent, depth) {
     return { name, relPath, path, entry, parent, depth, loaded: false, loading: false, error: '', dirs: [], files: [] };
   }
-  async function loadFolderNode(node) {
-    if (!node || node.loaded || node.loading) return;
-    if (node.depth > FOLDER_DEPTH_LIMIT) { node.error = 'This folder is nested too deep to show.'; node.loaded = true; return; }
+  function loadFolderNode(node) {
+    if (!node || node.loaded) return Promise.resolve();
+    if (node.loading) return node.loadPromise || Promise.resolve();
+    if (node.depth > FOLDER_DEPTH_LIMIT) { node.error = 'This folder is nested too deep to show.'; node.loaded = true; return Promise.resolve(); }
     node.loading = true;
-    try {
-      if (!node.entry || !node.entry.createReader) { node.error = 'This folder cannot be opened.'; return; }
-      const res = await readDirEntries(node.entry.createReader());
-      if (res.error) node.error = res.error;
-      const sorted = res.entries.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' }));
-      const dirs = [];
-      const files = [];
-      for (const ch of sorted) {
-        const rel = node.relPath ? node.relPath + '/' + ch.name : ch.name;
-        const childPath = node.path + '/' + ch.name;
-        if (ch.isDirectory) {
-          dirs.push(makeFolderNode(ch.name, rel, childPath, ch, node, node.depth + 1));
-        } else if (ch.isFile) {
-          try {
-            const file = await entryAsFile(ch);
-            files.push({ type: 'file', name: ch.name, file, size: file.size || 0, mtime: file.lastModified || 0, path: childPath });
-          } catch (e) {
-            files.push({ type: 'file', name: ch.name, file: null, size: 0, mtime: 0, path: childPath, error: 'Could not read this file.' });
+    node.loadPromise = (async () => {
+      try {
+        if (!node.entry || !node.entry.createReader) { node.error = 'This folder cannot be opened.'; return; }
+        const res = await readDirEntries(node.entry.createReader());
+        if (res.error) node.error = res.error;
+        const sorted = res.entries.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' }));
+        const dirs = [];
+        const files = [];
+        for (const ch of sorted) {
+          const rel = node.relPath ? node.relPath + '/' + ch.name : ch.name;
+          const childPath = node.path + '/' + ch.name;
+          if (ch.isDirectory) {
+            dirs.push(makeFolderNode(ch.name, rel, childPath, ch, node, node.depth + 1));
+          } else if (ch.isFile) {
+            try {
+              const file = await entryAsFile(ch);
+              files.push({ type: 'file', name: ch.name, file, size: file.size || 0, mtime: file.lastModified || 0, path: childPath });
+            } catch (e) {
+              files.push({ type: 'file', name: ch.name, file: null, size: 0, mtime: 0, path: childPath, error: 'Could not read this file.' });
+            }
           }
         }
+        node.dirs = dirs;
+        node.files = files;
+      } catch (e) {
+        node.error = (e && e.message) || String(e) || 'Could not read this folder.';
+      } finally {
+        node.loading = false;
+        node.loaded = true;
       }
-      node.dirs = dirs;
-      node.files = files;
-    } catch (e) {
-      node.error = (e && e.message) || String(e) || 'Could not read this folder.';
-    } finally {
-      node.loading = false;
-      node.loaded = true;
-    }
+    })();
+    return node.loadPromise;
   }
   function findFolderNode(root, rel) {
     let node = root;
@@ -313,21 +330,35 @@
       if (firstId === null) firstId = entry.id;
     }
     state.active = firstId;
+    const first = activeEntry();
+    if (first && first.type === 'folder') state.expanded.add(first.id + ':');
+    else if (first) state.tab = defaultTabFor(first);
     render();
     const a = activeEntry();
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
     if (skipped) toast('Skipped ' + skipped + ' item' + (skipped === 1 ? '' : 's') + ' that could not be read.');
   }
+  function expandTreePath(entry, rel) {
+    if (!entry || entry.type !== 'folder') return;
+    state.expanded.add(entry.id + ':');
+    let acc = '';
+    for (const part of String(rel || '').split('/').filter(Boolean)) {
+      acc = acc ? acc + '/' + part : part;
+      state.expanded.add(entry.id + ':' + acc);
+    }
+  }
   async function openFolderFile(folderEntry, node, fileRec) {
     if (!folderEntry || !node || !fileRec) return;
     if (!fileRec.file) { toast(fileRec.error || 'Could not read this file.'); return; }
     const existing = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
-    if (existing) { state.active = existing.id; render(); return; }
+    if (existing) { state.active = existing.id; state.tab = defaultTabFor(existing); render(); return; }
     toast('Opening ' + fileRec.name + '…');
     const entry = await analyzeFile(fileRec.file, fileRec.path);
     entry.sourceFile = fileRec;
+    entry.hidden = true;
     state.entries.push(entry);
     state.active = entry.id;
+    state.tab = defaultTabFor(entry);
     render();
   }
 
@@ -391,32 +422,190 @@
     return parts.join('');
   }
 
-  /* ---------- sidebar ---------- */
+  /* ---------- file tree sidebar ---------- */
+  function catalogInfoForName(name) {
+    const rawExt = Identify.extOf(name) || '';
+    let t = null;
+    const cat = window.FileCraftTypes;
+    if (cat && cat.byExt && rawExt) {
+      t = cat.byExt[rawExt];
+      if (t && t.aliasOf && cat.byExt[t.aliasOf]) t = cat.byExt[t.aliasOf];
+    }
+    if (!t) {
+      const up = rawExt ? rawExt.toUpperCase().slice(0, 5) : '?';
+      return { ext: up, rawExt, kind: 'other', family: rawExt ? up + ' file' : 'Unknown file' };
+    }
+    return { ext: (t.ext || rawExt).toUpperCase().slice(0, 5), rawExt, kind: t.kind || 'other', family: t.name || ((rawExt || '').toUpperCase() + ' file') };
+  }
+  function treeFileInfo(fileRec, entry) {
+    const base = catalogInfoForName(fileRec.name || (entry && entry.name) || '');
+    if (entry && entry.verdict) {
+      const v = entry.verdict;
+      const cat = window.FileCraftTypes;
+      const known = cat && cat.byExt && cat.byExt[base.rawExt];
+      const chip = !known && base.rawExt ? base.rawExt.toUpperCase().slice(0, 5) : ((v.ext || base.rawExt || '?').toUpperCase().slice(0, 5));
+      return { chip, kind: v.kind || base.kind, family: v.family || base.family, rawExt: base.rawExt, mismatch: Boolean(v.mismatch), entry };
+    }
+    return { chip: base.ext, kind: base.kind, family: base.family, rawExt: base.rawExt, mismatch: false, entry: entry || null };
+  }
+  function treeFilterActive() { return !!(state.treeQ || state.treeType); }
+  function treeItemMatches(info, name, path) {
+    const type = state.treeType;
+    if (type) {
+      if (type === 'folder') { if (!info.isFolder) return false; }
+      else if (info.isFolder) return false;
+      else if (type === 'pdf') {
+        if (!(info.rawExt === 'pdf' || (info.entry && info.entry.verdict && info.entry.verdict.ext === 'pdf'))) return false;
+      } else if ((info.kind || 'other') !== type) return false;
+    }
+    const q = state.treeQ.toLowerCase();
+    if (q) return (String(name || '') + ' ' + String(path || '')).toLowerCase().indexOf(q) >= 0;
+    return true;
+  }
+  function treeFolderHTML(entry, node, depth, out) {
+    const key = entry.id + ':' + node.relPath;
+    const open = state.expanded.has(key);
+    const on = entry.id === state.active && entry.type === 'folder' && (entry.openPath || '') === node.relPath;
+    const d = Math.min(depth, 8);
+    const meta = folderMetaText(node) + ' · ' + node.path;
+    out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + '" style="--d:' + d + '">' +
+      '<button class="fc-twisty" type="button" data-action="tree-toggle" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(node.name) + '">' + (open ? '▾' : '▸') + '</button>' +
+      '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
+      '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
+      '<span class="fc-item-text"><span class="fc-item-name">' + esc(node.name) + '</span>' +
+      '<span class="fc-item-meta">' + esc(meta) + '</span></span></button>' +
+      (depth === 0 ? '<button class="fc-item-x" data-action="remove" data-id="' + entry.id + '" title="Remove from the list" aria-label="Remove ' + esc(node.name) + '">×</button>' : '') +
+      '</li>');
+    if (!open) return;
+    if (!node.loaded) { out.push('<li class="fc-tree-note" style="--d:' + Math.min(depth + 1, 8) + '">' + (node.error ? esc(node.error) : 'Reading folder…') + '</li>'); return; }
+    if (node.error) out.push('<li class="fc-tree-note bad" style="--d:' + Math.min(depth + 1, 8) + '">' + esc(node.error) + '</li>');
+    for (const sub of node.dirs) treeFolderHTML(entry, sub, depth + 1, out);
+    for (let i = 0; i < node.files.length; i++) treeFileRowHTML(entry, node, node.files[i], i, depth + 1, out);
+    if (!node.dirs.length && !node.files.length && !node.error) out.push('<li class="fc-tree-note" style="--d:' + Math.min(depth + 1, 8) + '">Empty folder</li>');
+  }
+  function treeFileRowHTML(folderEntry, node, fileRec, index, depth, out) {
+    const opened = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
+    const info = treeFileInfo(fileRec, opened);
+    const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+    const on = opened && opened.id === state.active;
+    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(fileRec.size || 0) + ' · ' + esc(node.path);
+    out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + '" style="--d:' + Math.min(depth, 8) + '">' +
+      '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
+      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(node.relPath) + '" data-index="' + index + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(fileRec.path) + '">' +
+      '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
+      '<span class="fc-item-text"><span class="fc-item-name">' + esc(fileRec.name) + '</span>' +
+      '<span class="fc-item-meta">' + meta + '</span></span></button></li>');
+  }
+  function treeRootFileHTML(e) {
+    const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e);
+    const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+    const on = e.id === state.active;
+    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
+    return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + '" style="--d:0">' +
+      '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
+      '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
+      '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
+      '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
+      '<span class="fc-item-meta">' + meta + '</span></span></button>' +
+      '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button></li>';
+  }
+  function treeFlatRowHTML(item) {
+    if (item.kind === 'folder') {
+      const meta = folderMetaText(item.node) + ' · ' + item.node.path;
+      return '<li class="fc-item fc-item-folder fc-tree-row" style="--d:0">' +
+        '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
+        '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
+        '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
+        '<span class="fc-item-text"><span class="fc-item-name">' + esc(item.node.name) + '</span>' +
+        '<span class="fc-item-meta">' + esc(meta) + '</span></span></button></li>';
+    }
+    if (item.kind === 'rootfile') {
+      const info = item.info, e = item.entry;
+      const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+      const meta = esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
+      return '<li class="fc-item fc-tree-row" style="--d:0">' +
+        '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
+        '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" title="' + esc(e.name) + '">' +
+        '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
+        '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
+        '<span class="fc-item-meta">' + meta + '</span></span></button></li>';
+    }
+    const info = item.info, rec = item.fileRec;
+    const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+    const loc = folderOf(rec.path) || item.folderEntry.name;
+    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(rec.size || 0) + ' · ' + esc(loc);
+    return '<li class="fc-item fc-tree-row" style="--d:0">' +
+      '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
+      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + item.folderEntry.id + '" data-path="' + esc(item.node.relPath) + '" data-index="' + item.index + '" title="' + esc(rec.path) + '">' +
+      '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
+      '<span class="fc-item-text"><span class="fc-item-name">' + esc(rec.name) + '</span>' +
+      '<span class="fc-item-meta">' + meta + '</span></span></button></li>';
+  }
+  function collectTreeMatches(out) {
+    const addFile = (folderEntry, node, fileRec, index) => {
+      const opened = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
+      const info = treeFileInfo(fileRec, opened); info.isFolder = false;
+      if (treeItemMatches(info, fileRec.name, fileRec.path)) out.push({ kind: 'file', folderEntry, node, fileRec, index, info });
+    };
+    const addFolder = (entry, node) => {
+      const info = { isFolder: true, kind: 'folder', family: 'Folder', chip: 'DIR', rawExt: '', entry: null };
+      if (treeItemMatches(info, node.name, node.path)) out.push({ kind: 'folder', entry, node, info });
+      if (!node.loaded) return;
+      for (const d of node.dirs) addFolder(entry, d);
+      for (let i = 0; i < node.files.length; i++) addFile(entry, node, node.files[i], i);
+    };
+    for (const e of state.entries) {
+      if (e.hidden) continue;
+      if (e.type === 'folder') addFolder(e, e.node);
+      else {
+        const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e); info.isFolder = false;
+        if (treeItemMatches(info, e.name, e.name)) out.push({ kind: 'rootfile', entry: e, info });
+      }
+    }
+  }
+  async function loadAllTreeNodes() {
+    const token = ++state.treeToken;
+    if (!treeFilterActive()) { state.treeBusy = false; renderSidebar(); return; }
+    state.treeBusy = true; renderSidebar();
+    const roots = state.entries.filter((e) => !e.hidden && e.type === 'folder');
+    const visit = async (node) => {
+      if (token !== state.treeToken) return;
+      await loadFolderNode(node);
+      if (token !== state.treeToken) return;
+      for (const d of node.dirs) { await visit(d); if (token !== state.treeToken) return; }
+    };
+    for (const e of roots) { await visit(e.node); if (token !== state.treeToken) return; }
+    if (token !== state.treeToken) return;
+    state.treeBusy = false;
+    renderSidebar();
+  }
+  function treeFilterChanged() {
+    state.treeQ = (($('fc-tree-q') && $('fc-tree-q').value) || '').trim();
+    state.treeType = ($('fc-tree-type') && $('fc-tree-type').value) || '';
+    if (treeFilterActive()) loadAllTreeNodes();
+    else { state.treeToken++; state.treeBusy = false; renderSidebar(); }
+  }
   function renderSidebar() {
     const list = $('fc-list');
-    $('fc-count').textContent = state.entries.length ? '(' + state.entries.length + ')' : '';
-    $('fc-clear').disabled = !state.entries.length;
-    list.innerHTML = state.entries.map((e) => {
-      const on = e.id === state.active;
-      const remove = '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button>';
-      if (e.type === 'folder') {
-        const node = findFolderNode(e.node, e.openPath) || e.node;
-        return '<li class="fc-item fc-item-folder' + (on ? ' on' : '') + '">' +
-          '<button class="fc-item-main" data-action="folder-open" data-id="' + e.id + '" data-path=""' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.node.path) + '">' +
-          '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
-          '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
-          '<span class="fc-item-meta">' + esc(folderMetaText(node)) + '</span></span>' +
-          '</button>' + remove + '</li>';
-      }
-      const v = e.verdict || Identify.identify(new Uint8Array(0), e.name);
-      const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
-      return '<li class="fc-item' + (on ? ' on' : '') + '">' +
-        '<button class="fc-item-main" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
-        '<span class="fc-chip sm" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
-        '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
-        '<span class="fc-item-meta">' + (v.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(v.family) + ' · ' + Hash.size(e.size) + '</span></span>' +
-        '</button>' + remove + '</li>';
-    }).join('');
+    if (!list) return;
+    const roots = state.entries.filter((e) => !e.hidden);
+    $('fc-count').textContent = roots.length ? '(' + roots.length + ')' : '';
+    $('fc-clear').disabled = !roots.length;
+    if (!roots.length) { list.innerHTML = ''; return; }
+    if (treeFilterActive()) {
+      if (state.treeBusy) { list.innerHTML = '<li class="fc-tree-note">Reading folder names…</li>'; return; }
+      const matches = [];
+      collectTreeMatches(matches);
+      if (!matches.length) { list.innerHTML = '<li class="fc-tree-note">No files match this search or type.</li>'; return; }
+      list.innerHTML = matches.slice(0, 300).map(treeFlatRowHTML).join('') + (matches.length > 300 ? '<li class="fc-tree-note">Showing the first 300 matches.</li>' : '');
+      return;
+    }
+    const out = [];
+    for (const e of roots) {
+      if (e.type === 'folder') treeFolderHTML(e, e.node, 0, out);
+      else out.push(treeRootFileHTML(e));
+    }
+    list.innerHTML = out.join('');
   }
 
   /* ---------- overview ---------- */
@@ -657,7 +846,9 @@
           '<td>' + (e.dir ? '' : e.encrypted ? '<span class="fc-pill bad">locked</span>' : '<button class="btn sm" data-action="zip-save" data-i="' + e.i + '">Save</button>') + '</td>' +
           '</tr>';
       }).join('');
-      return '<div class="fc-pv-bar"><span class="fc-dim">' + z.entries.length + ' entries · press a file to look inside, or Save to keep it.</span></div>' +
+      return '<div class="fc-archive-hero" id="fc-archive-hero"><span class="fc-dim" id="fc-archive-note">Looking for a preview picture inside…</span></div>' +
+        previewFooterHTML(entry) +
+        '<div class="fc-pv-bar"><span class="fc-dim">' + z.entries.length + ' entries · press a file to look inside, or Save to keep it.</span></div>' +
         '<div class="fc-zipcard"><table class="fc-ztable"><thead><tr><th>File</th><th>Size</th><th>Packed</th><th>Date</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<div class="fc-entry-view" id="fc-entry-view" hidden></div>';
     }
@@ -701,6 +892,17 @@
     }
     return '<div class="fc-card fc-msg"><strong>No picture view for this type.</strong> FileCraft still names it, fingerprints it and reads its bytes. Here are the first 512 bytes; the <em>Hex &amp; text</em> tab has all of them.<pre class="fc-hex" style="margin-top:12px">' + hx + '</pre></div>';
   }
+  function previewFooterHTML(entry) {
+    const v = entry.verdict || {};
+    const loc = folderOf(entry.name) || 'Case files';
+    return '<div class="fc-pv-foot">' +
+      '<div><span>File</span><b>' + esc(entry.name) + '</b></div>' +
+      '<div><span>Type</span><b>' + esc(v.family || 'File') + '</b></div>' +
+      '<div><span>Size</span><b>' + Hash.size(entry.size) + '</b></div>' +
+      '<div><span>Location</span><b>' + esc(loc) + '</b></div>' +
+      '<div><span>Modified</span><b>' + esc(fmtDate(entry.mtime)) + '</b></div>' +
+    '</div>';
+  }
   /* Safe, styled copy of an HTML page: styles stay, active content goes. */
   function safePageHTML(text) {
     const doc = new DOMParser().parseFromString(String(text || ''), 'text/html');
@@ -738,11 +940,47 @@
   }
 
   /* ---------- preview mounts ---------- */
+  function archiveKindHTML(entry, note) {
+    const info = catalogInfoForName(entry.name || '');
+    const color = (Identify.KINDS[(entry.verdict && entry.verdict.kind) || info.kind] || Identify.KINDS.other).color;
+    const chip = info.ext || '? ';
+    const z = entry.zip;
+    const files = z ? z.entries.filter((e) => !e.dir) : [];
+    const total = z ? files.reduce((s, e) => s + e.size, 0) : entry.size;
+    return '<div class="fc-archive-kind"><span class="fc-chip" style="--k:' + color + '">' + esc(chip.trim()) + '</span>' +
+      '<b>' + esc((entry.verdict && entry.verdict.family) || info.family) + '</b>' +
+      '<small>' + esc(entry.name) + ' · ' + (z ? files.length + ' files · ' : '') + Hash.size(total) + '</small>' +
+      (note ? '<small>' + esc(note) + '</small>' : '') + '</div>';
+  }
+  async function mountArchivePreview(entry, token) {
+    const hero = $('fc-archive-hero');
+    if (!hero) return;
+    const z = entry.zip;
+    if (!z) { hero.innerHTML = archiveKindHTML(entry, 'This archive could not be read.'); return; }
+    const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
+    const imgs = z.entries.filter((e) => !e.dir && !e.encrypted && IMG_RE.test(e.name) && e.size > 0 && e.size <= 25 * 1024 * 1024);
+    if (!imgs.length) { hero.innerHTML = archiveKindHTML(entry, 'No preview picture inside.'); return; }
+    imgs.sort((a, b) => b.size - a.size);
+    const named = imgs.find((e) => /(^|[\\/])(preview|thumb|thumbnail|cover|brush)[^\\/]*\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(e.name));
+    const pick = named || imgs[0];
+    try {
+      const data = await Zip.extract(entry.bytes, pick, 25 * 1024 * 1024);
+      if (token !== state.renderToken) return;
+      const v = Identify.identify(data, pick.name);
+      const mime = v.mime || 'application/octet-stream';
+      if (!BROWSER_IMAGE.includes(v.ext)) { hero.innerHTML = archiveKindHTML(entry, 'The picture inside is a type this browser cannot draw.'); return; }
+      const url = trackUrl(URL.createObjectURL(new Blob([data], { type: mime })));
+      hero.innerHTML = '<img class="fc-archive-img" alt="Preview from ' + esc(entry.name) + ': ' + esc(pick.name) + '" src="' + esc(url) + '">';
+    } catch (e) {
+      if (token !== state.renderToken) return;
+      hero.innerHTML = archiveKindHTML(entry, 'Could not read the preview picture: ' + ((e && e.message) || String(e)));
+    }
+  }
   async function mountPreview(entry, token) {
     const kind = viewerKind(entry);
     if (kind === 'image') return mountImage(entry, token);
     if (kind === 'pdf') return mountPdf(entry, token);
-    if (kind === 'zip') return;
+    if (kind === 'zip') return mountArchivePreview(entry, token);
     if (kind === 'media') return mountMedia(entry, token);
     if (kind === 'font') return mountFont(entry, token);
     if (kind === 'reader') return mountReader(entry, token);
@@ -977,10 +1215,19 @@
     if (rec.page > rec.doc.numPages) rec.page = rec.doc.numPages;
     if (note) note.textContent = 'Page ' + rec.page + ' of ' + rec.doc.numPages;
     try {
-      const wrapW = Math.max(200, (body.clientWidth || 720) - 8);
+      body.classList.add('fc-pdf');
+      const wrapW = Math.max(200, (body.clientWidth || 720) - 24);
+      let top = Math.max(0, body.getBoundingClientRect().top);
+      const mobile = window.innerWidth <= 920;
+      if (mobile) {
+        const main = document.querySelector('.fc-main');
+        const mainTop = main ? main.getBoundingClientRect().top : 0;
+        top = 154 + Math.max(0, top - mainTop);
+      }
+      const availH = Math.max(180, window.innerHeight - top - (mobile ? 170 : 100));
       const probe = await rec.doc.getPage(rec.page);
       const base = probe.getViewport({ scale: 1 });
-      const scale = Math.max(0.25, Math.min(2.5, wrapW / base.width));
+      const scale = Math.max(0.2, Math.min(2.5, Math.min(wrapW / base.width, availH / base.height)));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const { canvas } = await pdfRenderPage(rec, rec.page, scale, dpr);
       if (token !== state.renderToken) return;
@@ -1302,8 +1549,10 @@
     if (!entry) return;
     const token = ++state.renderToken;
     const tabs = document.querySelector('.fc-tabs');
+    const mainEl = document.querySelector('.fc-main');
     if (entry.type === 'folder') {
       if (tabs) tabs.hidden = true;
+      if (mainEl) mainEl.classList.remove('preview-on');
       const node = findFolderNode(entry.node, entry.openPath) || entry.node;
       $('fc-verdict').innerHTML = folderVerdictHTML(entry, node);
       const panel = $('fc-panel');
@@ -1319,6 +1568,8 @@
       return;
     }
     if (tabs) tabs.hidden = false;
+    const previewOn = state.tab === 'preview';
+    if (mainEl) mainEl.classList.toggle('preview-on', previewOn);
     $('fc-verdict').innerHTML = verdictHTML(entry);
     document.querySelectorAll('.fc-tab').forEach((b) => {
       const on = b.dataset.tab === state.tab;
@@ -1330,7 +1581,17 @@
     if (state.tab === 'overview') panel.innerHTML = overviewHTML(entry);
     else if (state.tab === 'convert') panel.innerHTML = convertHTML(entry);
     else if (state.tab === 'hex') panel.innerHTML = hexHTML(entry);
-    else { panel.innerHTML = previewShellHTML(entry); mountPreview(entry, token); }
+    else {
+      panel.innerHTML = previewShellHTML(entry) + (viewerKind(entry) === 'zip' ? '' : previewFooterHTML(entry));
+      const scrollPreview = () => {
+        if (window.innerWidth > 920) return;
+        const m = document.querySelector('.fc-main');
+        if (m && m.scrollIntoView) m.scrollIntoView({ block: 'start' });
+      };
+      if (window.innerWidth <= 920) scrollPreview();
+      else if (window.scrollY) window.scrollTo(0, 0);
+      Promise.resolve(mountPreview(entry, token)).then(() => { if (token === state.renderToken) scrollPreview(); });
+    }
     panel.scrollTop = 0;
   }
 
@@ -1413,17 +1674,38 @@
     state.urls = [];
     state.entries = [];
     state.active = null;
+    state.tab = 'overview';
+    state.expanded = new Set();
+    state.treeQ = ''; state.treeType = ''; state.treeBusy = false; state.treeToken++;
+    if ($('fc-tree-q')) $('fc-tree-q').value = '';
+    if ($('fc-tree-type')) $('fc-tree-type').value = '';
+    const mainEl = document.querySelector('.fc-main');
+    if (mainEl) mainEl.classList.remove('preview-on');
     state.docs.clear();
     state.lastConv = {};
     render();
   }
   function removeEntry(id) {
-    const i = state.entries.findIndex((e) => e.id === id);
-    if (i < 0) return;
-    const rec = state.pdf.get(id);
-    if (rec) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } state.pdf.delete(id); }
-    state.entries.splice(i, 1);
-    if (state.active === id) state.active = state.entries.length ? state.entries[Math.min(i, state.entries.length - 1)].id : null;
+    const target = state.entries.find((e) => e.id === id);
+    if (!target) return;
+    const removeIds = new Set([id]);
+    if (target.type === 'folder') {
+      const prefix = target.node.path + '/';
+      for (const e of state.entries) if (e.hidden && e.sourceFile && e.sourceFile.path && e.sourceFile.path.indexOf(prefix) === 0) removeIds.add(e.id);
+    }
+    for (const rid of removeIds) {
+      const rec = state.pdf.get(rid);
+      if (rec) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } state.pdf.delete(rid); }
+    }
+    const wasActive = removeIds.has(state.active);
+    state.entries = state.entries.filter((e) => !removeIds.has(e.id));
+    for (const key of [...state.expanded]) if (key.indexOf(id + ':') === 0) state.expanded.delete(key);
+    if (wasActive) {
+      const first = state.entries.find((e) => !e.hidden);
+      state.active = first ? first.id : null;
+      const ae = activeEntry();
+      if (ae && ae.type !== 'folder') state.tab = defaultTabFor(ae);
+    }
     render();
   }
   /* ---------- extension list ---------- */
@@ -1510,12 +1792,33 @@
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
-    if (a === 'select') { state.active = Number(btn.dataset.id); render(); return; }
+    if (a === 'select') {
+      state.active = Number(btn.dataset.id);
+      const sel = activeEntry();
+      if (sel && sel.type !== 'folder') state.tab = defaultTabFor(sel);
+      render();
+      return;
+    }
+    if (a === 'tree-toggle') {
+      const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
+      if (!folderEntry) return;
+      const node = findFolderNode(folderEntry.node, btn.dataset.path || '');
+      if (!node) return;
+      const key = folderEntry.id + ':' + node.relPath;
+      if (state.expanded.has(key)) state.expanded.delete(key);
+      else {
+        state.expanded.add(key);
+        if (!node.loaded) loadFolderNode(node).then(() => renderSidebar());
+      }
+      renderSidebar();
+      return;
+    }
     if (a === 'folder-open' || a === 'folder-crumb') {
       const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
       if (!folderEntry) return;
       folderEntry.openPath = btn.dataset.path || '';
       state.active = folderEntry.id;
+      expandTreePath(folderEntry, folderEntry.openPath);
       render();
       return;
     }
@@ -1524,7 +1827,7 @@
       if (!folderEntry) return;
       const node = findFolderNode(folderEntry.node, btn.dataset.path || '');
       const fileRec = node && node.files ? node.files[Number(btn.dataset.index)] : null;
-      if (fileRec) openFolderFile(folderEntry, node, fileRec);
+      if (fileRec) { expandTreePath(folderEntry, node.relPath); openFolderFile(folderEntry, node, fileRec); }
       return;
     }
     if (a === 'remove') { removeEntry(Number(btn.dataset.id)); return; }
@@ -1611,6 +1914,30 @@
       empty.addEventListener('click', (e) => { if (!e.target.closest('button')) $('fc-file').click(); });
       empty.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fc-file').click(); } });
     }
+    // file tree search and type filter
+    const treeSel = $('fc-tree-type');
+    if (treeSel && treeSel.options.length <= 1) {
+      for (const [value, label] of TREE_TYPES) {
+        const o = document.createElement('option'); o.value = value; o.textContent = label; treeSel.appendChild(o);
+      }
+    }
+    if (treeSel) treeSel.addEventListener('change', treeFilterChanged);
+    const treeQ = $('fc-tree-q');
+    if (treeQ) {
+      let treeTimer = 0;
+      treeQ.addEventListener('input', () => { clearTimeout(treeTimer); treeTimer = setTimeout(treeFilterChanged, 140); });
+    }
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      if (state.tab !== 'preview') return;
+      const cur = activeEntry();
+      if (!cur || cur.type === 'folder') return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        const now = activeEntry();
+        if (now && now.id === cur.id && state.tab === 'preview') renderMain();
+      }, 180);
+    });
     // extension list
     const typesBadge = $('fc-types-count');
     if (Types && typesBadge) typesBadge.textContent = String(Types.counts().total);

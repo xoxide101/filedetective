@@ -162,6 +162,13 @@ list inside the app.
   folder, a nested folder, a breadcrumb and a file all worked; the file opened
   in the inspector with its folder path and joined the case list; the empty
   folder showed `This folder is empty.`. No sideways scroll at 600 × 900.
+- Build 23: Case files is a file tree with folder twisties, type chips, name,
+  type, size and location; search and a type menu filter the tree. Previewable
+  files open on Preview with the report header hidden, PDF pages scaled to fit
+  width and height, documents and ebooks fit to the window, and the file data
+  below the preview. A made ZIP named `watercolor-set.brush` showed its PNG
+  preview centred with the data below; a made EPUB opened in the reader. No
+  sideways scroll at 600 × 900.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
