@@ -85,22 +85,33 @@
     return { slug, name, createdAt: Date.now(), updatedAt: Date.now(), tag: TAG, libraries: [], files: [], folders: [], pulls: {}, snapshots: [], nextId: 1 };
   }
   function nextId(db) { return db.nextId++; }
+  const tempName = () => 'Temp — this browser (' + TAG + ')';
   function dbOut(db, def) {
-    return { slug: db.slug, name: db.name, path: 'Saved in this browser', browser: true, isDefault: db.slug === def };
+    const files = Array.isArray(db.files) ? db.files : [];
+    return {
+      slug: db.slug, name: db.name, path: 'Saved in this browser', browser: true, isDefault: db.slug === def, temp: db.slug === def,
+      sources: (db.libraries || []).length, files: files.length, bytes: files.reduce((s, f) => s + (Number(f.size) || 0), 0),
+    };
   }
   async function ensureDefaultDb() {
     let dbs = await allDbs();
     let def = lsGet(DEFAULT_KEY, '');
     if (!dbs.length) {
-      const rec = newDbRecord('browser-' + TAG.toLowerCase(), 'My browser (' + TAG + ')');
+      const rec = newDbRecord('browser-' + TAG.toLowerCase(), tempName());
       await putDb(rec);
       dbs = [rec];
       def = rec.slug;
       lsSet(DEFAULT_KEY, def);
     }
     if (!def || !dbs.some((d) => d.slug === def)) {
-      def = dbs[0].slug;
+      const own = dbs.find((d) => d.slug === 'browser-' + TAG.toLowerCase());
+      def = (own || dbs[0]).slug;
       lsSet(DEFAULT_KEY, def);
+    }
+    const defRec = dbs.find((d) => d.slug === def);
+    if (defRec && /^My browser \([A-Za-z0-9-]+\)$/.test(String(defRec.name || ''))) {
+      defRec.name = tempName();
+      await putDb(defRec);
     }
     return { dbs, def };
   }
@@ -119,7 +130,7 @@
   function listDatabaseOut(dbs, def) {
     return dbs.map((d) => dbOut(d, def)).sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
   }
-  function currentOut(db) { return { slug: db.slug, name: db.name }; }
+  function currentOut(db, def) { return { slug: db.slug, name: db.name, temp: Boolean(def && db.slug === def) }; }
 
   /* ---------- file scanning ---------- */
   async function readFileInfo(file, relPath) {
@@ -1043,7 +1054,7 @@
     if (p === '/api/databases') {
       if (method === 'GET') {
         const { db, dbs, def } = await resolveDb(dbSlug);
-        return { current: currentOut(db), databases: listDatabaseOut(dbs, def) };
+        return { current: currentOut(db, def), databases: listDatabaseOut(dbs, def) };
       }
       if (method === 'POST') {
         const name = String(body.name == null ? '' : body.name).trim();
@@ -1059,7 +1070,7 @@
         const rec = newDbRecord(slug, name);
         await putDb(rec);
         const all = await allDbs();
-        return { database: { slug, name, path: 'Saved in this browser' }, current: currentOut(rec), databases: listDatabaseOut(all, def) };
+        return { database: { slug, name, path: 'Saved in this browser' }, current: currentOut(rec, def), databases: listDatabaseOut(all, def) };
       }
       throw err(405, 'Method not allowed.');
     }
@@ -1079,7 +1090,7 @@
         target.name = name;
         await putDb(target);
         const all = await allDbs();
-        return { ok: true, database: { slug, name, path: 'Saved in this browser' }, current: currentOut(db), databases: listDatabaseOut(all, def) };
+        return { ok: true, database: { slug, name, path: 'Saved in this browser' }, current: currentOut(db, def), databases: listDatabaseOut(all, def) };
       }
       if (method === 'DELETE') {
         if (slug === def) throw err(400, 'The Master DB cannot be removed. Set another database as the master first.');
@@ -1089,7 +1100,7 @@
         for (const key of Array.from(handles.keys())) if (key.indexOf(slug + ':') === 0) { handles.delete(key); try { await deleteHandleRec(key); } catch (e) { /* ignore */ } }
         for (const key of Array.from(memoryFiles.keys())) if (key.indexOf(slug + ':') === 0) memoryFiles.delete(key);
         const all = await allDbs();
-        return { ok: true, removed: target.name, current: currentOut(db), databases: listDatabaseOut(all, def), switched: db.slug === slug };
+        return { ok: true, removed: target.name, current: currentOut(db, def), databases: listDatabaseOut(all, def), switched: db.slug === slug };
       }
       throw err(405, 'Method not allowed.');
     }
@@ -1131,7 +1142,7 @@
       }
       await putDb(target);
       const { dbs, def } = await ensureDefaultDb();
-      return { ok: true, from: currentOut(db), to: { slug: target.slug, name: target.name }, results, totalFiles: results.reduce((s, r) => s + r.files, 0), databases: listDatabaseOut(dbs, def) };
+      return { ok: true, from: currentOut(db, def), to: { slug: target.slug, name: target.name }, results, totalFiles: results.reduce((s, r) => s + r.files, 0), databases: listDatabaseOut(dbs, def) };
     }
 
     if (p === '/api/analysis' && method === 'GET') {
@@ -1248,10 +1259,63 @@
     catch (e) { if (e && typeof e.status !== 'number') e.status = 500; throw e; }
   }
 
+  /* ---------- temp store: loaded case files kept in this browser ---------- */
+  const TEMP_IDB = 'filecraft-temp';
+  const TEMP_STORE = 'items';
+  let tempIdbPromise = null;
+  function tempIdb() {
+    if (!tempIdbPromise) {
+      tempIdbPromise = new Promise((resolve, reject) => {
+        let req;
+        try { req = indexedDB.open(TEMP_IDB, 1); } catch (e) { reject(e); return; }
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(TEMP_STORE)) d.createObjectStore(TEMP_STORE, { keyPath: 'key' });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('Temp storage is not available.'));
+        req.onblocked = () => reject(new Error('Temp storage is blocked by another tab.'));
+      });
+    }
+    return tempIdbPromise;
+  }
+  async function tempReq(mode, fn) {
+    const d = await tempIdb();
+    return new Promise((resolve, reject) => {
+      let req;
+      try { req = fn(d.transaction(TEMP_STORE, mode).objectStore(TEMP_STORE)); } catch (e) { reject(e); return; }
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Temp storage failed.'));
+    });
+  }
+  async function tempList() {
+    const rows = await tempReq('readonly', (s) => s.getAll());
+    return (rows || []).map((r) => Object.assign({}, r)).sort((a, b) => (a.seq || 0) - (b.seq || 0));
+  }
+  async function tempPut(rec) {
+    if (!rec || typeof rec !== 'object') throw err(400, 'Bad temp record.');
+    if (!rec.key) rec.key = 't' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    rec.savedAt = Date.now();
+    await tempReq('readwrite', (s) => s.put(rec));
+    return rec.key;
+  }
+  async function tempUpdate(key, patch) {
+    const cur = await tempReq('readonly', (s) => s.get(key));
+    if (!cur) return null;
+    Object.assign(cur, patch || {});
+    cur.savedAt = Date.now();
+    await tempReq('readwrite', (s) => s.put(cur));
+    return cur;
+  }
+  async function tempDelete(key) { if (!key) return; await tempReq('readwrite', (s) => s.delete(key)); }
+  async function tempClear() { await tempReq('readwrite', (s) => s.clear()); }
+
   window.FileCraftBrowser = {
     api, readFile, addFolderFromHandle, addFolderFromFiles, exportFile,
     saveAll, clearData, setDefault, exportDatabase, importDatabase,
     saveFolderFile, renameFolderFile, deleteFolderFile, loadFolderFile,
+    tempList, tempPut, tempUpdate, tempDelete, tempClear,
+    tempDbName: tempName,
     defaultSlug: () => lsGet(DEFAULT_KEY, ''),
     tag: () => TAG,
   };

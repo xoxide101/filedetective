@@ -555,6 +555,14 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-temp-note { margin: 0 2px 8px; padding: 6px 8px; font-size: 11.5px; line-height: 1.4; border-radius: 7px; background: var(--warn-bg); color: var(--warn); border: 1px solid #ead9a8; }
 .fc-temp-note.ok { background: var(--ok-bg); color: var(--ok); border-color: #bfdcc8; }
 .fc-temp-note b { font-weight: 700; }
+.fc-dialog-box { width: min(560px, 100%); }
+.fc-dialog-body { padding: 2px 18px 4px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); overflow: auto; }
+.fc-dialog-body p { margin: 0 0 8px; }
+.fc-dialog-msg { margin: 0; padding: 0 18px 6px; font-size: 12.5px; line-height: 1.45; color: var(--ok); }
+.fc-dialog-msg[hidden] { display: none; }
+.fc-dialog-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 10px 18px 16px; }
+.btn.fc-danger { background: #9f2f1f; border-color: #9f2f1f; color: #fff; }
+.btn.fc-danger:hover { background: #842516; border-color: #842516; }
 .fc-lib-row .fc-chip.sm { flex: none; margin-top: 1px; }
 .fc-lib-info { flex: 1; min-width: 0; }
 .fc-lib-name { font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }

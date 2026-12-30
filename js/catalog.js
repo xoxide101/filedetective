@@ -112,7 +112,7 @@
     const bar = $('fc-lib-selbar'); if (!bar) return;
     const n = L.sel.size;
     if (!n) { bar.hidden = true; bar.innerHTML = ''; return; }
-    const targets = L.dbs.filter((d) => d.slug !== L.db);
+    const targets = L.dbs.filter((d) => d.slug !== L.db && !d.temp);
     let html = '<b>' + n + ' selected</b>';
     if (targets.length) {
       const keep = targets.some((d) => d.slug === L.selTo) ? L.selTo : targets[0].slug;
@@ -134,7 +134,7 @@
     const items = useSel ? selectionItems() : [{ libraryId: target.libraryId, type: target.type, relPath: target.relPath }];
     L.ctx = { target, items };
     const label = useSel && items.length > 1 ? items.length + ' selected items' : (target.name || target.relPath);
-    const targets = L.dbs.filter((d) => d.slug !== L.db);
+    const targets = L.dbs.filter((d) => d.slug !== L.db && !d.temp);
     let html = '<div class="fc-lib-ctx-head">' + esc(label) + '</div>';
     if (targets.length) {
       html += '<div class="fc-lib-ctx-sub">Store in database</div>';
@@ -593,10 +593,10 @@
     const dbs = L.filesData.dbs || [];
     const curSlug = L.db;
     if ($('fc-lib-files-sub')) $('fc-lib-files-sub').textContent = browser
-      ? 'Master DB and folder database files for this browser (' + tag + ').'
+      ? 'Temp DB and folder database files for this browser (' + tag + ').'
       : 'SQLite database files on the local server.';
     if ($('fc-lib-files-hint')) $('fc-lib-files-hint').textContent = browser
-      ? 'The Master DB is the main database for this browser. Folder DBs are database files inside added folders. Load file as database makes a new database from a .filedb.json file. Folder files can be read back with Load from file.'
+      ? 'The Temp DB is the browser store for temp items. Folder DBs are database files inside added folders. Load file as database makes a new database from a .filedb.json file. Folder files can be read back with Load from file.'
       : 'Server databases are SQLite files in the server data folder. Use, rename, remove or add folders here. New database with folders creates a database from the folders you pick (Documents, OneDrive, Google Drive, or a QNAP/NAS path). Each database shows the folders inside it.';
     const nm = document.querySelector('[data-action="lib-files-newmaster"]'); if (nm) nm.hidden = !browser;
     const imp = document.querySelector('[data-action="lib-files-import"]'); if (imp) imp.hidden = !browser;
@@ -2168,7 +2168,7 @@
   async function currentDbSummary() {
     if (L.booted && L.health && L.bootedMode === L.storeMode) {
       const cur = dbInfo(L.db);
-      if (cur) return Object.assign({ mode: L.storeMode, browser: L.storeMode === 'browser', slug: L.db, name: cur.name }, summarizeLibs(L.libs));
+      if (cur) return Object.assign({ mode: L.storeMode, browser: L.storeMode === 'browser', slug: L.db, name: cur.name, temp: Boolean(cur.temp) }, summarizeLibs(L.libs));
     }
     if (L.storeMode === 'server') {
       try { const s = await currentServerSummary(L.db || 'default'); if (s) return s; } catch (e) { /* server not running */ }
@@ -2178,7 +2178,7 @@
         const out = await window.FileCraftBrowser.api('/api/databases', {}, L.storeMode === 'browser' ? (L.db || '') : '');
         const cur = (out && out.current) || {};
         const libs = await window.FileCraftBrowser.api('/api/libraries', {}, cur.slug || '');
-        return Object.assign({ mode: 'browser', browser: true, slug: cur.slug || '', name: cur.name || '' }, summarizeLibs(libs.libraries));
+        return Object.assign({ mode: 'browser', browser: true, slug: cur.slug || '', name: cur.name || '', temp: Boolean(cur.temp) }, summarizeLibs(libs.libraries));
       } catch (e) { /* browser storage off */ }
     }
     return null;
@@ -2278,30 +2278,76 @@
   }
   function addFolderToCurrentDb(sourceName, entries, opts) { return addFolderToDb('', sourceName, entries, opts); }
   function addFolderHandleToCurrentDb(handle, opts) { return addFolderHandleToDb('', handle, opts); }
+  function dbEntryOut(d) {
+    const out = { slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault), temp: Boolean(d.temp) };
+    if (d.sources != null) { out.sources = Number(d.sources) || 0; out.files = Number(d.files) || 0; out.bytes = Number(d.bytes) || 0; }
+    return out;
+  }
+  function tempStoreReady() { return Boolean(window.FileCraftBrowser && typeof window.FileCraftBrowser.tempList === 'function'); }
+  async function tempList() { return tempStoreReady() ? window.FileCraftBrowser.tempList() : []; }
+  async function tempPut(rec) {
+    if (!tempStoreReady()) throw new Error('Temp storage is not available in this browser.');
+    return window.FileCraftBrowser.tempPut(rec);
+  }
+  async function tempUpdate(key, patch) { return tempStoreReady() && key ? window.FileCraftBrowser.tempUpdate(key, patch) : null; }
+  async function tempDelete(key) { if (tempStoreReady() && key) await window.FileCraftBrowser.tempDelete(key); }
+  async function tempClear() { if (tempStoreReady()) await window.FileCraftBrowser.tempClear(); }
+  function tempDbName() { return window.FileCraftBrowser && window.FileCraftBrowser.tempDbName ? window.FileCraftBrowser.tempDbName() : 'Temp — this browser'; }
+  async function exportDatabaseCopy(slug, name) {
+    if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
+    if (L.storeMode === 'server') throw new Error('Save a copy works for browser databases. In local server mode, the database file is on disk in the server data folder.');
+    return window.FileCraftBrowser.exportDatabase(slug || L.db || '');
+  }
+  async function emptyDatabase(slug, name) {
+    if (!slug) throw new Error('Pick a database.');
+    const cleanName = name || dbNameForSlug(slug, slug);
+    const mode = (L.booted && L.bootedMode) || L.storeMode;
+    if (mode === 'browser') {
+      if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
+      await window.FileCraftBrowser.clearData(slug);
+    } else {
+      const data = await fetchJsonDb(slug, '/api/libraries');
+      for (const l of data.libraries || []) await fetchJsonDb(slug, '/api/libraries/' + l.id, { method: 'DELETE' });
+    }
+    if (L.booted && L.bootedMode === L.storeMode) {
+      try { await refreshAfterDbChange(); await loadDatabases(); } catch (e) { /* the page stays usable */ }
+    }
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
+    window.dispatchEvent(new CustomEvent('fc-db-emptied', { detail: { slug, name: cleanName } }));
+    return { ok: true, slug, name: cleanName };
+  }
   async function listDatabases() {
     if (L.booted && L.bootedMode === L.storeMode && L.dbs.length) {
       const cur = dbInfo(L.db) || L.dbs.find((d) => d.isDefault) || L.dbs[0] || null;
       return {
         mode: L.storeMode, browser: L.storeMode === 'browser',
-        current: cur ? { slug: cur.slug, name: cur.name } : { slug: '', name: '' },
-        databases: L.dbs.map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+        current: cur ? { slug: cur.slug, name: cur.name, temp: Boolean(cur.temp) } : { slug: '', name: '', temp: false },
+        databases: L.dbs.map(dbEntryOut),
       };
     }
     if (L.storeMode === 'browser' && window.FileCraftBrowser) {
       const out = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
       return {
         mode: 'browser', browser: true,
-        current: out.current || { slug: '', name: '' },
-        databases: (out.databases || []).map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+        current: out.current || { slug: '', name: '', temp: false },
+        databases: (out.databases || []).map(dbEntryOut),
       };
     }
-    const res = await fetch(withDb('/api/databases', L.db || 'default'), { cache: 'no-store' });
+    const res = await fetch(withDb('/api/databases?details=1', L.db || 'default'), { cache: 'no-store' });
     if (!res.ok) throw new Error('The local server is not running.');
     const data = await res.json();
     return {
       mode: 'server', browser: false,
-      current: data.current || { slug: L.db || 'default', name: dbNameForSlug(L.db, L.db || 'default') },
-      databases: (data.databases || []).map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+      current: Object.assign({ slug: L.db || 'default', name: dbNameForSlug(L.db, L.db || 'default'), temp: false }, data.current || {}),
+      databases: (data.databases || []).map((d) => {
+        const out = dbEntryOut(d);
+        if (Array.isArray(d.sources)) {
+          out.sources = d.sources.length;
+          out.files = d.sources.reduce((s, l) => s + (Number(l.fileCount) || 0), 0);
+          out.bytes = d.sources.reduce((s, l) => s + (Number(l.totalBytes) || 0), 0);
+        }
+        return out;
+      }),
     };
   }
   async function createDatabaseAndUse(name) {
@@ -2404,7 +2450,7 @@
     const cur = dbInfo(L.db);
     const isBrowser = L.storeMode === 'browser';
     if (sel) {
-      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault ? ' (master)' : '') + '</option>').join('');
+      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault && d.name.indexOf('Temp ') !== 0 ? ' (temp)' : '') + '</option>').join('');
       sel.value = cur ? L.db : ((L.dbs.find((d) => d.isDefault) || L.dbs[0] || {}).slug || '');
     }
     const rm = document.querySelector('[data-action="lib-db-remove"]');
@@ -2416,7 +2462,7 @@
     const hint = $('fc-lib-db-hint');
     const note = dbNoteText();
     if (hint) hint.textContent = cur ? (isBrowser
-      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Adding a folder saves its files here. ' + (note || 'New database starts empty; earlier databases keep their files.'))
+      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Temp store' : '') + '. Adding a folder saves its files here. ' + (note || 'New database starts empty; earlier databases keep their files.'))
       : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path + (note ? ' ' + note : ''))) : '';
     const addH3 = $('fc-lib-add-h3');
     if (addH3) addH3.textContent = cur ? 'Add a source to "' + cur.name + '"' : 'Add a source';
@@ -2575,7 +2621,7 @@
     const srv = $('fc-lib-mode-server'); if (srv) srv.hidden = !L.serverAvailable;
     const ex = $('fc-lib-dbs-explain');
     if (ex) ex.textContent = browser
-      ? 'This browser has its own built-in Master DB with a unique name (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '). Files you add save to the selected database at once. New database makes a new empty database; earlier databases keep their files. Use Save now to save the current database, or Database files… to load, rename, copy or remove database files.'
+      ? 'This browser keeps case file temp items in its Temp store (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '), shown in the list as Temp — this browser. Files you add to a database save at once. New database makes a new empty database; earlier databases keep their files. Use Save now to save the current database, or Database files… to load, rename, copy or remove database files.'
       : 'Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.';
     const drop = $('fc-lib-dropzone');
     if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder saves a database file inside it.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
@@ -2656,16 +2702,16 @@
     finally { L.dbBusy = false; renderDatabases(); }
   }
   async function clearBrowserDb() {
-    if (L.storeMode !== 'browser' || L.dbBusy) return;
+    if (L.dbBusy) return;
     const cur = dbInfo(L.db); if (!cur) return;
-    if (!window.confirm('Clear all sources and files from database "' + cur.name + '" in this browser? The folder and its database file stay on disk.')) return;
+    const n = L.libs.length;
+    const files = L.libs.reduce((s, l) => s + (Number(l.fileCount) || 0), 0);
+    if (!window.confirm('Empty "' + cur.name + '"? ' + (n ? 'Its ' + n + ' source' + (n === 1 ? '' : 's') + ' and ' + files + ' file' + (files === 1 ? '' : 's') + ' are removed from the database. ' : 'It has no sources or files. ') + 'The database stays, and folders and database files on disk do not change.')) return;
     L.dbBusy = true;
     try {
-      await window.FileCraftBrowser.clearData(L.db);
-      await refreshAfterDbChange();
-      await loadDatabases();
-      toast('Cleared "' + cur.name + '".');
-    } catch (e) { toast('Could not clear the database: ' + (e.message || e)); }
+      await emptyDatabase(cur.slug, cur.name);
+      toast('Emptied "' + cur.name + '".');
+    } catch (e) { toast('Could not empty the database: ' + (e.message || e)); }
     finally { L.dbBusy = false; renderDatabases(); }
   }
   async function setDefaultDb() {
@@ -3082,5 +3128,5 @@
   else initCatalog();
 
   // Small hook for tests and debugging.
-  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug };
+  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug, tempList, tempPut, tempUpdate, tempDelete, tempClear, tempDbName, emptyDatabase, exportDatabaseCopy };
 })();

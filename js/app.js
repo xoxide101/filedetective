@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 39;
+  const BUILD = 40;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -50,6 +50,7 @@
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
     lib: null, dbAdding: null,
     sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '',
+    dialog: null, tempWarned: false,
     types: { q: '', state: 'all', group: 'all' },
   };
 
@@ -95,6 +96,7 @@
     for (const it of items) {
       const entry = await analyzeFile(it.file, it.name);
       state.entries.push(entry);
+      persistEntry(entry);
       if (firstId === null) firstId = entry.id;
     }
     state.active = firstId;
@@ -371,6 +373,7 @@
     for (const it of items) {
       const entry = it.kind === 'folder' ? it.entry : await analyzeFile(it.file, it.name);
       state.entries.push(entry);
+      persistEntry(entry);
       if (firstId === null) firstId = entry.id;
     }
     state.active = firstId;
@@ -424,6 +427,164 @@
     return state.entries.filter((e) => e && !e.hidden && !e.savedTo);
   }
   function savedForRoot(e) { return (e && e.savedTo) || ''; }
+
+  /* ---------- temp that stays: case files kept in this browser ---------- */
+  const TEMP_MAX_FILES = 4000;
+  const TEMP_MAX_BYTES = 400 * 1024 * 1024;
+  function tempDbLabel() {
+    const cat = window.FileCraftCatalog;
+    try { if (cat && cat.tempDbName) return cat.tempDbName(); } catch (e) { /* use the default label */ }
+    return 'Temp — this browser';
+  }
+  function persistEntry(entry) {
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.tempPut !== 'function' || !entry || entry.hidden) return;
+    if (entry.tempKey) { persistEntrySaved(entry); return; }
+    if (entry.tempSkip) return;
+    (async () => {
+      try {
+        const rec = { kind: entry.type === 'folder' ? 'folder' : 'file', name: entry.name, mtime: entry.mtime || Date.now(), seq: entry.id };
+        if (entry.type === 'folder') {
+          const budget = { files: 0, bytes: 0, over: false };
+          const tree = await serializeStoredNode(entry.node, budget);
+          if (!tree || budget.over) {
+            entry.tempSkip = true;
+            if (!state.tempWarned) {
+              state.tempWarned = true;
+              toast('This folder is too large to keep in Temp (' + TEMP_MAX_FILES.toLocaleString('en-US') + ' files or ' + Hash.size(TEMP_MAX_BYTES) + ' at most). It stays in this tab only.');
+            }
+            return;
+          }
+          rec.tree = tree; rec.size = budget.bytes;
+        } else { rec.blob = entry.file || null; rec.size = entry.size || 0; }
+        rec.savedTo = entry.savedTo || ''; rec.savedSlug = entry.savedSlug || '';
+        if (entry.savedPaths && entry.savedPaths.size) rec.savedPaths = Array.from(entry.savedPaths);
+        if (entry.savedFiles && entry.savedFiles.size) rec.savedFiles = Array.from(entry.savedFiles);
+        const key = await cat.tempPut(rec);
+        entry.tempKey = key;
+        if (entry.tempRemoved) { Promise.resolve(cat.tempDelete(key)).catch(() => {}); return; }
+        updateTempNote();
+      } catch (e) {
+        if (!state.tempWarned) {
+          state.tempWarned = true;
+          toast('Temp could not be saved in this browser: ' + ((e && e.message) || e));
+        }
+      }
+    })();
+  }
+  function persistEntrySaved(entry) {
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.tempUpdate !== 'function' || !entry || !entry.tempKey) return;
+    Promise.resolve(cat.tempUpdate(entry.tempKey, {
+      savedTo: entry.savedTo || '', savedSlug: entry.savedSlug || '',
+      savedPaths: entry.savedPaths && entry.savedPaths.size ? Array.from(entry.savedPaths) : null,
+      savedFiles: entry.savedFiles && entry.savedFiles.size ? Array.from(entry.savedFiles) : null,
+    })).catch(() => {});
+  }
+  async function serializeStoredNode(node, budget) {
+    if (!node) return null;
+    if (!node.loaded) await loadFolderNode(node);
+    const out = { name: node.name, dirs: [], files: [] };
+    for (const d of node.dirs || []) {
+      const sub = await serializeStoredNode(d, budget);
+      if (!sub || budget.over) return null;
+      out.dirs.push(sub);
+    }
+    for (const f of node.files || []) {
+      if (!f.file) { out.files.push({ name: f.name, size: f.size || 0, mtime: f.mtime || 0, error: f.error || 'Could not read this file.' }); continue; }
+      budget.files++; budget.bytes += f.size || 0;
+      if (budget.files > TEMP_MAX_FILES || budget.bytes > TEMP_MAX_BYTES) { budget.over = true; return null; }
+      out.files.push({ name: f.name, size: f.size || 0, mtime: f.mtime || 0, blob: f.file });
+    }
+    return out;
+  }
+  function storedTreeRoot(tree, rootName) {
+    const mkDir = (t) => {
+      const d = { name: t.name || rootName, isDirectory: true, isFile: false, children: new Map() };
+      for (const f of t.files || []) d.children.set(f.name, { name: f.name, isDirectory: false, isFile: true, dir: d, fileData: f.blob || null, fileErr: f.error || '' });
+      for (const sub of t.dirs || []) d.children.set(sub.name, mkDir(sub));
+      return d;
+    };
+    const root = mkDir(Object.assign({ name: rootName }, tree || {}));
+    const wrap = (d, fullPath) => {
+      d.fullPath = fullPath;
+      if (!d.isDirectory) {
+        const data = d.fileData, err = d.fileErr;
+        delete d.fileData; delete d.fileErr;
+        d.file = (ok, bad) => { setTimeout(() => { if (data) ok(data); else bad(new Error(err || 'Could not read this file.')); }, 0); };
+        return;
+      }
+      d.createReader = () => {
+        let done = false;
+        const list = Array.from(d.children.values()).sort((a, b) =>
+          (a.isDirectory === b.isDirectory ? 0 : a.isDirectory ? -1 : 1) ||
+          String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' }));
+        return { readEntries(ok) { setTimeout(() => { if (done) ok([]); else { done = true; ok(list); } }, 0); } };
+      };
+      for (const ch of d.children.values()) wrap(ch, fullPath + '/' + ch.name);
+    };
+    wrap(root, '/' + rootName);
+    return root;
+  }
+  async function restoreCaseStore() {
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.tempList !== 'function') return;
+    let list = [];
+    try { list = await cat.tempList(); } catch (e) { return; }
+    if (!Array.isArray(list) || !list.length) return;
+    list.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    let added = 0;
+    for (const rec of list) {
+      if (!rec || !rec.name) continue;
+      let entry = null;
+      try {
+        if (rec.kind === 'folder') {
+          const root = storedTreeRoot(rec.tree || {}, rec.name);
+          const node = makeFolderNode(rec.name, '', rec.name, root, null, 0);
+          entry = { id: ++state.seq, type: 'folder', name: rec.name, node, openPath: '', file: null, size: rec.size || 0, mtime: rec.mtime || Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null };
+        } else {
+          const blob = rec.blob || null;
+          const file = new File([blob || new Blob([])], rec.name, { type: (blob && blob.type) || '', lastModified: rec.mtime || Date.now() });
+          entry = await analyzeFile(file, rec.name);
+          entry.size = Number(rec.size) || entry.size;
+          entry.mtime = rec.mtime || entry.mtime;
+        }
+      } catch (e) { continue; }
+      entry.tempKey = rec.key;
+      entry.savedTo = rec.savedTo || '';
+      entry.savedSlug = rec.savedSlug || '';
+      if (Array.isArray(rec.savedPaths) && rec.savedPaths.length) entry.savedPaths = new Map(rec.savedPaths);
+      if (Array.isArray(rec.savedFiles) && rec.savedFiles.length) entry.savedFiles = new Map(rec.savedFiles);
+      state.entries.push(entry);
+      added++;
+    }
+    if (!added) return;
+    if (!activeEntry()) {
+      state.active = state.entries[0].id;
+      const first = activeEntry();
+      if (first && first.type !== 'folder') state.tab = defaultTabFor(first);
+    }
+    render();
+    refreshDbBar();
+  }
+  function revertSavedFromDb(name, slug) {
+    let any = false;
+    for (const e of state.entries) {
+      if (!e || e.hidden) continue;
+      let changed = false;
+      if (e.savedTo || e.savedSlug) {
+        if ((slug && e.savedSlug === slug) || (name && e.savedTo === name)) { e.savedTo = ''; e.savedSlug = ''; changed = true; }
+      }
+      if (e.savedPaths && e.savedPaths.size) {
+        for (const [rel, nm] of Array.from(e.savedPaths)) if (nm === name) { e.savedPaths.delete(rel); changed = true; }
+      }
+      if (e.savedFiles && e.savedFiles.size) {
+        for (const [rel, nm] of Array.from(e.savedFiles)) if (nm === name) { e.savedFiles.delete(rel); changed = true; }
+      }
+      if (changed) { any = true; persistEntry(e); }
+    }
+    return any;
+  }
   function selectForCtx(key, add) {
     if (!key) return;
     if (add) { if (state.sel.has(key)) state.sel.delete(key); else state.sel.add(key); state.selAnchor = key; }
@@ -511,20 +672,25 @@
   function treeCtxHTML(items, dbs, dbErr) {
     const label = items.length === 1 ? ctxItemLabel(items[0]) : items.length + ' selected items';
     const cur = dbs && dbs.current ? dbs.current : null;
-    const all = (dbs && dbs.databases) || [];
+    const named = ((dbs && dbs.databases) || []).filter((d) => !d.temp);
+    const curNamed = cur && cur.slug && !cur.temp ? cur : null;
+    const tempName = tempDbLabel();
     let html = '<div class="fc-lib-ctx-head">' + esc(label) + '</div>';
-    if (cur && cur.slug) {
-      html += '<div class="fc-lib-ctx-sub">Put into database · in use: "' + esc(cur.name || cur.slug) + '"</div>';
-      html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(cur.slug) + '"><b>Put in "' + esc(cur.name || cur.slug) + '"</b> (active)</button>';
-      for (const d of all) {
-        if (d.slug === cur.slug) continue;
+    html += '<div class="fc-lib-ctx-sub">Put into database' + (curNamed ? ' · in use: "' + esc(curNamed.name) + '"' : '') + '</div>';
+    if (curNamed) {
+      html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(curNamed.slug) + '"><b>Put in "' + esc(curNamed.name) + '"</b> (active)</button>';
+      for (const d of named) {
+        if (d.slug === curNamed.slug) continue;
         html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(d.slug) + '">Put in "' + esc(d.name) + '"</button>';
       }
+    } else if (named.length) {
+      for (const d of named) html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(d.slug) + '"><b>Put in "' + esc(d.name) + '"</b></button>';
     } else {
-      html += '<div class="fc-lib-ctx-sub">Put into database</div>';
-      html += '<div class="fc-lib-ctx-note">' + esc(dbErr || 'No database is available yet.') + '</div>';
+      html += '<div class="fc-ctx-note">' + esc(dbErr || 'No named database yet. Make one below.') + '</div>';
     }
     html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
+    html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
+    html += '<div class="fc-ctx-note">' + esc(tempName) + '. Temp items stay when you close and open this site.</div>';
     html += '<div class="fc-lib-ctx-sub">Selection</div>';
     if (items.some((it) => it.kind === 'root')) html += '<button type="button" role="menuitem" data-action="ctx-remove">Remove from case files</button>';
     html += '<button type="button" role="menuitem" data-action="ctx-clear-sel">Clear selection</button>';
@@ -534,27 +700,186 @@
     const cur = dbs && dbs.current ? dbs.current : null;
     const all = (dbs && dbs.databases) || [];
     const temps = tempEntries().length;
+    const tempName = tempDbLabel();
+    const browser = Boolean(dbs && dbs.browser);
+    const curDb = cur && cur.slug ? all.find((d) => d.slug === cur.slug) || null : null;
+    const curIsTemp = Boolean(cur && cur.temp);
+    const named = all.filter((d) => !d.temp);
+    const dbBits = (d) => (d && d.sources != null ? ' · ' + d.sources + ' source' + (d.sources === 1 ? '' : 's') + ' · ' + (Number(d.files) || 0) + ' file' + (Number(d.files) === 1 ? '' : 's') : '');
     let html = '<div class="fc-lib-ctx-head">Databases</div>';
-    if (cur && cur.slug) {
+    if (cur && cur.slug && cur.name) {
       html += '<div class="fc-lib-ctx-sub">In use (active)</div>';
-      html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ "' + esc(cur.name || cur.slug) + '"</b> · ' + (dbs.browser ? 'this browser' : 'local server') + '</button>';
-      const others = all.filter((d) => d.slug !== cur.slug);
-      if (others.length) {
-        html += '<div class="fc-lib-ctx-sub">Switch active database</div>';
-        for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '">' + esc(d.name) + '</button>';
+      if (curIsTemp) {
+        html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ ' + esc(cur.name) + '</b> · this browser · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + '</button>';
+      } else {
+        html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ "' + esc(cur.name) + '"</b> · ' + (browser ? 'this browser' : 'local server') + dbBits(curDb) + '</button>';
       }
     } else {
       html += '<div class="fc-lib-ctx-sub">No database yet</div>';
-      if (err) html += '<div class="fc-lib-ctx-note">' + esc(err) + '</div>';
+      if (err) html += '<div class="fc-ctx-note">' + esc(err) + '</div>';
     }
+    const others = named.filter((d) => !cur || d.slug !== cur.slug);
+    if (others.length) {
+      html += '<div class="fc-lib-ctx-sub">Switch active database</div>';
+      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '">' + esc(d.name) + dbBits(d) + '</button>';
+    }
+    html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
+    const tempNote = browser && curIsTemp
+      ? esc(tempName) + ' is the Temp store for this browser. Put items in a named database to keep them there.'
+      : esc(tempName) + ' · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + ' kept here. Temp items stay when you close and open this site.';
+    html += '<div class="fc-ctx-note">' + tempNote + '</div>';
     html += '<div class="fc-lib-ctx-sub">Manage</div>';
     html += '<button type="button" role="menuitem" data-action="ctx-db-new">New database…</button>';
-    if (temps) {
-      html += '<div class="fc-lib-ctx-sub">Temp items not in a database: ' + temps + '</div>';
-      if (cur && cur.slug) html += '<button type="button" role="menuitem" data-action="ctx-db-puttemp" data-slug="' + esc(cur.slug) + '">Put temp items in "' + esc(cur.name || cur.slug) + '"</button>';
-      html += '<button type="button" role="menuitem" data-action="ctx-db-deltemp">Delete temp items…</button>';
+    if (cur && cur.slug && cur.name && !curIsTemp) {
+      html += '<button type="button" role="menuitem" data-action="ctx-db-empty" data-slug="' + esc(cur.slug) + '" data-name="' + esc(cur.name) + '">Empty "' + esc(cur.name) + '"…</button>';
+      if (temps) html += '<button type="button" role="menuitem" data-action="ctx-db-puttemp" data-slug="' + esc(cur.slug) + '">Put temp items in "' + esc(cur.name) + '"</button>';
+    }
+    if (temps || (browser && curIsTemp)) {
+      html += '<button type="button" role="menuitem" data-action="ctx-db-emptytemp">Empty temp' + (temps ? ' (' + temps + ')' : '') + '…</button>';
     }
     return html;
+  }
+  /* ---------- confirm dialogs: Empty database and Empty temp ---------- */
+  function openDialog(cfg) {
+    const m = $('fc-dialog');
+    if (!m) return;
+    state.dialog = cfg || null;
+    const title = $('fc-dialog-title'), sub = $('fc-dialog-sub'), body = $('fc-dialog-body'), msg = $('fc-dialog-msg'), acts = $('fc-dialog-acts');
+    if (title) title.textContent = cfg.title || '';
+    if (sub) { sub.textContent = cfg.sub || ''; sub.hidden = !cfg.sub; }
+    if (body) body.innerHTML = cfg.html || '';
+    if (msg) { msg.textContent = cfg.msg || ''; msg.hidden = !cfg.msg; }
+    if (acts) {
+      acts.innerHTML = '';
+      (cfg.buttons || []).forEach((b, i) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' fc-danger' : '');
+        el.dataset.dialogAct = String(i);
+        el.textContent = b.label;
+        acts.appendChild(el);
+      });
+    }
+    m.hidden = false;
+    setTimeout(() => {
+      if (state.dialog !== cfg) return;
+      const first = acts && (acts.querySelector('button:not(.fc-danger)') || acts.querySelector('button'));
+      if (first) { try { first.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    }, 20);
+  }
+  function closeDialog() {
+    const m = $('fc-dialog');
+    if (m) m.hidden = true;
+    state.dialog = null;
+  }
+  async function openEmptyDbDialog(slug, name) {
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.emptyDatabase !== 'function') { toast('The File library is not available.'); return; }
+    let info = null;
+    try {
+      const dbs = await cat.listDatabases();
+      info = ((dbs && dbs.databases) || []).find((d) => d.slug === slug) || null;
+    } catch (e) { info = null; }
+    const cfg = { title: 'Empty "' + name + '"?', sub: 'The database stays. Its sources and files are removed.', html: '', msg: '', buttons: [] };
+    const fill = () => {
+      const bits = [];
+      if (info && info.sources != null) {
+        const nf = Number(info.files) || 0;
+        bits.push('"' + name + '" holds ' + info.sources + ' source' + (info.sources === 1 ? '' : 's') + ', ' + nf + ' file' + (nf === 1 ? '' : 's') + ' and ' + Hash.size(Number(info.bytes) || 0) + '.');
+      } else {
+        bits.push('"' + name + '" keeps its name and stays in the database list.');
+      }
+      bits.push('Empty removes its sources and files from the database. Folders and database files on disk do not change.');
+      cfg.html = '<p>' + bits.map(esc).join(' ') + '</p>';
+      cfg.buttons = [
+        { label: 'Cancel', act: closeDialog },
+        { label: 'Save a copy first', act: saveCopy },
+        { label: 'Empty "' + name + '"', danger: true, primary: true, act: () => doEmpty() },
+      ];
+      openDialog(cfg);
+    };
+    const saveCopy = () => {
+      (async () => {
+        try {
+          const out = await cat.exportDatabaseCopy(slug, name);
+          download(out.filename, out.text, out.type);
+          cfg.msg = 'Saved the copy ' + out.filename + ' to your Downloads folder. Press Empty to continue, or Cancel.';
+          fill();
+        } catch (e) { cfg.msg = 'Could not save a copy: ' + ((e && e.message) || e); fill(); }
+      })();
+    };
+    const doEmpty = () => {
+      closeDialog();
+      (async () => {
+        try {
+          await cat.emptyDatabase(slug, name);
+          await refreshDbBar();
+          renderSidebar();
+          const cur = activeEntry();
+          if (cur && cur.type === 'folder') renderMain();
+          toast('Emptied database "' + name + '". The database stays.');
+        } catch (e) { toast('Could not empty the database: ' + ((e && e.message) || e)); }
+      })();
+    };
+    fill();
+  }
+  async function openEmptyTempDialog() {
+    const cat = window.FileCraftCatalog;
+    if (!cat || (typeof cat.tempDelete !== 'function' && typeof cat.tempClear !== 'function')) { toast('Temp storage is not available in this browser.'); return; }
+    let dbs = null;
+    try { dbs = await cat.listDatabases(); } catch (e) { dbs = null; }
+    const tempName = tempDbLabel();
+    const tempDb = ((dbs && dbs.databases) || []).find((d) => d.temp) || null;
+    const named = ((dbs && dbs.databases) || []).filter((d) => !d.temp);
+    const cur = state.lib || {};
+    const cfg = { title: 'Empty temp?', sub: 'Temp items are case files kept in this browser that are not in a named database.', html: '', msg: '', buttons: [] };
+    let target = null;
+    const fill = () => {
+      const temps = tempEntries();
+      const n = temps.length;
+      target = named.find((d) => d.slug === cur.slug) || named[0] || null;
+      const parts = [];
+      if (!n) {
+        parts.push('<p>There are no temp items left. All case files are in a database.</p>');
+      } else {
+        parts.push('<p><b>' + n + ' temp item' + (n === 1 ? '' : 's') + '</b> ' + (n === 1 ? 'is' : 'are') + ' kept in this browser only (' + esc(tempName) + ') and ' + (n === 1 ? 'is' : 'are') + ' not in a named database.</p>');
+        parts.push('<p>Empty temp removes ' + (n === 1 ? 'it' : 'them') + ' from Case files and from this browser. ' +
+          (target ? 'To keep ' + (n === 1 ? 'it' : 'them') + ', put ' + (n === 1 ? 'it' : 'them') + ' in "' + esc(target.name) + '" first.' : 'Make a database first to keep ' + (n === 1 ? 'it' : 'them') + '.') + '</p>');
+      }
+      cfg.html = parts.join('');
+      const btns = [{ label: 'Cancel', act: closeDialog }];
+      if (n && target) btns.push({ label: 'Put all in "' + target.name + '" first', act: () => putAll() });
+      if (n) btns.push({ label: 'Empty temp', danger: true, primary: true, act: () => doEmpty() });
+      cfg.buttons = btns;
+      openDialog(cfg);
+    };
+    const putAll = () => {
+      (async () => {
+        const temps = tempEntries();
+        if (!temps.length || !target) { fill(); return; }
+        cfg.msg = 'Putting temp items in "' + target.name + '"…';
+        openDialog(cfg);
+        const keys = temps.map((e) => (e.type === 'folder' ? keyFolder(e.id, '') : keyRoot(e.id)));
+        const ok = await putTreeItemsInDb(resolveTreeItems(keys), { slug: target.slug, name: target.name });
+        cfg.msg = ok ? 'Temp items are now in "' + target.name + '". They stay in Case files with a green badge.' : 'Could not put all temp items in "' + target.name + '".';
+        fill();
+      })();
+    };
+    const doEmpty = () => {
+      closeDialog();
+      (async () => {
+        const temps = tempEntries();
+        const ids = temps.map((e) => e.id);
+        for (const id of ids) removeEntry(id);
+        if (tempDb) {
+          try { await cat.emptyDatabase(tempDb.slug, tempDb.name); } catch (e) { /* temp items are already removed from the list */ }
+        }
+        await refreshDbBar();
+        renderSidebar();
+        toast('Emptied temp: ' + ids.length + ' item' + (ids.length === 1 ? '' : 's') + ' removed.');
+      })();
+    };
+    fill();
   }
   async function showTreeCtx(x, y) {
     const el = $('fc-ctx');
@@ -619,7 +944,7 @@
     const curName = (state.lib && state.lib.name) || '';
     if (temps.length) {
       el.className = 'fc-temp-note';
-      el.innerHTML = '<b>' + temps.length + ' temp item' + (temps.length === 1 ? '' : 's') + '</b> not in a database. Right-click to put them in' + (curName ? ' a database (in use: "' + esc(curName) + '")' : ' a database') + '.';
+      el.innerHTML = '<b>' + temps.length + ' temp item' + (temps.length === 1 ? '' : 's') + '</b> kept in this browser (Temp). Right-click to put ' + (temps.length === 1 ? 'it' : 'them') + ' in' + (curName && !(state.lib && state.lib.temp) ? ' a database (in use: "' + esc(curName) + '")' : ' a named database') + '.';
     } else {
       el.className = 'fc-temp-note ok';
       el.innerHTML = '<b>All case files are in a database.</b>' + (curName ? ' In use: "' + esc(curName) + '".' : '');
@@ -1892,16 +2217,21 @@
     const temps = tempEntries().length;
     if (txt) {
       if (state.dbAdding) txt.innerHTML = '<b>' + esc(dbAddingText()) + '</b>';
-      else {
+      else if (lib.temp) {
+        txt.innerHTML = '<b>Active: ' + esc(lib.name) + '</b> · this browser · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + ' kept in this browser.' + (temps ? ' Right-click a case file to put it in a named database.' : ' Make a database to keep items in a named place.');
+      } else {
         const tempTxt = temps
-          ? 'Temp items: ' + temps + ' — right-click a case file to put it in a database.'
+          ? 'Temp items: ' + temps + ' (kept in this browser)'
           : 'No temp items.';
         const nfiles = Number(lib.files || 0);
         txt.innerHTML = '<b>Active database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + nfiles.toLocaleString('en-US') + ' file' + (nfiles === 1 ? '' : 's') + ' · ' + Hash.size(lib.bytes || 0) + ' · ' + esc(tempTxt);
       }
     }
     const add = $('fc-db-add-folder');
-    if (add) add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
+    if (add) {
+      add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog || Boolean(lib.temp);
+      add.title = lib.temp ? 'Open a folder in Case files to keep it in Temp. To add a folder to a named database, switch the active database first.' : 'Save every file in a folder into the active database. The folder stays where it is.';
+    }
     const menuBtn = $('fc-db-menu');
     if (menuBtn) menuBtn.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
   }
@@ -1915,7 +2245,7 @@
       if (state.dbAdding) return;
       state.lib = sum || null;
       renderDbBar();
-      const changed = !prev || !sum || prev.name !== sum.name || prev.browser !== sum.browser;
+      const changed = !prev || !sum || prev.name !== sum.name || prev.browser !== sum.browser || Boolean(prev.temp) !== Boolean(sum.temp);
       const a = activeEntry();
       if (changed && a && a.type === 'folder') renderMain();
     } catch (e) { renderDbBar(); }
@@ -2011,6 +2341,7 @@
             if (!entry.savedFiles) entry.savedFiles = new Map();
             entry.savedFiles.set(rel, dbName);
           }
+          persistEntry(entry);
         }
       } catch (e) {
         failed.push(job.name + ': ' + ((e && e.message) || e));
@@ -2103,13 +2434,16 @@
       putTreeItemsInDb(items, target);
       return;
     }
-    if (a === 'ctx-db-deltemp') {
+    if (a === 'ctx-db-deltemp' || a === 'ctx-db-emptytemp') {
       hideTreeCtx();
-      const temps = tempEntries();
-      if (!temps.length) { toast('There are no temp items.'); return; }
-      if (!window.confirm('Delete ' + temps.length + ' temp case file' + (temps.length === 1 ? '' : 's') + '? They are not in a database, so they will be gone from this tab.')) return;
-      for (const e of temps) removeEntry(e.id);
-      renderSidebar();
+      openEmptyTempDialog();
+      return;
+    }
+    if (a === 'ctx-db-empty') {
+      const slug = btn.dataset.slug || '';
+      const name = btn.dataset.name || '';
+      hideTreeCtx();
+      openEmptyDbDialog(slug, name);
       return;
     }
   }
@@ -2185,6 +2519,7 @@
         if (!folderEntry.savedPaths) folderEntry.savedPaths = new Map();
         folderEntry.savedPaths.set(node.relPath, dbName);
       }
+      persistEntry(folderEntry);
       const curEntry = activeEntry(); if (curEntry && curEntry.type === 'folder') renderMain();
       renderSidebar();
     }
@@ -2347,8 +2682,11 @@
 
   /* ---------- events ---------- */
   function clearAll() {
+    const roots = state.entries.filter((e) => !e.hidden);
+    if (!roots.length) return;
     const temps = tempEntries().length;
-    if (temps && !window.confirm('Clear all case files? ' + temps + ' temp item' + (temps === 1 ? ' is' : 's are') + ' not in a database.')) return;
+    const saved = roots.length - temps;
+    if (!window.confirm('Clear all case files? ' + (temps ? temps + ' temp item' + (temps === 1 ? ' is' : 's are') + ' kept in this browser only and will be removed. ' : '') + (saved ? saved + ' item' + (saved === 1 ? ' has' : 's have') + ' a copy in a database; that copy stays. ' : '') + 'Files and folders on disk do not change.')) return;
     hideTreeCtx();
     state.sel.clear(); state.selAnchor = '';
     for (const rec of state.pdf.values()) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } }
@@ -2366,11 +2704,19 @@
     if (mainEl) mainEl.classList.remove('preview-on');
     state.docs.clear();
     state.lastConv = {};
+    const cat = window.FileCraftCatalog;
+    if (cat && typeof cat.tempClear === 'function') Promise.resolve(cat.tempClear()).catch(() => {});
     render();
   }
   function removeEntry(id) {
     const target = state.entries.find((e) => e.id === id);
     if (!target) return;
+    if (target.tempKey) {
+      const cat = window.FileCraftCatalog;
+      const key = target.tempKey;
+      target.tempKey = '';
+      if (cat && typeof cat.tempDelete === 'function') Promise.resolve(cat.tempDelete(key)).catch(() => {});
+    } else target.tempRemoved = true;
     for (const k of Array.from(state.sel)) if (k === keyRoot(id) || k.indexOf('f|' + id + '|') === 0 || k.indexOf('x|' + id + '|') === 0) state.sel.delete(k);
     const removeIds = new Set([id]);
     if (target.type === 'folder') {
@@ -2583,8 +2929,8 @@
   function init() {
     const badge = $('fc-build');
     if (badge) badge.textContent = 'Build ' + BUILD;
-    document.querySelectorAll('[data-action="open"]').forEach((b) => { if (!b.title) b.title = 'Open files in Case files to inspect them. Case files are not saved in a database.'; });
-    document.querySelectorAll('[data-action="folder"]').forEach((b) => { if (!b.title) b.title = 'Open a folder in Case files to inspect it. It is not saved in a database until you add it.'; });
+    document.querySelectorAll('[data-action="open"]').forEach((b) => { if (!b.title) b.title = 'Open files in Case files to inspect them. Temp items are kept in this browser.'; });
+    document.querySelectorAll('[data-action="folder"]').forEach((b) => { if (!b.title) b.title = 'Open a folder in Case files to inspect it. Temp items are kept in this browser until you put them in a named database.'; });
     $('fc-file').addEventListener('change', (e) => {
       const files = e.target.files;
       if (files && files.length) addFiles(files);
@@ -2622,11 +2968,20 @@
     document.addEventListener('click', (e) => {
       const inCtx = e.target.closest && e.target.closest('#fc-ctx');
       if (!inCtx) hideTreeCtx();
+      const dlgBtn = e.target.closest && e.target.closest('[data-dialog-act]');
+      if (dlgBtn && state.dialog) {
+        const b = (state.dialog.buttons || [])[Number(dlgBtn.dataset.dialogAct)];
+        if (b && typeof b.act === 'function') b.act();
+        return;
+      }
+      if (e.target.closest && e.target.closest('[data-action="dialog-cancel"]')) { closeDialog(); return; }
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       if (btn.disabled) return;
       onAction(btn, e);
     });
+    const dlgEl = $('fc-dialog');
+    if (dlgEl) dlgEl.addEventListener('mousedown', (e) => { if (e.target === dlgEl) closeDialog(); });
     const ctxEl = $('fc-ctx');
     if (ctxEl) {
       ctxEl.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -2718,14 +3073,6 @@
         showTreeCtx(e.clientX, e.clientY);
       });
     }
-    window.addEventListener('beforeunload', (e) => {
-      const n = tempEntries().length;
-      if (!n) return;
-      const msg = n + ' temp case file' + (n === 1 ? ' is' : 's are') + ' not in a database. Leave anyway?';
-      e.preventDefault();
-      e.returnValue = msg;
-      return msg;
-    });
     document.addEventListener('change', (e) => {
       const t = e.target;
       if (t && t.dataset && t.dataset.change === 'enc') {
@@ -2776,6 +3123,7 @@
     if (tmodal) tmodal.addEventListener('mousedown', (e) => { if (e.target === tmodal) closeTypes(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (state.dialog) { closeDialog(); return; }
         hideTreeCtx();
         const m = $('fc-types'); if (m && !m.hidden) closeTypes();
       }
@@ -2804,6 +3152,14 @@
     });
     window.addEventListener('fc-library-close', () => { render(); refreshDbBar(); });
     window.addEventListener('fc-library-changed', () => { if (!document.body.classList.contains('lib-mode')) refreshDbBar(); });
+    window.addEventListener('fc-db-emptied', (e) => {
+      const d = (e && e.detail) || {};
+      if (d.name) revertSavedFromDb(d.name, d.slug || '');
+      renderSidebar();
+      const curEntry = activeEntry();
+      if (curEntry && curEntry.type === 'folder') renderMain();
+      refreshDbBar();
+    });
     window.addEventListener('fc-open-file', async (e) => {
       const d = (e && e.detail) || {};
       leaveLibrary();
@@ -2815,6 +3171,7 @@
     });
     render();
     refreshDbBar();
+    restoreCaseStore();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

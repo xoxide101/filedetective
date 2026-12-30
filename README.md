@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 39** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 40** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -30,8 +30,8 @@ Open `http://localhost:3000/`. Use a local server, not a double-click on
 ### Run the file library (optional local server)
 
 The **File library** works in the browser with no server: on first open it
-makes its own database in this browser, named after the browser and a unique
-tag (for example `My browser (Chrome-DX97)`). The local server adds typed
+makes its own Temp store in this browser, named after the browser and a unique
+tag (for example `Temp — this browser (Chrome-DX97)`). The local server adds typed
 folder paths, OCR and SQLite + FTS5 search, and needs Node 22.5 or newer (it
 uses the built-in `node:sqlite`).
 
@@ -408,10 +408,11 @@ sources. Google Drive now finds Windows drive-letter mounts such as
 error instead of a ready source with zero files.
 
 Build 30 makes **This browser** the default storage for the **File library**.
-On first open, FileCraft makes a built-in database named
-`My browser (<Browser-TAG>)` (for example `My browser (Chrome-DX97)`). The
-tag is unique to this browser and saved in it. **Save now** saves the
-database, **Clear data** removes its sources and files, **Set as default**
+On first open, FileCraft makes a built-in Temp database named
+`Temp — this browser (<Browser-TAG>)` (for example `Temp — this browser
+(Chrome-DX97)`). The tag is unique to this browser and saved in it. **Save
+now** saves the database, **Empty…** (was **Clear data**) removes its sources
+and files and keeps the database, **Set as default**
 makes the current database the default, and **Remove current** removes a
 database that is not the default. Use **Local server** in the Storage row
 when the Node server runs on the same address; switching modes keeps each
@@ -601,6 +602,35 @@ databases and for temporary items.
   while temp items are not in a database. **Delete temp items…** and **Clear
   all** ask first while temp items are there.
 - The bar starts with `Active database: "<name>"` and shows the temp count.
+
+Build 40 makes **Temp** stay in the browser and adds safe **Empty** actions.
+
+- **Temp that stays.** Loaded case files (files and folders, from Open, drop
+  or Try sample files) save in this browser at once in a Temp store
+  (IndexedDB `filecraft-temp`). Close the tab or the site and open it again:
+  Case files comes back with the same rows and badges. A folder is kept with
+  its subfolders and files up to 4,000 files or 400 MB; a larger folder stays
+  in the tab only and FileCraft says so. The browser database that used to be
+  called `My browser (<TAG>)` is now `Temp — this browser (<TAG>)` and is the
+  Temp store; it is no longer a target for **Put in**. The tab no longer asks
+  before leaving while temp items exist.
+- **Saved state stays too.** An item put in a named database keeps its green
+  `in "<database>"` badge after a reload. **Remove from case files** (× or the
+  row menu) deletes its Temp record; a saved copy in a database stays. **Clear
+  all** asks first and keeps saved copies in their databases.
+- **Empty a database.** In **Databases…**, **Empty "<database>"…** shows how
+  many sources, files and bytes the database holds, with **Cancel**, **Save a
+  copy first** (downloads `FileCraft-<slug>-<Browser-TAG>.master.filedb.json`)
+  and **Empty "<database>"**. Empty removes the sources and files from the
+  database; the database stays, folders and database files on disk do not
+  change, and case files that were in it go back to **Temp**. In Local server
+  mode the same dialog removes every source from that database.
+- **Empty temp.** **Empty temp…** lists the temp items and offers **Cancel**,
+  **Put all in "<database>" first** and **Empty temp**. The database menu shows
+  the active database with its source and file counts, the other databases to
+  switch to (also with counts), the Temp store line, **New database…**, the
+  Empty actions and **Put temp items in "<database>"**. In the File library,
+  **Clear data** is now **Empty…** and asks with the counts first.
 
 ### 2. Inspect it
 
@@ -1539,6 +1569,70 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   "B39 Server DB"`, `Put in "B39 Server DB" (active)`) and put it in: toast
   `Put 1 item in database "B39 Server DB" (1 file).`, badge `in "B39 Server
   DB"`, bar `1 source · 1 file · 24 KB · Temp items: 7 …`. No page errors.
+- Build 40 (Temp that stays, Empty database and Empty temp): preview browser,
+  1280 × 820, browser mode on a static host with fresh storage. First open:
+  bar `Active: Temp — this browser (Chrome-7EVW) · this browser · 0 temp
+  items kept in this browser. Make a database to keep items in a named
+  place.` and **Add folder to database…** disabled. **Try sample files**:
+  8 rows, all **Temp**; note `8 temp items kept in this browser (Temp) …`;
+  Temp store held 8 file records with blobs. Reload: the same 8 rows came
+  back as Temp and `holiday-photo.png` opened in Preview. **Databases…**
+  menu: `In use (active)`, `✓ Temp — this browser (Chrome-7EVW) · this
+  browser · 8 temp items`, the Temp line, `New database…`, `Empty temp (8)…`.
+  **New database…** `B40 Work`: bar switched to `Active database: "B40 Work"
+  · this browser · 0 sources · 0 files · 0 bytes · Temp items: 8 (kept in
+  this browser)`. Row menu for `garden-notes.txt`: `Put in "B40 Work"
+  (active)`, `New database and put here…`, the Temp line, `Remove from case
+  files`, `Clear selection`. **Put in "B40 Work"**: green badge, bar `1 source
+  · 1 file · 200 bytes · Temp items: 7 (kept in this browser)`, Temp store
+  record `B40 Work:b40-work`; reload kept 1 green and 7 Temp badges. A made
+  folder `tmp-b40-folder` (alpha.txt, sub/beta.csv with
+  `webkitRelativePath`) saved as a folder record; reload restored the folder,
+  it expanded to `sub` and `alpha.txt`, and `beta.csv` opened as `CSV table ·
+  text/csv · 12 bytes`. **Empty "B40 Work"…**: dialog named `1 source, 1 file
+  and 200 bytes` with `Cancel`, `Save a copy first`, `Empty "B40 Work"`;
+  **Save a copy first** showed `Saved the copy
+  FileCraft-b40-work-Chrome-7EVW.master.filedb.json to your Downloads folder.`
+  (the preview download event did not fire). **Empty "B40 Work"**: bar `0
+  sources · 0 files · 0 bytes · Temp items: 9 …`, the saved row went back to
+  Temp, Temp store `savedTo` cleared. **Empty temp…** dialog: `9 temp items
+  are kept in this browser only …` with `Cancel`, `Put all in "B40 Work"
+  first`, `Empty temp`; **Put all in "B40 Work" first** made 9 sources · 10
+  files · 33 KB, all rows green, the dialog then said `There are no temp
+  items left.` with only `Cancel` and the note `Temp items are now in "B40
+  Work". …`. Added a made file `newtemp.txt`: `Temp items: 1`; reload kept 8
+  green rows and 1 Temp row; **Empty temp…** with `Empty temp` removed only
+  that row (8 green rows and 8 Temp records stayed). The × button removed a
+  Temp row and its Temp record (9 → 8). **Clear all** confirm `Clear all case
+  files? 8 temp items are kept in this browser only and will be removed. Files
+  and folders on disk do not change.` emptied the list and the Temp store;
+  reload stayed empty. An old default record named `My browser (Chrome-7EVW)`
+  was renamed to `Temp — this browser (Chrome-7EVW)` on reload. In the File
+  library the Database list showed `Temp — this browser (Chrome-7EVW)`, the
+  button was `Empty…`; **Empty…** with confirm OK gave toast `Emptied "B40
+  Work".`, totals `0 sources · 0 files · 0 B`, and after **Back to file
+  detective** the rows were Temp again. No page errors. Screenshots viewed:
+  `shots/filecraft-62-build40-temp-db-menu-1280.png`,
+  `shots/filecraft-65-build40-folder-restored-1280.png`,
+  `shots/filecraft-67-build40-empty-db-dialog-1280.png`,
+  `shots/filecraft-70-build40-empty-temp-dialog-1280.png`.
+- Build 40 (Local server mode): local Node server (`--port 3000 --host
+  0.0.0.0 --data` to a temporary folder) through the preview host. Bar
+  `Active database: "Default" · local server · 0 sources · 0 files · 0 bytes
+  · No temp items.`; loaded 8 sample files → `Temp items: 8 (kept in this
+  browser)`, Temp store 8. Created `B40 Server DB`; row menu listed `Put in
+  "B40 Server DB" (active)` and `Put in "Default"`; **Put in "B40 Server
+  DB"** gave `1 source · 1 file · 200 bytes · Temp items: 7 …`; reload under
+  server mode restored 8 rows with 1 green and 7 Temp badges. **Empty "B40
+  Server DB"…** (counts shown after `?details=1`): **Save a copy first**
+  showed `Could not save a copy: Save a copy works for browser databases. In
+  local server mode, the database file is on disk in the server data
+  folder.`; **Empty "B40 Server DB"** deleted the server source: bar `0
+  sources · 0 files · 0 bytes · Temp items: 8 …`, row back to Temp. Switched
+  to `Default`, put `holiday-photo.png` in it: menu showed `✓ "Default" ·
+  local server · 1 source · 1 file`, `B40 Server DB · 0 sources · 0 files`,
+  and the Empty dialog named `1 source, 1 file and 24 KB`; **Cancel** closed
+  it. No page errors.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
@@ -1556,7 +1650,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

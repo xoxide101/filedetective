@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=39">
+<link rel="stylesheet" href="./app.css?v=40">
 </head>
 <body>
 
@@ -32,12 +32,12 @@
   <div class="fc-top-actions">
     <input type="file" id="fc-file" multiple hidden>
     <input type="file" id="fc-folder" webkitdirectory directory multiple hidden>
-    <button class="btn primary" id="fc-open" data-action="open" title="Open files in Case files to inspect them. Case files are not saved in a database.">Open file…</button>
-    <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Open a folder in Case files to inspect it. It is not saved in a database until you add it.">Open folder…</button>
+    <button class="btn primary" id="fc-open" data-action="open" title="Open files in Case files to inspect them. Temp items are kept in this browser.">Open file…</button>
+    <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Open a folder in Case files to inspect it. Temp items are kept in this browser until you put them in a named database.">Open folder…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 39</span>
+    <span class="fc-build" id="fc-build">Build 40</span>
   </div>
 </header>
 
@@ -97,7 +97,7 @@
     </div>
     <div class="fc-temp-note" id="fc-temp-note" hidden></div>
     <ul class="fc-list" id="fc-list" role="tree" aria-label="Case files tree"></ul>
-    <p class="fc-side-foot">Temp case files stay in this tab until you put them in a database. Right-click an item to put it in a database. Saved files stay in the library. Nothing is uploaded.</p>
+    <p class="fc-side-foot">Temp case files are kept in this browser until you put them in a named database or delete them. Right-click an item to put it in a database. Saved copies stay in the library. Nothing is uploaded.</p>
   </aside>
   <section class="fc-main" id="fc-main" aria-label="File report">
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
@@ -155,7 +155,7 @@
         <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
         <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-save">Save now</button>
         <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default">Set as master</button>
-        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear">Clear data</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear" title="Remove all sources and files from this database. The database stays.">Empty…</button>
       </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
@@ -336,19 +336,33 @@
 </div>
 
 <div class="fc-lib-ctx fc-ctx" id="fc-ctx" role="menu" aria-label="Case files actions" hidden></div>
+<div class="fc-modal" id="fc-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="fc-dialog-title" aria-describedby="fc-dialog-sub">
+  <div class="fc-modal-box fc-dialog-box">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-dialog-title"></h2>
+        <p id="fc-dialog-sub"></p>
+      </div>
+      <button class="btn sm" type="button" data-action="dialog-cancel">Close</button>
+    </div>
+    <div class="fc-dialog-body" id="fc-dialog-body"></div>
+    <p class="fc-dialog-msg" id="fc-dialog-msg" role="status"></p>
+    <div class="fc-dialog-acts" id="fc-dialog-acts"></div>
+  </div>
+</div>
 <div class="fc-drop" id="fc-drop" hidden><div class="fc-drop-box">Drop files or folders to inspect them</div></div>
 <div class="fc-toast" id="fc-toast" role="status" aria-live="polite"></div>
 
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=39"></script>
-<script src="./js/identify.js?v=39"></script>
-<script src="./js/hash.js?v=39"></script>
-<script src="./js/zip.js?v=39"></script>
-<script src="./js/tables.js?v=39"></script>
-<script src="./js/app.js?v=39"></script>
-<script src="./js/catalog-browser.js?v=39"></script>
-<script src="./js/catalog.js?v=39"></script>
+<script src="./js/types.js?v=40"></script>
+<script src="./js/identify.js?v=40"></script>
+<script src="./js/hash.js?v=40"></script>
+<script src="./js/zip.js?v=40"></script>
+<script src="./js/tables.js?v=40"></script>
+<script src="./js/app.js?v=40"></script>
+<script src="./js/catalog-browser.js?v=40"></script>
+<script src="./js/catalog.js?v=40"></script>
 </body>
 </html>
