@@ -448,6 +448,48 @@ async function startServer(opts = {}) {
       return sendJson(res, 200, store.storage(lid));
     }
 
+    if (p === '/api/analysis' && method === 'GET') {
+      const q = u.searchParams;
+      const lid = q.get('library') ? Number(q.get('library')) : null;
+      if (q.get('library') && (!Number.isFinite(lid) || lid <= 0)) throw httpError(400, 'Bad library id.');
+      if (lid) requireLib(lid);
+      return sendJson(res, 200, store.analysis({
+        libraryId: lid, path: q.get('path') || '', minSize: q.get('minSize'), maxSize: q.get('maxSize'),
+        olderDays: q.get('olderDays'), ext: q.get('ext') || '', exclude: q.get('exclude') || '',
+      }));
+    }
+
+    if (p === '/api/snapshots') {
+      if (method === 'GET') return sendJson(res, 200, { snapshots: store.listSnapshots() });
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const libId = body.libraryId ? Number(body.libraryId) : null;
+        if (libId) requireLib(libId);
+        const snapshot = store.createSnapshot(body.name, libId);
+        return sendJson(res, 201, { snapshot, snapshots: store.listSnapshots() });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+
+    if (p === '/api/snapshots/compare' && method === 'GET') {
+      const q = u.searchParams;
+      const from = q.get('from') || '', to = q.get('to') || '';
+      if (!from || !to) throw httpError(400, 'Pick two snapshots to compare.');
+      const libId = q.get('library') ? Number(q.get('library')) : null;
+      if (q.get('library') && (!Number.isFinite(libId) || libId <= 0)) throw httpError(400, 'Bad library id.');
+      if (libId) requireLib(libId);
+      return sendJson(res, 200, store.compareSnapshots(from, to, libId));
+    }
+
+    const snapM = /^\/api\/snapshots\/(\d+)$/.exec(p);
+    if (snapM && method === 'DELETE') {
+      const id = Number(snapM[1]);
+      const snap = store.getSnapshot(id);
+      if (!snap) throw httpError(404, 'Snapshot not found.');
+      store.deleteSnapshot(id);
+      return sendJson(res, 200, { ok: true, removed: snap.name, snapshots: store.listSnapshots() });
+    }
+
     if (p === '/api/search' && method === 'GET') {
       const q = u.searchParams;
       const libraryId = q.get('library') ? Number(q.get('library')) : null;
@@ -557,6 +599,14 @@ async function startServer(opts = {}) {
       if (sub === 'storage' && method === 'GET') {
         requireLib(id);
         return sendJson(res, 200, store.storage(id));
+      }
+      if (sub === 'analysis' && method === 'GET') {
+        requireLib(id);
+        const q = u.searchParams;
+        return sendJson(res, 200, store.analysis({
+          libraryId: id, path: q.get('path') || '', minSize: q.get('minSize'), maxSize: q.get('maxSize'),
+          olderDays: q.get('olderDays'), ext: q.get('ext') || '', exclude: q.get('exclude') || '',
+        }));
       }
       if (sub === 'export' && method === 'GET') {
         requireLib(id);

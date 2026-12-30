@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 31** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 32** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -432,6 +432,30 @@ first browser's file. Opening a file from a copy pulled from another copy (a
 3rd database) now follows the pull chain back to the original folder. In
 browser mode, Store, Pull again, export, Rename current and Remove source work
 too.
+
+Build 32 adds **Database files…** and an **Analysis** tab to the File library.
+
+**Database files…** is a file manager for database files. In browser mode the
+built-in database is the **Master DB**. Make a new Master DB (**New master…**),
+set another database as the Master DB (**Set as master**, also in the
+Databases row), **Load / Use**, **Rename**, **Save copy**
+(`FileCraft-<slug>-<Browser-TAG>.master.filedb.json`) or **Delete** a database
+that is not the Master DB. **Load file as database…** reads a `.filedb.json`
+file (a saved Master copy or a folder database file) as a new database. Each
+source in a folder DB shows its folder database file with **Save file**,
+**Load from file**, **Rename file** and **Delete file**. In Local server mode
+the same window lists the SQLite databases on the server with Load / Use,
+Rename and Delete.
+
+The **Analysis** tab shows space use for the selected source or all sources:
+size filters (min and max MB), older than days, extension list and exclude
+name patterns; total size, file, folder and zero-byte counts; a treemap with
+folder drill-down; a folder size tree with percent bars; file types and file
+age breakdowns; largest and oldest files; snapshots with compare (From and To,
+including Current) for added, removed, grown and smaller files; and
+**Download HTML report**. TreeSize desktop features that need Windows admin
+access (NTFS/MFT direct scan, shell integration, Recycle Bin, secure delete,
+scheduled background scans or email) are not part of FileCraft.
 
 ### 2. Inspect it
 
@@ -1125,6 +1149,34 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-44-build31-pull-chain-1280.png` and
   `shots/filecraft-44-build31-renamed-1280.png` viewed.
 
+- Build 32 (Database files manager and Analysis tab): preview browser checks,
+  1280 × 800 and 600 × 900. In browser mode: New master made `Master Lab`;
+  Add folder with an in-page directory handle wrote
+  `FileCraft-master-lab-Chrome-USH6.filedb.json` and indexed 6 files (698 KB);
+  folder file Save, Rename to `Folder-Audit.filedb.json`, Load from file,
+  Delete and Save again worked; Save copy made a `filecraft-browser-master`
+  Blob (4,033 bytes, 6 files) and clicked an anchor with
+  `FileCraft-master-lab-Chrome-USH6.master.filedb.json`; Rename DB, New master
+  `Second Master`, Set as master, Load / Use, Delete `Third Copy`, Load file
+  as database (master copy and folder file) worked. Analysis showed treemap,
+  folder tree with percent bars, types, ages, largest and oldest; extension
+  `txt` + older than 30 days gave 1 file (`old.txt`, 9 B); Clear restored
+  698 KB; a rescan after adding `Docs/third.pdf` showed Added 1 (+11.7 KB) in
+  Compare; Delete snapshot cleared it; Download HTML report made a 3,349-byte
+  HTML Blob and clicked `filecraft-space-report.html`; a treemap file tile
+  opened `new.txt` in FileCraft. At 600 × 900 no sideways scroll (document
+  width 585). Server mode (local Node server, fresh data): Database files
+  listed `Default` (MASTER DB) and `Work` with Load / Use, Rename, Delete;
+  renamed `Work` to `Work Two` and deleted it; Analysis showed 6 files,
+  68.4 KB; `txt` + older than 30 days gave `old.txt`; saved snapshots,
+  rescanned after adding `newscan.txt`, and Compare showed Added 1
+  (`Docs/newscan.txt`, +25 B); HTML report held `newscan.txt`. No page errors.
+  Screenshots viewed: `shots/filecraft-46-build32-files-modal-1280.png`,
+  `shots/filecraft-46-build32-analysis-1280.png`,
+  `shots/filecraft-46-build32-analysis-compare-1280.png`,
+  `shots/filecraft-46-build32-analysis-mobile-600.png` and
+  `shots/filecraft-46-build32-server-analysis-full-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1136,7 +1188,13 @@ a picked folder was not kept across a browser restart; browser mode was tried
 in Chromium only and has no OCR. For Build 31, the browser download event for
 CSV/JSONL export did not fire in the preview (the Blob and anchor click were
 seen); nested browser pulls used an in-page directory handle, not a real
-folder. For
+folder. For Build 32, folder database file checks in the browser used an
+in-page directory handle, not a real folder on disk; the preview browser
+download event did not fire for Save copy and the HTML report (the Blob and
+anchor click were seen); snapshot compare checks file names and sizes between
+snapshots, not an NTFS changelog; desktop TreeSize features (NTFS/MFT scan,
+shell integration, Recycle Bin, secure delete, scheduled scans, email) were not
+added. For
 Build 3, real files made by other apps (Krita, Nikon, AVCHD) were not tried, and
 the 600 × 900 layout was not checked again. For Build 8, real files from
 ASP/ASP.NET, Stata, RealPlayer, BinHex and ARC tools were not tried, and the

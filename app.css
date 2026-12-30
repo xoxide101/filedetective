@@ -560,6 +560,63 @@ code { font-family: var(--mono); font-size: .92em; }
 .fc-lib-textacts { display: flex; gap: 6px; padding: 0 18px 8px; flex-wrap: wrap; }
 .fc-lib-textacts a.btn { text-decoration: none; }
 .fc-lib-textpre { margin: 0 18px 16px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line-2); border-radius: 9px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); max-height: 55vh; }
+/* ---------- Build 32: database file manager, TreeSize-style analysis ---------- */
+.fc-lib-filesbtn { margin-left: auto; }
+.fc-lib-filesbox { width: min(1000px, 100%); }
+.fc-lib-filesacts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 6px; align-items: center; }
+.fc-lib-files-hint { padding: 0 18px 6px; }
+.fc-lib-err.fc-lib-files-hint { padding: 0 18px 10px; }
+.fc-lib-files-list { overflow: auto; padding: 4px 18px 16px; display: flex; flex-direction: column; gap: 8px; }
+.fc-lib-filecard { border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); padding: 9px 11px; }
+.fc-lib-filedb.on { border-color: var(--amber); box-shadow: inset 3px 0 0 var(--amber); }
+.fc-lib-filerow { display: flex; gap: 8px 10px; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; }
+.fc-lib-filemain { min-width: 0; flex: 1 1 240px; }
+.fc-lib-filemain b { font-size: 14px; overflow-wrap: anywhere; }
+.fc-lib-fileacts { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.fc-lib-folderfiles { margin: 8px 0 0 4px; padding-left: 10px; border-left: 3px solid var(--line-2); display: flex; flex-direction: column; gap: 4px; }
+.fc-lib-fileline { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--line-2); font-size: 12px; }
+.fc-lib-fileline:first-child { border-top: 0; }
+.fc-lib-fileline code, .fc-lib-files-list code { font: 11.5px var(--mono); overflow-wrap: anywhere; }
+.fc-lib-anhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.fc-lib-anpath { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
+.fc-lib-anpath .btn.sm { padding: 3px 7px; }
+.fc-lib-anfilters { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: flex-end; margin-bottom: 10px; }
+.fc-lib-anfilters label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.fc-lib-anfilters input { width: 96px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; font: 12px var(--sans); background: #fff; color: var(--ink); }
+.fc-lib-anfilters input.wide { width: 160px; }
+.fc-lib-treemap { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; min-height: 92px; background: var(--paper); border: 1px solid var(--line-2); border-radius: 10px; padding: 5px; margin-bottom: 12px; }
+.fc-lib-tile { border: 0; border-radius: 7px; color: #fff; text-align: left; padding: 6px 8px; cursor: pointer; overflow: hidden; min-height: 58px; display: flex; flex-direction: column; justify-content: space-between; font: 12px var(--sans); }
+.fc-lib-tile:hover { filter: brightness(1.12); }
+.fc-lib-tile b { font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-lib-tile small { font-size: 10.5px; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-lib-antree { display: flex; flex-direction: column; gap: 1px; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
+.fc-lib-antree-row { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 3px 0; min-width: 0; }
+.fc-lib-antree-row .ind { flex: none; color: var(--dim); font-family: var(--mono); font-size: 9px; }
+.fc-lib-antree-row button { border: 0; background: transparent; padding: 0; font: 600 12px var(--sans); color: var(--ink); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; text-align: left; }
+.fc-lib-antree-row button:hover { color: var(--amber-2); }
+.fc-lib-antree-row .bar, .fc-lib-an-row .bar { flex: 1 1 40px; height: 7px; background: var(--paper-2); border-radius: 99px; overflow: hidden; min-width: 24px; }
+.fc-lib-antree-row .bar i, .fc-lib-an-row .bar i { display: block; height: 100%; background: var(--amber); border-radius: 99px; }
+.fc-lib-antree-row .val { flex: none; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.fc-lib-an-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.fc-lib-an-card { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 11px; min-width: 0; }
+.fc-lib-an-card h4 { margin: 0 0 6px; font: 700 11.5px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .6px; color: var(--amber-2); }
+.fc-lib-an-row { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 4px; }
+.fc-lib-an-row .lbl { flex: 0 0 86px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.fc-lib-an-row .val { flex: 0 0 auto; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.fc-lib-snaps { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 11px; margin-top: 12px; }
+.fc-lib-snaps h4 { margin: 0 0 5px; font: 700 11.5px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .6px; color: var(--amber-2); }
+.fc-lib-snaprow { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--line-2); font-size: 12px; }
+.fc-lib-snaprow:first-of-type { border-top: 0; }
+.fc-lib-snapcmp { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: flex-end; margin-top: 8px; }
+.fc-lib-snapcmp label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.fc-lib-snapcmp select { padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; font: 12px var(--sans); background: #fff; color: var(--ink); max-width: 220px; }
+.fc-lib-cmp { margin-top: 8px; background: var(--paper); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5; }
+.fc-lib-cmp details { margin-top: 4px; }
+.fc-lib-cmp summary { cursor: pointer; font-weight: 600; }
+.fc-lib-cmp ul { margin: 3px 0 0; padding-left: 18px; }
+.fc-lib-cmp li { margin: 2px 0; overflow-wrap: anywhere; }
+.fc-lib-delta.up { color: var(--bad); font-weight: 700; }
+.fc-lib-delta.down { color: var(--ok); font-weight: 700; }
 @media (max-width: 920px) {
   .fc-lib-wrap { grid-template-columns: minmax(0, 1fr); }
   .fc-lib-side { order: 2; }
@@ -575,4 +632,10 @@ code { font-family: var(--mono); font-size: .92em; }
   .fc-fold-acts { margin-left: auto; }
   .fc-lib-searchbar select { flex: 1 1 120px; }
   .fc-lib-top-actions { width: 100%; }
+  .fc-lib-an-grid { grid-template-columns: 1fr; }
+  .fc-lib-files-list, .fc-lib-filesacts, .fc-lib-files-hint { padding-left: 10px; padding-right: 10px; }
+  .fc-lib-anfilters input, .fc-lib-anfilters input.wide { width: 100%; }
+  .fc-lib-anfilters label { flex: 1 1 130px; }
+  .fc-lib-antree-row button { max-width: 46%; }
+  .fc-lib-antree-row .val { font-size: 10px; }
 }

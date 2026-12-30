@@ -45,6 +45,158 @@ function mapFileRow(r) {
   return out;
 }
 
+/* ---------- TreeSize-style analysis helpers (shared shape with browser backend) ---------- */
+function normRel(s) { return String(s == null ? '' : s).replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''); }
+function dirOf(rel) { const r = normRel(rel); const i = r.lastIndexOf('/'); return i >= 0 ? r.slice(0, i) : ''; }
+function excludeRegexes(raw) {
+  return String(raw || '').split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).map((p) => {
+    const g = p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+    try { return new RegExp('(^|/)' + g + '(/|$)', 'i'); } catch (e) { return null; }
+  }).filter(Boolean);
+}
+function normalizeAnalysisOpts(raw) {
+  const o = raw || {};
+  const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    libraryId: o.libraryId ? Number(o.libraryId) : null,
+    path: normRel(o.path),
+    minSize: num(o.minSize), maxSize: num(o.maxSize), olderDays: num(o.olderDays),
+    ext: String(o.ext || '').trim(), exclude: String(o.exclude || '').trim(),
+  };
+}
+function rowMatchesAnalysis(f, opt, now, excludes) {
+  const rel = normRel(f.relPath);
+  if (opt.path && !(rel === opt.path || rel.startsWith(opt.path + '/'))) return false;
+  if (opt.minSize != null && f.size < opt.minSize) return false;
+  if (opt.maxSize != null && f.size > opt.maxSize) return false;
+  if (opt.olderDays != null && opt.olderDays > 0) {
+    if (!(f.mtimeMs > 0) || f.mtimeMs > now - opt.olderDays * 86400000) return false;
+  }
+  if (opt.ext) {
+    const want = opt.ext.split(/[,\s]+/).map((x) => x.replace(/^\./, '').toLowerCase()).filter(Boolean);
+    if (want.length && want.indexOf('*') < 0) {
+      const e = String(f.ext || '').toLowerCase();
+      if (e === '') { if (want.indexOf('none') < 0 && want.indexOf('(none)') < 0) return false; }
+      else if (want.indexOf(e) < 0) return false;
+    }
+  }
+  if (excludes.length && excludes.some((re) => re.test(rel))) return false;
+  return true;
+}
+function buildAnalysisRows(rows, filters, now) {
+  const scopePath = normRel(filters.path);
+  const folderMap = new Map();
+  const addFolder = (rel, size) => {
+    let cur = rel;
+    while (cur && cur !== scopePath) {
+      if (!folderMap.has(cur)) folderMap.set(cur, { relPath: cur, name: cur.slice(cur.lastIndexOf('/') + 1), parentRel: dirOf(cur), size: 0, files: 0 });
+      const fo = folderMap.get(cur); fo.size += size; fo.files += 1;
+      const i = cur.lastIndexOf('/'); cur = i >= 0 ? cur.slice(0, i) : '';
+      if (scopePath && !(cur === scopePath || cur.startsWith(scopePath + '/'))) break;
+    }
+  };
+  const withFolder = rows.map((r) => {
+    const relPath = normRel(r.relPath);
+    const folderRel = r.folderRel != null ? normRel(r.folderRel) : dirOf(relPath);
+    if (folderRel) addFolder(folderRel, r.size || 0);
+    return Object.assign({}, r, { relPath, folderRel });
+  });
+  const childrenByParent = new Map();
+  for (const fo of folderMap.values()) {
+    if (scopePath && !(fo.relPath === scopePath || fo.relPath.startsWith(scopePath + '/'))) continue;
+    if (fo.relPath === scopePath) continue;
+    const key = fo.parentRel;
+    if (!childrenByParent.has(key)) childrenByParent.set(key, []);
+    childrenByParent.get(key).push(fo);
+  }
+  for (const arr of childrenByParent.values()) arr.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  const folders = [];
+  const walkFolders = (parent, depth) => {
+    for (const fo of childrenByParent.get(parent) || []) {
+      folders.push({ relPath: fo.relPath, parentRel: fo.parentRel, name: fo.name, depth, size: fo.size, files: fo.files });
+      walkFolders(fo.relPath, depth + 1);
+    }
+  };
+  walkFolders(scopePath, 1);
+
+  const totalBytes = withFolder.reduce((s, r) => s + (r.size || 0), 0);
+  const totalFiles = withFolder.length;
+  const typesMap = new Map();
+  for (const r of withFolder) {
+    const e = String(r.ext || '').toLowerCase();
+    const key = e || 'none';
+    if (!typesMap.has(key)) typesMap.set(key, { key, label: e ? '.' + e.toUpperCase() : 'No extension', files: 0, bytes: 0 });
+    const t = typesMap.get(key); t.files++; t.bytes += r.size || 0;
+  }
+  const types = Array.from(typesMap.values()).sort((a, b) => b.bytes - a.bytes || b.files - a.files).slice(0, 40);
+  types.forEach((t) => { t.share = totalBytes ? t.bytes / totalBytes : 0; });
+
+  const ageDefs = [
+    ['today', 'Today', 0, 1], ['week', '1–7 days', 1, 7], ['month', '8–30 days', 7, 30],
+    ['year', '31–365 days', 30, 365], ['three', '1–3 years', 365, 1095], ['older', 'Over 3 years', 1095, Infinity],
+    ['unknown', 'Unknown date', null, null],
+  ];
+  const ages = ageDefs.map(([key, label]) => ({ key, label, files: 0, bytes: 0 }));
+  const ageByKey = new Map(ages.map((a) => [a.key, a]));
+  for (const r of withFolder) {
+    let key = 'unknown';
+    if (r.mtimeMs > 0) {
+      const days = (now - r.mtimeMs) / 86400000;
+      if (days < 1) key = 'today'; else if (days <= 7) key = 'week'; else if (days <= 30) key = 'month'; else if (days <= 365) key = 'year'; else if (days <= 1095) key = 'three'; else key = 'older';
+    }
+    const a = ageByKey.get(key); a.files++; a.bytes += r.size || 0;
+  }
+  ages.forEach((a) => { a.share = totalBytes ? a.bytes / totalBytes : 0; });
+
+  const largest = withFolder.slice().sort((a, b) => (b.size || 0) - (a.size || 0) || a.name.localeCompare(b.name)).slice(0, 20);
+  const oldest = withFolder.filter((r) => r.mtimeMs > 0).sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name)).slice(0, 20);
+
+  const directFolders = (childrenByParent.get(scopePath) || []).map((fo) => ({ type: 'folder', name: fo.name, path: fo.relPath, size: fo.size, files: fo.files }));
+  const directFiles = withFolder.filter((r) => r.folderRel === scopePath).map((r) => ({ type: 'file', id: r.id, name: r.name, path: r.relPath, size: r.size || 0, kind: r.kind || 'other', ext: r.ext || '' }));
+  directFiles.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  let items = directFolders.concat(directFiles);
+  items.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  if (items.length > 24) {
+    const kept = items.slice(0, 23);
+    const rest = items.slice(23);
+    kept.push({ type: 'other', name: (rest.length) + ' more items', path: '', size: rest.reduce((s, x) => s + (x.size || 0), 0), count: rest.length });
+    items = kept;
+  }
+  return {
+    totals: { files: totalFiles, bytes: totalBytes, folders: folders.length, zeroByte: withFolder.filter((r) => !(r.size > 0)).length },
+    folders, types, ages, largest, oldest,
+    treemap: { path: scopePath, items },
+  };
+}
+function compareSnapshotEntries(fromName, fromEntries, toName, toEntries) {
+  const mapOf = (list) => { const m = new Map(); for (const e of list || []) m.set((e.library || '') + '\u0000' + normRel(e.relPath), e); return m; };
+  const a = mapOf(fromEntries), b = mapOf(toEntries);
+  const added = [], removed = [], grown = [], shrunk = [];
+  for (const [k, e] of b) {
+    if (!a.has(k)) added.push({ library: e.library || '', relPath: normRel(e.relPath), size: e.size || 0 });
+  }
+  for (const [k, e] of a) {
+    if (!b.has(k)) { removed.push({ library: e.library || '', relPath: normRel(e.relPath), size: e.size || 0 }); continue; }
+    const n = b.get(k);
+    const delta = (n.size || 0) - (e.size || 0);
+    if (delta > 0) grown.push({ library: n.library || '', relPath: normRel(n.relPath), from: e.size || 0, to: n.size || 0, delta });
+    else if (delta < 0) shrunk.push({ library: n.library || '', relPath: normRel(n.relPath), from: e.size || 0, to: n.size || 0, delta });
+  }
+  const byAbs = (x, y) => Math.abs(y.delta || y.size || 0) - Math.abs(x.delta || x.size || 0);
+  added.sort(byAbs); removed.sort(byAbs); grown.sort(byAbs); shrunk.sort(byAbs);
+  const sum = (list) => list.reduce((s, x) => s + (x.size || 0), 0);
+  const fromBytes = (fromEntries || []).reduce((s, x) => s + (x.size || 0), 0);
+  const toBytes = (toEntries || []).reduce((s, x) => s + (x.size || 0), 0);
+  return {
+    from: { name: fromName }, to: { name: toName },
+    summary: {
+      fromFiles: (fromEntries || []).length, toFiles: (toEntries || []).length, fromBytes, toBytes, bytesDelta: toBytes - fromBytes,
+      addedCount: added.length, removedCount: removed.length, grownCount: grown.length, shrunkCount: shrunk.length, changedCount: added.length + removed.length + grown.length + shrunk.length,
+    },
+    added: added.slice(0, 50), removed: removed.slice(0, 50), grown: grown.slice(0, 50), shrunk: shrunk.slice(0, 50),
+  };
+}
+
 class CatalogStore {
   constructor({ dataDir }) {
     this.dataDir = dataDir;
@@ -122,6 +274,13 @@ class CatalogStore {
         origin_library_name TEXT NOT NULL,
         selection TEXT NOT NULL DEFAULT '[]',
         updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        scope TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL
       );
     `);
 
@@ -575,6 +734,105 @@ class CatalogStore {
       });
     }
     if (!out.length) throw new Error('None of the selected files or folders were found.');
+    return out;
+  }
+
+  /* ---------- TreeSize-style analysis and snapshots ---------- */
+  analysis(opts) {
+    const opt = normalizeAnalysisOpts(opts);
+    let lib = null;
+    if (opt.libraryId) {
+      lib = this.getLibrary(opt.libraryId);
+      if (!lib) { const e = new Error('Source not found.'); e.status = 404; throw e; }
+    }
+    const now = Date.now();
+    const params = opt.libraryId ? [opt.libraryId] : [];
+    const sql = `SELECT f.id, f.library_id, f.folder_id, l.name AS library_name, f.name, f.rel_path, f.ext, f.kind, f.mime, f.size, f.mtime_ms,
+      f.sha256, f.text_source, f.text_state, f.text_chars, f.ocr, f.text_note
+      FROM files f JOIN libraries l ON l.id = f.library_id${opt.libraryId ? ' WHERE f.library_id = ?' : ''} ORDER BY l.name COLLATE NOCASE, f.rel_path COLLATE NOCASE`;
+    const excludes = excludeRegexes(opt.exclude);
+    const rows = [];
+    for (const r of this.db.prepare(sql).iterate(...params)) {
+      const f = mapFileRow(r);
+      f.relPath = normRel(f.relPath);
+      if (rowMatchesAnalysis(f, opt, now, excludes)) rows.push(f);
+    }
+    const out = buildAnalysisRows(rows, opt, now);
+    out.scope = { libraryId: opt.libraryId, libraryName: lib ? lib.name : 'All sources', path: opt.path, all: !opt.libraryId };
+    out.filters = { minSize: opt.minSize, maxSize: opt.maxSize, olderDays: opt.olderDays, ext: opt.ext, exclude: opt.exclude };
+    return out;
+  }
+
+  snapshotEntries(libraryId) {
+    let lib = null;
+    if (libraryId) {
+      lib = this.getLibrary(libraryId);
+      if (!lib) { const e = new Error('Source not found.'); e.status = 404; throw e; }
+    }
+    const sql = `SELECT l.name AS library_name, f.rel_path, f.size, f.mtime_ms, f.kind FROM files f JOIN libraries l ON l.id = f.library_id${libraryId ? ' WHERE f.library_id = ?' : ''} ORDER BY l.name COLLATE NOCASE, f.rel_path COLLATE NOCASE`;
+    const entries = [];
+    for (const r of this.db.prepare(sql).iterate(...(libraryId ? [Number(libraryId)] : []))) {
+      entries.push({ library: r.library_name, relPath: normRel(r.rel_path), size: r.size || 0, mtimeMs: r.mtime_ms || 0, kind: r.kind || 'other' });
+    }
+    return { scope: { libraryId: libraryId ? Number(libraryId) : null, libraryName: lib ? lib.name : 'All sources', all: !libraryId }, entries };
+  }
+
+  snapshotSummary(row) {
+    let data = { entries: [], scope: {} };
+    try { data = JSON.parse(row.data); } catch (e) { /* ignore */ }
+    const entries = Array.isArray(data.entries) ? data.entries : [];
+    return {
+      id: row.id, name: row.name, createdAt: row.created_at, scope: row.scope || '',
+      files: entries.length, bytes: entries.reduce((s, x) => s + (x.size || 0), 0),
+    };
+  }
+
+  createSnapshot(name, libraryId) {
+    const { scope, entries } = this.snapshotEntries(libraryId);
+    const clean = String(name == null ? '' : name).trim().slice(0, 80) || ('Snapshot ' + new Date().toLocaleString());
+    const now = Date.now();
+    const info = this.db.prepare('INSERT INTO snapshots(name, created_at, scope, data) VALUES (?, ?, ?, ?)')
+      .run(clean, now, scope.libraryName, JSON.stringify({ scope, entries }));
+    return this.getSnapshot(Number(info.lastInsertRowid));
+  }
+
+  getSnapshot(id) {
+    const row = this.db.prepare('SELECT * FROM snapshots WHERE id = ?').get(Number(id));
+    if (!row) return null;
+    const out = this.snapshotSummary(row);
+    try {
+      const data = JSON.parse(row.data);
+      out.scopeInfo = data.scope || null;
+      out.entries = Array.isArray(data.entries) ? data.entries : [];
+    } catch (e) { out.entries = []; }
+    return out;
+  }
+
+  listSnapshots() {
+    return this.db.prepare('SELECT * FROM snapshots ORDER BY created_at DESC, id DESC').all().map((r) => this.snapshotSummary(r));
+  }
+
+  deleteSnapshot(id) {
+    const row = this.db.prepare('SELECT id, name FROM snapshots WHERE id = ?').get(Number(id));
+    if (!row) return null;
+    this.db.prepare('DELETE FROM snapshots WHERE id = ?').run(Number(id));
+    return { id: row.id, name: row.name };
+  }
+
+  compareSnapshots(fromRef, toRef, libraryId) {
+    const load = (ref) => {
+      if (String(ref) === 'current') {
+        const cur = this.snapshotEntries(libraryId || null);
+        return { name: 'Current', entries: cur.entries };
+      }
+      const snap = this.getSnapshot(Number(ref));
+      if (!snap) { const e = new Error('Snapshot not found.'); e.status = 404; throw e; }
+      return { name: snap.name, entries: snap.entries || [] };
+    };
+    const from = load(fromRef), to = load(toRef);
+    const out = compareSnapshotEntries(from.name, from.entries, to.name, to.entries);
+    out.from.id = String(fromRef) === 'current' ? 'current' : Number(fromRef);
+    out.to.id = String(toRef) === 'current' ? 'current' : Number(toRef);
     return out;
   }
 

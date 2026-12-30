@@ -190,6 +190,7 @@ list inside the app.
   letters such as G:\My Drive and G:\Shared drives.
 - Build 30: File library browser storage is now the default. First open makes a built-in database named `My browser (<Browser-TAG>)`, unique to this browser and saved in it. Save now, Clear data, Set as default, and Remove current; the default cannot be removed. Add folder makes and uses `FileCraft-<database>-<Browser-TAG>.filedb.json` inside the chosen folder. Choose folder and drop index for this session only. Local server mode is optional for typed paths and OCR; both sides keep separate data. Browser storage is IndexedDB, not MySQL.
 - Build 31: Browser library fixes. Add folder writes only this browser and database's own `FileCraft-<database>-<Browser-TAG>.filedb.json` and does not overwrite another browser's file in the same folder. Store and Pull again with a 3rd database follows the pull chain to the original folder to open files. Browser mode Store, Pull again, export, rename and source removal were checked.
+- Build 32: File library Database files menu and Analysis tab. Database files: Master DB (built-in or pick another), New master, Set as master, Load / Use, Rename, Save copy, Delete, Load file as database, and folder DB file Save file / Load from file / Rename file / Delete file. Server mode lists SQLite databases with Load / Use, Rename and Delete. Analysis: size, age, extension and exclude filters; totals and zero-byte count; treemap with folder drill-down; folder size tree with percent bars; file types; file age; largest and oldest files; snapshots and compare with Current; HTML space report. TreeSize desktop features (NTFS/MFT scan, shell integration, Recycle Bin, secure delete, scheduled scans, email) are not included.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
@@ -198,7 +199,7 @@ list inside the app.
   real Google Drive or OneDrive sync folders, the Tesseract command-line
   program, `pdftoppm`, a real operating-system folder drag and folders with
   many thousands of files were not tried (the Build 22 folder drop used
-  synthetic folder entries, not a real drag from the desktop). For Build 31, browser CSV/JSONL download in the preview did not fire the download event (the Blob and anchor click were seen), and nested browser pulls used an in-page directory handle, not a real folder. The browser download dialog for the
+  synthetic folder entries, not a real drag from the desktop). For Build 31, browser CSV/JSONL download in the preview did not fire the download event (the Blob and anchor click were seen), and nested browser pulls used an in-page directory handle, not a real folder. For Build 32, browser folder database file checks used an in-page directory handle, not a real folder; the preview download event for Save copy and the HTML report did not fire (the Blob and anchor click were seen); snapshot compare checks file names and sizes, not an NTFS changelog. The browser download dialog for the
   export links was not observed in the cloud browser; the export requests were
   checked directly.
 

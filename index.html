@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=31">
+<link rel="stylesheet" href="./app.css?v=32">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 31</span>
+    <span class="fc-build" id="fc-build">Build 32</span>
   </div>
 </header>
 
@@ -132,8 +132,9 @@
             <button class="fc-lib-modebtn on" type="button" data-action="lib-mode" data-mode="browser" aria-pressed="true">This browser</button>
             <button class="fc-lib-modebtn" type="button" data-action="lib-mode" data-mode="server" id="fc-lib-mode-server" aria-pressed="false" hidden>Local server</button>
           </div>
+          <button class="btn sm fc-lib-filesbtn" type="button" data-action="lib-files-open">Database files…</button>
         </div>
-        <p id="fc-lib-dbs-explain">This browser has its own built-in database with a unique name. Save it, clear it, or set it as the default. Add a folder to make a database file inside that folder and index its files.</p>
+        <p id="fc-lib-dbs-explain">This browser has its own built-in Master DB with a unique name. Save it, clear it, or make it the master. Add a folder to make a folder database file inside that folder and index its files.</p>
       </div>
       <div class="fc-lib-dbs-row">
         <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
@@ -142,7 +143,7 @@
         <button class="btn sm" type="button" data-action="lib-db-new">Save and use</button>
         <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
         <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-save">Save now</button>
-        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default">Set as default</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default">Set as master</button>
         <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear">Clear data</button>
       </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
@@ -189,6 +190,7 @@
       <div class="fc-lib-tabs">
         <button class="fc-tab on" data-action="lib-tab" data-ltab="browse" role="tab" aria-selected="true">Browse</button>
         <button class="fc-tab" data-action="lib-tab" data-ltab="search" role="tab" aria-selected="false">Search</button>
+        <button class="fc-tab" data-action="lib-tab" data-ltab="analysis" role="tab" aria-selected="false">Analysis</button>
         <button class="fc-tab" data-action="lib-tab" data-ltab="storage" role="tab" aria-selected="false">Storage</button>
         <span class="fc-lib-searchmeta" id="fc-lib-searchmeta"></span>
       </div>
@@ -216,6 +218,26 @@
       <a class="btn sm" id="fc-lib-textdl" download>Download .txt</a>
     </div>
     <pre class="fc-lib-textpre" id="fc-lib-textpre"></pre>
+  </div>
+</div>
+
+<div class="fc-modal" id="fc-lib-filesmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-files-title">
+  <div class="fc-modal-box fc-lib-filesbox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-files-title">Database files</h2>
+        <p id="fc-lib-files-sub"></p>
+      </div>
+      <button class="btn sm" type="button" data-action="lib-files-close">Close</button>
+    </div>
+    <div class="fc-lib-filesacts">
+      <button class="btn sm" type="button" data-action="lib-files-newmaster">New master…</button>
+      <button class="btn sm" type="button" data-action="lib-files-import">Load file as database…</button>
+      <input type="file" id="fc-lib-files-input" accept=".json,.filedb" hidden>
+    </div>
+    <p class="fc-lib-hint fc-lib-files-hint" id="fc-lib-files-hint"></p>
+    <div class="fc-lib-files-list" id="fc-lib-files-list"></div>
+    <p class="fc-lib-err fc-lib-files-hint" id="fc-lib-files-err" role="alert"></p>
   </div>
 </div>
 
@@ -249,13 +271,13 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=31"></script>
-<script src="./js/identify.js?v=31"></script>
-<script src="./js/hash.js?v=31"></script>
-<script src="./js/zip.js?v=31"></script>
-<script src="./js/tables.js?v=31"></script>
-<script src="./js/app.js?v=31"></script>
-<script src="./js/catalog-browser.js?v=31"></script>
-<script src="./js/catalog.js?v=31"></script>
+<script src="./js/types.js?v=32"></script>
+<script src="./js/identify.js?v=32"></script>
+<script src="./js/hash.js?v=32"></script>
+<script src="./js/zip.js?v=32"></script>
+<script src="./js/tables.js?v=32"></script>
+<script src="./js/app.js?v=32"></script>
+<script src="./js/catalog-browser.js?v=32"></script>
+<script src="./js/catalog.js?v=32"></script>
 </body>
 </html>

@@ -67,6 +67,8 @@
     uploading: false, upload: null, storage: null, textFile: null, textUrl: null, autoName: '',
     db: '', dbs: [], dbBusy: false, sel: new Map(), selTo: '', ctx: null,
     storeMode: 'browser', serverAvailable: false, bootedMode: '',
+    an: { path: '', minMB: '', maxMB: '', olderDays: '', ext: '', exclude: '' }, analysis: null, anSnaps: [], anCompare: null,
+    filesOpen: false, filesData: null,
   };
   function modeDbKey() { return L.storeMode === 'browser' ? 'fc-lib-db-browser' : 'fc-lib-db'; }
   try {
@@ -468,6 +470,7 @@
       return showNoSource();
     }
     if (L.tab === 'search') return loadSearch(true);
+    if (L.tab === 'analysis') return loadAnalysis();
     if (L.tab === 'storage') return loadStorage();
   }
   function setTab(tab, load) {
@@ -480,7 +483,418 @@
     if (!load) return;
     if (tab === 'browse') { if (L.activeId > 0) loadBrowse(L.path, true); else showNoSource(); }
     else if (tab === 'search') loadSearch(true);
+    else if (tab === 'analysis') loadAnalysis();
     else loadStorage();
+  }
+
+  /* ---------- database file manager (Master DB + folder DB files) ---------- */
+  function downloadText(filename, text, type) {
+    try {
+      const blob = new Blob([text], { type: type || 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 2000);
+      return true;
+    } catch (e) { toast('Could not save the file: ' + (e.message || e)); return false; }
+  }
+  async function openFilesModal() {
+    const m = $('fc-lib-filesmodal');
+    if (!m) return;
+    L.filesOpen = true;
+    m.hidden = false;
+    const err = $('fc-lib-files-err'); if (err) err.textContent = '';
+    const list = $('fc-lib-files-list'); if (list) list.innerHTML = '<p class="fc-lib-hint">Reading database files…</p>';
+    try { await refreshFilesModal(); }
+    catch (e) { if (err) err.textContent = e.message || String(e); }
+  }
+  function closeFilesModal() {
+    const m = $('fc-lib-filesmodal');
+    if (m) m.hidden = true;
+    L.filesOpen = false;
+  }
+  async function refreshFilesModal() {
+    if (!L.filesOpen) return;
+    const data = await api('/api/databases');
+    const libsByDb = {};
+    if (L.storeMode === 'browser' && window.FileCraftBrowser) {
+      for (const d of data.databases || []) {
+        try { const out = await window.FileCraftBrowser.api('/api/libraries', {}, d.slug); libsByDb[d.slug] = out.libraries || []; }
+        catch (e) { libsByDb[d.slug] = []; }
+      }
+    }
+    L.filesData = { current: data.current || { slug: L.db }, dbs: data.databases || [], libsByDb };
+    renderFilesModal();
+  }
+  function renderFilesModal() {
+    if (!L.filesData) return;
+    const box = $('fc-lib-files-list'); if (!box) return;
+    const browser = L.storeMode === 'browser';
+    const tag = window.FileCraftBrowser ? window.FileCraftBrowser.tag() : '';
+    const dbs = L.filesData.dbs || [];
+    const curSlug = L.db;
+    if ($('fc-lib-files-sub')) $('fc-lib-files-sub').textContent = browser
+      ? 'Master DB and folder database files for this browser (' + tag + ').'
+      : 'SQLite database files on the local server.';
+    if ($('fc-lib-files-hint')) $('fc-lib-files-hint').textContent = browser
+      ? 'The Master DB is the main database for this browser. Folder DBs are database files inside added folders. Load file as database makes a new database from a .filedb.json file. Folder files can be read back with Load from file.'
+      : 'Server databases are SQLite files in the server data folder. Use, rename or remove them here. File copy, load and folder DB files are in browser mode.';
+    const nm = document.querySelector('[data-action="lib-files-newmaster"]'); if (nm) nm.hidden = !browser;
+    const imp = document.querySelector('[data-action="lib-files-import"]'); if (imp) imp.hidden = !browser;
+    const html = [];
+    for (const d of dbs) {
+      const master = browser ? !!d.isDefault : d.slug === 'default';
+      const libs = L.filesData.libsByDb[d.slug] || [];
+      const filesCount = libs.reduce((s, l) => s + (Number(l.fileCount) || 0), 0);
+      const bytes = libs.reduce((s, l) => s + (Number(l.totalBytes) || 0), 0);
+      html.push('<div class="fc-lib-filecard fc-lib-filedb' + (d.slug === curSlug ? ' on' : '') + '">' +
+        '<div class="fc-lib-filerow"><div class="fc-lib-filemain">' +
+          '<b>' + esc(d.name) + '</b> <span class="fc-lib-tag' + (master ? ' ok' : '') + '">' + (master ? 'MASTER DB' : 'DB') + '</span>' + (d.slug === curSlug ? ' <span class="fc-lib-tag">current</span>' : '') +
+          '<br><span class="fc-lib-path">' + (browser ? 'Saved in this browser · slug ' + esc(d.slug) : esc(d.path || d.slug)) + '</span>' +
+          '<div class="fc-lib-meta"><span>' + (browser ? libs.length + ' source' + (libs.length === 1 ? '' : 's') + ' · ' + filesCount + ' files · ' + fmtBytes(bytes) : 'SQLite on the local server') + '</span></div>' +
+        '</div><div class="fc-lib-fileacts">' +
+          (d.slug === curSlug ? '' : '<button class="btn sm" type="button" data-action="lib-fm-use" data-slug="' + esc(d.slug) + '">Load / Use</button>') +
+          (browser && !master ? '<button class="btn sm" type="button" data-action="lib-fm-master" data-slug="' + esc(d.slug) + '">Set as master</button>' : '') +
+          '<button class="btn sm" type="button" data-action="lib-fm-rename" data-slug="' + esc(d.slug) + '">Rename</button>' +
+          (browser ? '<button class="btn sm" type="button" data-action="lib-fm-copy" data-slug="' + esc(d.slug) + '">Save copy</button>' : '') +
+          (!master ? '<button class="btn sm" type="button" data-action="lib-fm-remove" data-slug="' + esc(d.slug) + '">Delete</button>' : '') +
+        '</div></div>');
+      if (browser) {
+        if (libs.length) {
+          html.push('<div class="fc-lib-folderfiles">');
+          for (const l of libs) {
+            const file = l.dbFile || '';
+            html.push('<div class="fc-lib-fileline"><div><b>' + esc(l.name) + '</b> · ' + Number(l.fileCount || 0) + ' files · ' + fmtBytes(l.totalBytes) + '<br><code>' + (file ? esc(file) : 'No folder database file yet') + '</code>' + (l.dbError ? ' <span class="fc-lib-tag bad">' + esc(l.dbError) + '</span>' : '') + '</div><div class="fc-lib-fileacts">' +
+              (l.source === 'pull' ? '<span class="fc-lib-hint">Pulled copy (no folder file)</span>' :
+                '<button class="btn sm" type="button" data-action="lib-fm-savefile" data-lib="' + l.id + '" data-db="' + esc(d.slug) + '">Save file</button>' +
+                (file ? '<button class="btn sm" type="button" data-action="lib-fm-loadfile" data-lib="' + l.id + '" data-db="' + esc(d.slug) + '">Load from file</button>' +
+                        '<button class="btn sm" type="button" data-action="lib-fm-renamefile" data-lib="' + l.id + '" data-db="' + esc(d.slug) + '">Rename file</button>' +
+                        '<button class="btn sm" type="button" data-action="lib-fm-delfile" data-lib="' + l.id + '" data-db="' + esc(d.slug) + '">Delete file</button>' : '')) +
+              '</div></div>');
+          }
+          html.push('</div>');
+        } else {
+          html.push('<p class="fc-lib-hint" style="margin:6px 0 0">No sources in this database. Add a folder to make a folder DB file inside it.</p>');
+        }
+      }
+      html.push('</div>');
+    }
+    box.innerHTML = html.length ? html.join('') : '<p class="fc-lib-hint">No databases yet.</p>';
+  }
+  function fmErr(msg) { const e = $('fc-lib-files-err'); if (e) e.textContent = msg || ''; if (msg) toast(msg); }
+  async function fmNewMaster() {
+    if (!window.FileCraftBrowser || L.dbBusy) return;
+    const input = window.prompt('Name for the new Master DB:', 'Master ' + window.FileCraftBrowser.tag());
+    if (input == null) return;
+    const name = String(input).trim();
+    if (!name) { fmErr('Type a name for the new Master DB.'); return; }
+    L.dbBusy = true; fmErr('');
+    try {
+      const out = await api('/api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      await window.FileCraftBrowser.setDefault(out.database.slug);
+      closeFilesModal();
+      rememberDb(out.database.slug);
+      await refreshAfterDbChange();
+      await loadDatabases();
+      toast('New Master DB "' + out.database.name + '".');
+    } catch (e) { fmErr('Could not make the Master DB: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  async function fmUse(slug) {
+    if (!slug || L.dbBusy) return;
+    closeFilesModal();
+    await switchDatabase(slug);
+  }
+  async function fmMaster(slug) {
+    if (!window.FileCraftBrowser || !slug || L.dbBusy) return;
+    L.dbBusy = true; fmErr('');
+    try {
+      await window.FileCraftBrowser.setDefault(slug);
+      await loadDatabases();
+      await refreshFilesModal();
+      toast('"' + ((dbInfo(slug) || {}).name || slug) + '" is now the Master DB.');
+    } catch (e) { fmErr('Could not set the Master DB: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  async function fmRename(slug) {
+    const cur = (L.filesData.dbs || []).find((d) => d.slug === slug);
+    if (!cur || L.dbBusy) return;
+    const input = window.prompt('New name for "' + cur.name + '":', cur.name);
+    if (input == null) return;
+    const name = String(input).trim();
+    if (!name || name === cur.name) return;
+    L.dbBusy = true; fmErr('');
+    try {
+      await api('/api/databases/' + encodeURIComponent(slug), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      await loadDatabases();
+      if (L.health && L.health.database && L.health.database.slug === slug) { L.health.database.name = name; renderHealth(); }
+      await refreshFilesModal();
+      toast('Renamed database to "' + name + '".');
+    } catch (e) { fmErr('Could not rename: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  async function fmCopy(slug) {
+    if (!window.FileCraftBrowser) return;
+    try {
+      const out = await window.FileCraftBrowser.exportDatabase(slug);
+      if (downloadText(out.filename, out.text, out.type)) toast('Saved a copy: ' + out.filename);
+    } catch (e) { fmErr('Could not save a copy: ' + (e.message || e)); }
+  }
+  async function fmRemove(slug) {
+    const cur = (L.filesData.dbs || []).find((d) => d.slug === slug);
+    if (!cur || L.dbBusy) return;
+    const master = L.storeMode === 'browser' ? !!cur.isDefault : slug === 'default';
+    if (master) { fmErr('The Master DB cannot be deleted. Set another database as master first.'); return; }
+    const msg = L.storeMode === 'browser'
+      ? 'Delete database "' + cur.name + '" from this browser? Folder files and folder database files on disk stay.'
+      : 'Delete database "' + cur.name + '" and all its sources? Copied dropped folders in it are deleted. Files scanned on disk stay.';
+    if (!window.confirm(msg)) return;
+    L.dbBusy = true; fmErr('');
+    try {
+      const out = await api('/api/databases/' + encodeURIComponent(slug), { method: 'DELETE' });
+      if (L.db === slug) {
+        rememberDb(out.current.slug);
+        await refreshAfterDbChange();
+        await loadDatabases();
+      } else {
+        await loadDatabases();
+      }
+      await refreshFilesModal();
+      toast('Deleted database "' + cur.name + '".');
+    } catch (e) { fmErr('Could not delete: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  async function fmImportChange(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || !window.FileCraftBrowser) return;
+    fmErr('');
+    try {
+      const text = await file.text();
+      const out = await window.FileCraftBrowser.importDatabase(text);
+      closeFilesModal();
+      await switchDatabase(out.slug);
+      toast('Loaded database "' + out.name + '" from ' + file.name + '.');
+    } catch (err) { fmErr('Could not load the file: ' + (err.message || err)); }
+  }
+  function fmLibBtn(btn) { return { libId: Number(btn.dataset.lib), db: btn.dataset.db || L.db }; }
+  function fmFindLib(dbSlug2, libId) { return ((L.filesData && L.filesData.libsByDb[dbSlug2]) || []).find((l) => l.id === libId) || null; }
+  async function fmFolderFile(action, btn) {
+    const { libId, db } = fmLibBtn(btn);
+    if (!window.FileCraftBrowser) return;
+    const lib = fmFindLib(db, libId);
+    fmErr('');
+    try {
+      if (action === 'save') {
+        const out = await window.FileCraftBrowser.saveFolderFile(libId, db);
+        if (db === L.db) await refreshLibraries();
+        await refreshFilesModal();
+        toast('Saved folder database file ' + (out.dbFile || '') + '.');
+      } else if (action === 'rename') {
+        if (!lib || !lib.dbFile) return;
+        const input = window.prompt('New file name for the folder database:', lib.dbFile);
+        if (input == null) return;
+        const name = String(input).trim();
+        if (!name) { fmErr('Type a file name.'); return; }
+        const out = await window.FileCraftBrowser.renameFolderFile(libId, name, db);
+        if (db === L.db) await refreshLibraries();
+        await refreshFilesModal();
+        toast('Renamed folder database file to ' + out.dbFile + '.');
+      } else if (action === 'delete') {
+        if (!window.confirm('Delete this folder database file from the folder? The source and its indexed files stay.')) return;
+        await window.FileCraftBrowser.deleteFolderFile(libId, db);
+        if (db === L.db) await refreshLibraries();
+        await refreshFilesModal();
+        toast('Deleted the folder database file.');
+      } else if (action === 'load') {
+        if (!window.confirm('Load this folder database file into the source? The current file list for this source is replaced by the file.')) return;
+        const out = await window.FileCraftBrowser.loadFolderFile(libId, db);
+        if (db === L.db) { await refreshAfterDbChange(); await loadDatabases(); }
+        await refreshFilesModal();
+        toast('Loaded folder database file (' + out.fileCount + ' files).');
+      }
+    } catch (e) { fmErr('Could not ' + action + ' folder file: ' + (e.message || e)); }
+  }
+
+  /* ---------- TreeSize-style analysis, snapshots and compare ---------- */
+  async function loadSnapshots() {
+    try { const d = await api('/api/snapshots'); L.anSnaps = d.snapshots || []; }
+    catch (e) { L.anSnaps = []; }
+  }
+  async function loadAnalysis() {
+    const token = ++L.loadToken;
+    setMeta('Checking folder sizes…');
+    renderCrumbs();
+    const p = new URLSearchParams();
+    const a = L.an;
+    p.set('path', a.path || '');
+    if (a.minMB !== '' && Number.isFinite(Number(a.minMB))) p.set('minSize', String(Math.round(Number(a.minMB) * 1048576)));
+    if (a.maxMB !== '' && Number.isFinite(Number(a.maxMB))) p.set('maxSize', String(Math.round(Number(a.maxMB) * 1048576)));
+    if (a.olderDays !== '' && Number.isFinite(Number(a.olderDays))) p.set('olderDays', String(Number(a.olderDays)));
+    if (String(a.ext || '').trim()) p.set('ext', String(a.ext).trim());
+    if (String(a.exclude || '').trim()) p.set('exclude', String(a.exclude).trim());
+    try {
+      const data = await api((L.activeId > 0 ? '/api/libraries/' + L.activeId + '/analysis?' : '/api/analysis?') + p.toString());
+      if (token !== L.loadToken) return;
+      L.analysis = data;
+      await loadSnapshots();
+      if (token !== L.loadToken) return;
+      renderAnalysis();
+    } catch (e) {
+      if (token !== L.loadToken) return;
+      showLoadError(e.message || String(e));
+    }
+  }
+  function anBarRow(label, bytes, files, totalBytes) {
+    const pct = totalBytes ? (bytes / totalBytes) * 100 : 0;
+    return '<div class="fc-lib-an-row"><span class="lbl" title="' + esc(label) + '">' + esc(label) + '</span><span class="bar"><i style="width:' + Math.max(bytes ? 2 : 0, Math.round(pct)) + '%"></i></span><span class="val">' + fmtBytes(bytes) + ' · ' + pct.toFixed(1) + '% · ' + Number(files || 0).toLocaleString('en-US') + '</span></div>';
+  }
+  function compareHTML(c) {
+    if (!c) return '';
+    const s = c.summary || {};
+    const delta = s.bytesDelta || 0;
+    const cls = delta > 0 ? 'up' : delta < 0 ? 'down' : '';
+    const deltaTxt = (delta > 0 ? '+' : delta < 0 ? '-' : '') + fmtBytes(Math.abs(delta));
+    const list = (title, arr, fmt) => (arr && arr.length) ? '<details' + (arr.length <= 8 ? ' open' : '') + '><summary>' + esc(title) + ' (' + arr.length + ')</summary><ul>' + arr.map(fmt).join('') + '</ul></details>' : '';
+    const nameOf = (x) => (x.library ? x.library + ' / ' : '') + x.relPath;
+    return '<div class="fc-lib-cmp"><b>Compare "' + esc(c.from.name) + '" to "' + esc(c.to.name) + '"</b><br>' +
+      'Files ' + s.fromFiles + ' → ' + s.toFiles + ' · Size ' + fmtBytes(s.fromBytes) + ' → ' + fmtBytes(s.toBytes) + ' · <span class="fc-lib-delta ' + (cls || '') + '">' + (delta > 0 ? '▲ ' : delta < 0 ? '▼ ' : '') + deltaTxt + '</span><br>' +
+      'Added ' + s.addedCount + ' · Removed ' + s.removedCount + ' · Grew ' + s.grownCount + ' · Smaller ' + s.shrunkCount +
+      list('Added files', c.added, (x) => '<li>' + esc(nameOf(x)) + ' · ' + fmtBytes(x.size) + '</li>') +
+      list('Removed files', c.removed, (x) => '<li>' + esc(nameOf(x)) + ' · ' + fmtBytes(x.size) + '</li>') +
+      list('Grew', c.grown, (x) => '<li>' + esc(nameOf(x)) + ' · ' + fmtBytes(x.from) + ' → ' + fmtBytes(x.to) + ' <span class="fc-lib-delta up">+' + fmtBytes(x.delta) + '</span></li>') +
+      list('Smaller', c.shrunk, (x) => '<li>' + esc(nameOf(x)) + ' · ' + fmtBytes(x.from) + ' → ' + fmtBytes(x.to) + ' <span class="fc-lib-delta down">-' + fmtBytes(Math.abs(x.delta)) + '</span></li>') +
+      (s.changedCount ? '' : '<br>No file changes between these snapshots.') + '</div>';
+  }
+  function renderAnalysis() {
+    const a = L.analysis;
+    if (!a) return;
+    const totalBytes = a.totals.bytes || 0;
+    setMeta(Number(a.totals.files).toLocaleString('en-US') + ' files · ' + fmtBytes(totalBytes) + ' · ' + Number(a.totals.folders).toLocaleString('en-US') + ' folders');
+    $('fc-lib-crumbs').innerHTML = '';
+    const html = [];
+    const pathParts = String((a.treemap && a.treemap.path) || '').split('/').filter(Boolean);
+    let crumbs = '<button class="btn sm" type="button" data-action="lib-an-path" data-path="">' + esc(a.scope.libraryName) + '</button>';
+    pathParts.forEach((p, i) => { const acc = pathParts.slice(0, i + 1).join('/'); crumbs += ' / <button class="btn sm" type="button" data-action="lib-an-path" data-path="' + esc(acc) + '">' + esc(p) + '</button>'; });
+    html.push('<div class="fc-lib-anhead"><div class="fc-lib-anpath">' + crumbs + '</div><div class="fc-lib-fileacts">' +
+      '<button class="btn sm" type="button" data-action="lib-an-snap-save">Save snapshot</button>' +
+      '<button class="btn sm" type="button" data-action="lib-an-report">Download HTML report</button></div></div>');
+    const f = L.an;
+    html.push('<div class="fc-lib-anfilters">' +
+      '<label>Min size (MB)<input id="fc-lib-an-min" type="number" min="0" step="0.1" value="' + esc(f.minMB) + '"></label>' +
+      '<label>Max size (MB)<input id="fc-lib-an-max" type="number" min="0" step="0.1" value="' + esc(f.maxMB) + '"></label>' +
+      '<label>Older than (days)<input id="fc-lib-an-days" type="number" min="0" step="1" value="' + esc(f.olderDays) + '"></label>' +
+      '<label>Extensions<input id="fc-lib-an-ext" class="wide" type="text" placeholder="txt, pdf" value="' + esc(f.ext) + '"></label>' +
+      '<label>Exclude names<input id="fc-lib-an-excl" class="wide" type="text" placeholder="node_modules, *.tmp" value="' + esc(f.exclude) + '"></label>' +
+      '<button class="btn sm primary" type="button" data-action="lib-an-apply">Apply</button>' +
+      '<button class="btn sm" type="button" data-action="lib-an-clear">Clear</button></div>');
+    html.push('<div class="fc-lib-stats">' +
+      '<div class="fc-lib-stat"><b>' + fmtBytes(totalBytes) + '</b><small>size after filters in ' + esc(a.scope.libraryName) + '</small></div>' +
+      '<div class="fc-lib-stat"><b>' + Number(a.totals.files).toLocaleString('en-US') + '</b><small>files · ' + Number(a.totals.folders).toLocaleString('en-US') + ' folders</small></div>' +
+      '<div class="fc-lib-stat"><b>' + Number(a.totals.zeroByte).toLocaleString('en-US') + '</b><small>zero-byte file' + (Number(a.totals.zeroByte) === 1 ? '' : 's') + '</small></div></div>');
+    html.push('<div class="fc-lib-h">Treemap</div>');
+    const items = (a.treemap && a.treemap.items) || [];
+    if (items.length) {
+      html.push('<div class="fc-lib-treemap">' + items.map((it) => {
+        const pct = totalBytes ? (it.size / totalBytes) * 100 : 0;
+        const basis = Math.max(14, Math.min(100, pct));
+        const bg = it.type === 'folder' ? '#8a5a1f' : it.type === 'other' ? '#6c6a60' : kindColor(it.kind);
+        const act = it.type === 'folder' ? 'lib-an-path' : it.type === 'file' ? 'lib-an-open' : '';
+        const attr = it.type === 'folder' ? ' data-path="' + esc(it.path) + '"' : it.type === 'file' ? ' data-id="' + Number(it.id) + '"' : '';
+        const sub = it.type === 'folder' ? fmtBytes(it.size) + ' · ' + it.files + ' file' + (it.files === 1 ? '' : 's') + ' →' : it.type === 'file' ? fmtBytes(it.size) + ' · ' + esc(String(it.ext || it.kind || '').toUpperCase()) : fmtBytes(it.size);
+        return '<button type="button" class="fc-lib-tile" style="flex: 0 1 calc(' + basis.toFixed(1) + '% - 4px); min-width: 108px; background:' + bg + '"' + (act ? ' data-action="' + act + '"' + attr : ' disabled') + ' title="' + esc(it.path || it.name) + '"><b>' + esc(it.name) + '</b><small>' + sub + '</small></button>';
+      }).join('') + '</div>');
+    } else html.push('<div class="fc-lib-empty">No folders or files at this level with these filters.</div>');
+    html.push('<div class="fc-lib-h">Folder sizes</div>');
+    if (a.folders.length) {
+      html.push('<div class="fc-lib-antree">' + a.folders.map((fo) => {
+        const pct = totalBytes ? (fo.size / totalBytes) * 100 : 0;
+        return '<div class="fc-lib-antree-row" style="padding-left:' + ((fo.depth - 1) * 14) + 'px"><span class="ind">' + (fo.depth > 1 ? '└ ' : '') + '</span>' +
+          '<button type="button" data-action="lib-an-path" data-path="' + esc(fo.relPath) + '" title="' + esc(fo.relPath) + '">' + esc(fo.name) + '</button>' +
+          '<span class="bar"><i style="width:' + Math.max(fo.size ? 2 : 0, Math.round(pct)) + '%"></i></span>' +
+          '<span class="val">' + fmtBytes(fo.size) + ' · ' + pct.toFixed(1) + '% · ' + fo.files + ' file' + (fo.files === 1 ? '' : 's') + '</span></div>';
+      }).join('') + '</div>');
+    } else html.push('<div class="fc-lib-empty">No subfolders here with these filters.</div>');
+    html.push('<div class="fc-lib-an-grid"><div class="fc-lib-an-card"><h4>File types</h4>' +
+      (a.types.length ? a.types.map((t) => anBarRow(t.label, t.bytes, t.files, totalBytes)).join('') : '<p class="fc-lib-hint">No files.</p>') + '</div>' +
+      '<div class="fc-lib-an-card"><h4>File age</h4>' + a.ages.map((ag) => anBarRow(ag.label, ag.bytes, ag.files, totalBytes)).join('') + '</div></div>');
+    html.push('<div class="fc-lib-h">Largest files</div>');
+    if (a.largest.length) html.push(a.largest.map((r) => fileRowHTML(r, [], false)).join(''));
+    else html.push('<div class="fc-lib-empty">No files yet.</div>');
+    html.push('<div class="fc-lib-h">Oldest files</div>');
+    if (a.oldest.length) html.push(a.oldest.map((r) => fileRowHTML(r, [], false)).join(''));
+    else html.push('<div class="fc-lib-empty">No files with a date.</div>');
+    html.push('<div class="fc-lib-snaps"><h4>Snapshots and compare</h4>' +
+      '<p class="fc-lib-hint">A snapshot stores file names and sizes for ' + (L.activeId > 0 ? 'source "' + esc(a.scope.libraryName) + '"' : 'all sources') + '. Save one, scan again, then compare with Current.</p>');
+    if (L.anSnaps.length) {
+      html.push(L.anSnaps.map((s) => '<div class="fc-lib-snaprow"><div><b>' + esc(s.name) + '</b> · ' + esc(s.scope) + ' · ' + fmtDate(s.createdAt) + '<br><span class="fc-lib-hint">' + s.files + ' files · ' + fmtBytes(s.bytes) + '</span></div><button class="btn sm" type="button" data-action="lib-an-snap-del" data-id="' + s.id + '">Delete</button></div>').join(''));
+    } else html.push('<p class="fc-lib-hint">No snapshots in this database yet.</p>');
+    const prevC = L.anCompare;
+    const fromVal = prevC && prevC.from ? String(prevC.from.id) : (L.anSnaps[0] ? String(L.anSnaps[0].id) : 'current');
+    const toVal = prevC && prevC.to ? String(prevC.to.id) : 'current';
+    const opts = (sel) => L.anSnaps.map((s) => '<option value="' + s.id + '"' + (String(s.id) === sel ? ' selected' : '') + '>' + esc(s.name) + ' · ' + esc(s.scope) + ' · ' + esc(fmtDate(s.createdAt)) + '</option>').join('') +
+      '<option value="current"' + (sel === 'current' ? ' selected' : '') + '>Current ' + (L.activeId > 0 ? 'files in this source' : 'files in all sources') + '</option>';
+    html.push('<div class="fc-lib-snapcmp"><label>From<select id="fc-lib-an-comp-from">' + opts(fromVal) + '</select></label>' +
+      '<label>To<select id="fc-lib-an-comp-to">' + opts(toVal) + '</select></label>' +
+      '<button class="btn sm" type="button" data-action="lib-an-compare"' + (L.anSnaps.length ? '' : ' disabled') + '>Compare</button></div>' +
+      '<div id="fc-lib-an-compare">' + (L.anCompare ? compareHTML(L.anCompare) : '') + '</div></div>');
+    $('fc-lib-body').innerHTML = html.join('');
+    $('fc-lib-more').innerHTML = '';
+  }
+  async function analyzeSnapSave() {
+    if (L.dbBusy) return;
+    L.dbBusy = true;
+    try {
+      const name = 'Snapshot ' + new Date().toLocaleString();
+      const out = await api('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, libraryId: L.activeId > 0 ? L.activeId : null }) });
+      L.anSnaps = out.snapshots || [];
+      L.anCompare = null;
+      renderAnalysis();
+      toast('Saved snapshot "' + out.snapshot.name + '" (' + out.snapshot.files + ' files).');
+    } catch (e) { toast('Could not save snapshot: ' + (e.message || e)); }
+    finally { L.dbBusy = false; }
+  }
+  async function analyzeSnapDelete(id) {
+    if (!id || !window.confirm('Delete this snapshot?')) return;
+    try {
+      const out = await api('/api/snapshots/' + id, { method: 'DELETE' });
+      L.anSnaps = out.snapshots || [];
+      L.anCompare = null;
+      renderAnalysis();
+      toast('Snapshot deleted.');
+    } catch (e) { toast('Could not delete snapshot: ' + (e.message || e)); }
+  }
+  async function analyzeCompare() {
+    const from = $('fc-lib-an-comp-from') ? $('fc-lib-an-comp-from').value : '';
+    const to = $('fc-lib-an-comp-to') ? $('fc-lib-an-comp-to').value : 'current';
+    if (!from) return;
+    try {
+      const p = new URLSearchParams(); p.set('from', from); p.set('to', to);
+      if (L.activeId > 0) p.set('library', String(L.activeId));
+      const data = await api('/api/snapshots/compare?' + p.toString());
+      L.anCompare = data;
+      const el = $('fc-lib-an-compare'); if (el) el.innerHTML = compareHTML(data);
+      toast('Compared snapshots.');
+    } catch (e) { toast('Could not compare: ' + (e.message || e)); }
+  }
+  function analysisReportHTML() {
+    const a = L.analysis;
+    if (!a) return '';
+    const table = (head, rows) => '<table><thead><tr>' + head.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+    const foRows = a.folders.map((fo) => '<tr><td>' + esc(fo.relPath) + '</td><td>' + fmtBytes(fo.size) + '</td><td>' + fo.files + '</td></tr>');
+    const typeRows = a.types.map((t) => '<tr><td>' + esc(t.label) + '</td><td>' + fmtBytes(t.bytes) + '</td><td>' + t.files + '</td><td>' + (t.share * 100).toFixed(1) + '%</td></tr>');
+    const ageRows = a.ages.map((g) => '<tr><td>' + esc(g.label) + '</td><td>' + fmtBytes(g.bytes) + '</td><td>' + g.files + '</td><td>' + (g.share * 100).toFixed(1) + '%</td></tr>');
+    const fileRows = (list) => list.map((r) => '<tr><td>' + esc(r.libraryName || '') + '</td><td>' + esc(r.relPath) + '</td><td>' + esc(kindLabel(r.kind)) + '</td><td>' + fmtBytes(r.size) + '</td><td>' + esc(fmtDate(r.mtimeMs)) + '</td></tr>');
+    return '<!doctype html><html><head><meta charset="utf-8"><title>FileCraft space report</title><style>body{font:14px system-ui,sans-serif;margin:24px;color:#17212b}h1{font-size:22px}h2{font-size:15px;margin:20px 0 6px}table{border-collapse:collapse;width:100%;margin-bottom:10px}th,td{border:1px solid #d6cdb8;padding:4px 7px;text-align:left;font-size:12px}th{background:#f3efe4}.meta{color:#6c6a60;font-size:12px}</style></head><body>' +
+      '<h1>FileCraft space report</h1><p class="meta">' + esc(a.scope.libraryName) + (a.treemap.path ? ' / ' + esc(a.treemap.path) : '') + ' · ' + new Date().toLocaleString() + '</p>' +
+      '<p><b>' + fmtBytes(a.totals.bytes) + '</b> · ' + a.totals.files + ' files · ' + a.totals.folders + ' folders · ' + a.totals.zeroByte + ' zero-byte files</p>' +
+      '<h2>Folders by size</h2>' + (foRows.length ? table(['Folder', 'Size', 'Files'], foRows) : '<p>No subfolders.</p>') +
+      '<h2>File types</h2>' + table(['Type', 'Size', 'Files', 'Share'], typeRows) +
+      '<h2>File age</h2>' + table(['Age', 'Size', 'Files', 'Share'], ageRows) +
+      '<h2>Largest files</h2>' + table(['Source', 'Path', 'Kind', 'Size', 'Modified'], fileRows(a.largest)) +
+      '<h2>Oldest files</h2>' + table(['Source', 'Path', 'Kind', 'Size', 'Modified'], fileRows(a.oldest)) +
+      '</body></html>';
   }
 
   /* ---------- browse ---------- */
@@ -880,7 +1294,7 @@
     const cur = dbInfo(L.db);
     const isBrowser = L.storeMode === 'browser';
     if (sel) {
-      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault ? ' (default)' : '') + '</option>').join('');
+      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault ? ' (master)' : '') + '</option>').join('');
       sel.value = cur ? L.db : ((L.dbs.find((d) => d.isDefault) || L.dbs[0] || {}).slug || '');
     }
     const rm = document.querySelector('[data-action="lib-db-remove"]');
@@ -891,7 +1305,7 @@
     if (df) df.disabled = !cur || Boolean(cur && cur.isDefault);
     const hint = $('fc-lib-db-hint');
     if (hint) hint.textContent = cur ? (isBrowser
-      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the default' : '') + '. Database files are written inside each folder you add.')
+      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Folder database files are written inside each folder you add.')
       : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path)) : '';
     updateSelBar();
   }
@@ -1033,7 +1447,7 @@
     const srv = $('fc-lib-mode-server'); if (srv) srv.hidden = !L.serverAvailable;
     const ex = $('fc-lib-dbs-explain');
     if (ex) ex.textContent = browser
-      ? 'This browser has its own built-in database with a unique name (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '). Save it, clear it, or set it as the default. Add a folder to make a database file inside that folder and index its files.'
+      ? 'This browser has its own built-in Master DB with a unique name (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '). Save it, clear it, or set it as the master. Add a folder to make a folder database file inside that folder. Open Database files… to load, rename, copy or remove database files.'
       : 'Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.';
     const drop = $('fc-lib-dropzone');
     if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder saves a database file inside it.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
@@ -1129,7 +1543,7 @@
     try {
       await window.FileCraftBrowser.setDefault(L.db);
       await loadDatabases();
-      toast('"' + cur.name + '" is now the default in this browser.');
+      toast('"' + cur.name + '" is now the Master DB in this browser.');
     } catch (e) { toast('Could not set the default: ' + (e.message || e)); }
     finally { L.dbBusy = false; renderDatabases(); }
   }
@@ -1194,6 +1608,7 @@
     L.open = false;
     clearTimeout(L.pollTimer); L.pollTimer = 0;
     closeText();
+    closeFilesModal();
     hideCtx();
     $('fc-library').hidden = true;
     document.body.classList.remove('lib-mode');
@@ -1243,6 +1658,45 @@
     if (a === 'lib-db-save') { saveBrowserDb(); return; }
     if (a === 'lib-db-clear') { clearBrowserDb(); return; }
     if (a === 'lib-db-default') { setDefaultDb(); return; }
+    if (a === 'lib-files-open') { openFilesModal(); return; }
+    if (a === 'lib-files-close') { closeFilesModal(); return; }
+    if (a === 'lib-files-newmaster') { fmNewMaster(); return; }
+    if (a === 'lib-files-import') { const inp = $('fc-lib-files-input'); if (inp) inp.click(); return; }
+    if (a === 'lib-fm-use') { fmUse(btn.dataset.slug); return; }
+    if (a === 'lib-fm-master') { fmMaster(btn.dataset.slug); return; }
+    if (a === 'lib-fm-rename') { fmRename(btn.dataset.slug); return; }
+    if (a === 'lib-fm-copy') { fmCopy(btn.dataset.slug); return; }
+    if (a === 'lib-fm-remove') { fmRemove(btn.dataset.slug); return; }
+    if (a === 'lib-fm-savefile') { fmFolderFile('save', btn); return; }
+    if (a === 'lib-fm-renamefile') { fmFolderFile('rename', btn); return; }
+    if (a === 'lib-fm-delfile') { fmFolderFile('delete', btn); return; }
+    if (a === 'lib-fm-loadfile') { fmFolderFile('load', btn); return; }
+    if (a === 'lib-an-path') { L.an.path = btn.dataset.path || ''; L.anCompare = null; loadAnalysis(); return; }
+    if (a === 'lib-an-open') { openRow(Number(btn.dataset.id)); return; }
+    if (a === 'lib-an-apply') {
+      L.an.minMB = $('fc-lib-an-min') ? $('fc-lib-an-min').value : '';
+      L.an.maxMB = $('fc-lib-an-max') ? $('fc-lib-an-max').value : '';
+      L.an.olderDays = $('fc-lib-an-days') ? $('fc-lib-an-days').value : '';
+      L.an.ext = $('fc-lib-an-ext') ? $('fc-lib-an-ext').value : '';
+      L.an.exclude = $('fc-lib-an-excl') ? $('fc-lib-an-excl').value : '';
+      L.anCompare = null;
+      loadAnalysis();
+      return;
+    }
+    if (a === 'lib-an-clear') {
+      L.an = { path: L.an.path || '', minMB: '', maxMB: '', olderDays: '', ext: '', exclude: '' };
+      L.anCompare = null;
+      loadAnalysis();
+      return;
+    }
+    if (a === 'lib-an-snap-save') { analyzeSnapSave(); return; }
+    if (a === 'lib-an-snap-del') { analyzeSnapDelete(Number(btn.dataset.id)); return; }
+    if (a === 'lib-an-compare') { analyzeCompare(); return; }
+    if (a === 'lib-an-report') {
+      const rep = analysisReportHTML();
+      if (rep && downloadText('filecraft-space-report.html', rep, 'text/html;charset=utf-8')) toast('Saved the space report.');
+      return;
+    }
   }
 
   function initCatalog() {
@@ -1336,8 +1790,12 @@
 
     const tm = $('fc-lib-textmodal');
     if (tm) tm.addEventListener('mousedown', (e) => { if (e.target === tm) closeText(); });
+    const fmModal = $('fc-lib-filesmodal');
+    if (fmModal) fmModal.addEventListener('mousedown', (e) => { if (e.target === fmModal) closeFilesModal(); });
+    const fmInput = $('fc-lib-files-input');
+    if (fmInput) fmInput.addEventListener('change', fmImportChange);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && tm && !tm.hidden) closeText();
+      if (e.key === 'Escape') { if (tm && !tm.hidden) closeText(); if (L.filesOpen) closeFilesModal(); }
     });
 
     let dragDepth = 0;

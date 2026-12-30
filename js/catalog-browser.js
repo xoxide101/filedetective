@@ -82,7 +82,7 @@
   const deleteHandleRec = (key) => idbReq(STORE_HANDLES, 'readwrite', (s) => s.delete(key));
 
   function newDbRecord(slug, name) {
-    return { slug, name, createdAt: Date.now(), updatedAt: Date.now(), tag: TAG, libraries: [], files: [], folders: [], pulls: {}, nextId: 1 };
+    return { slug, name, createdAt: Date.now(), updatedAt: Date.now(), tag: TAG, libraries: [], files: [], folders: [], pulls: {}, snapshots: [], nextId: 1 };
   }
   function nextId(db) { return db.nextId++; }
   function dbOut(db, def) {
@@ -109,7 +109,12 @@
     const want = String(slug || def || '');
     const db = dbs.find((d) => d.slug === want) || dbs.find((d) => d.slug === def) || dbs[0];
     if (!db) throw err(404, 'Browser database not found.');
-    return { db, dbs, def };
+    if (!Array.isArray(db.snapshots)) db.snapshots = [];
+    if (!Array.isArray(db.libraries)) db.libraries = [];
+    if (!Array.isArray(db.files)) db.files = [];
+    if (!Array.isArray(db.folders)) db.folders = [];
+    const defDb = dbs.find((d) => d.slug === def) || db;
+    return { db, dbs, def: defDb.slug, defRecord: defDb };
   }
   function listDatabaseOut(dbs, def) {
     return dbs.map((d) => dbOut(d, def)).sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
@@ -623,6 +628,392 @@
     return { ok: true, default: db.slug, databases: listDatabaseOut(dbs, def) };
   }
 
+  /* ---------- TreeSize-style analysis and snapshots ---------- */
+  function normRel(s) { return String(s == null ? '' : s).replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''); }
+  function dirOfRel(rel) { const r = normRel(rel); const i = r.lastIndexOf('/'); return i >= 0 ? r.slice(0, i) : ''; }
+  function excludeRegexes(raw) {
+    return String(raw || '').split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).map((p) => {
+      const g = p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+      try { return new RegExp('(^|/)' + g + '(/|$)', 'i'); } catch (e) { return null; }
+    }).filter(Boolean);
+  }
+  function normalizeAnalysisOpts(raw) {
+    const o = raw || {};
+    const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    return {
+      libraryId: o.libraryId ? Number(o.libraryId) : null,
+      path: normRel(o.path), minSize: num(o.minSize), maxSize: num(o.maxSize), olderDays: num(o.olderDays),
+      ext: String(o.ext || '').trim(), exclude: String(o.exclude || '').trim(),
+    };
+  }
+  function analysisMatches(f, opt, now, excludes) {
+    const rel = normRel(f.relPath);
+    if (opt.path && !(rel === opt.path || rel.startsWith(opt.path + '/'))) return false;
+    if (opt.minSize != null && f.size < opt.minSize) return false;
+    if (opt.maxSize != null && f.size > opt.maxSize) return false;
+    if (opt.olderDays != null && opt.olderDays > 0) {
+      if (!(f.mtimeMs > 0) || f.mtimeMs > now - opt.olderDays * 86400000) return false;
+    }
+    if (opt.ext) {
+      const want = opt.ext.split(/[,\s]+/).map((x) => x.replace(/^\./, '').toLowerCase()).filter(Boolean);
+      if (want.length && want.indexOf('*') < 0) {
+        const e = String(f.ext || '').toLowerCase();
+        if (e === '') { if (want.indexOf('none') < 0 && want.indexOf('(none)') < 0) return false; }
+        else if (want.indexOf(e) < 0) return false;
+      }
+    }
+    if (excludes.length && excludes.some((re) => re.test(rel))) return false;
+    return true;
+  }
+  function analysisFromRows(rows, filters, now) {
+    const scopePath = normRel(filters.path);
+    const folderMap = new Map();
+    const addFolder = (rel, size) => {
+      let cur = rel;
+      while (cur && cur !== scopePath) {
+        if (!folderMap.has(cur)) folderMap.set(cur, { relPath: cur, name: cur.slice(cur.lastIndexOf('/') + 1), parentRel: dirOfRel(cur), size: 0, files: 0 });
+        const fo = folderMap.get(cur); fo.size += size; fo.files += 1;
+        const i = cur.lastIndexOf('/'); cur = i >= 0 ? cur.slice(0, i) : '';
+        if (scopePath && !(cur === scopePath || cur.startsWith(scopePath + '/'))) break;
+      }
+    };
+    const withFolder = rows.map((r) => {
+      const relPath = normRel(r.relPath);
+      const folderRel = r.folderRel != null ? normRel(r.folderRel) : dirOfRel(relPath);
+      if (folderRel) addFolder(folderRel, r.size || 0);
+      return Object.assign({}, r, { relPath, folderRel });
+    });
+    const childrenByParent = new Map();
+    for (const fo of folderMap.values()) {
+      if (fo.relPath === scopePath) continue;
+      if (scopePath && !fo.relPath.startsWith(scopePath + '/')) continue;
+      if (!childrenByParent.has(fo.parentRel)) childrenByParent.set(fo.parentRel, []);
+      childrenByParent.get(fo.parentRel).push(fo);
+    }
+    for (const arr of childrenByParent.values()) arr.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+    const folders = [];
+    const walkFolders = (parent, depth) => {
+      for (const fo of childrenByParent.get(parent) || []) {
+        folders.push({ relPath: fo.relPath, parentRel: fo.parentRel, name: fo.name, depth, size: fo.size, files: fo.files });
+        walkFolders(fo.relPath, depth + 1);
+      }
+    };
+    walkFolders(scopePath, 1);
+    const totalBytes = withFolder.reduce((s, r) => s + (r.size || 0), 0);
+    const totalFiles = withFolder.length;
+    const typesMap = new Map();
+    for (const r of withFolder) {
+      const e = String(r.ext || '').toLowerCase();
+      const key = e || 'none';
+      if (!typesMap.has(key)) typesMap.set(key, { key, label: e ? '.' + e.toUpperCase() : 'No extension', files: 0, bytes: 0 });
+      const t = typesMap.get(key); t.files++; t.bytes += r.size || 0;
+    }
+    const types = Array.from(typesMap.values()).sort((a, b) => b.bytes - a.bytes || b.files - a.files).slice(0, 40);
+    types.forEach((t) => { t.share = totalBytes ? t.bytes / totalBytes : 0; });
+    const ageDefs = [
+      ['today', 'Today', 0, 1], ['week', '1–7 days', 1, 7], ['month', '8–30 days', 7, 30],
+      ['year', '31–365 days', 30, 365], ['three', '1–3 years', 365, 1095], ['older', 'Over 3 years', 1095, Infinity],
+      ['unknown', 'Unknown date', null, null],
+    ];
+    const ages = ageDefs.map(([key, label]) => ({ key, label, files: 0, bytes: 0 }));
+    const ageByKey = new Map(ages.map((a) => [a.key, a]));
+    for (const r of withFolder) {
+      let key = 'unknown';
+      if (r.mtimeMs > 0) {
+        const days = (now - r.mtimeMs) / 86400000;
+        if (days < 1) key = 'today'; else if (days <= 7) key = 'week'; else if (days <= 30) key = 'month'; else if (days <= 365) key = 'year'; else if (days <= 1095) key = 'three'; else key = 'older';
+      }
+      const a = ageByKey.get(key); a.files++; a.bytes += r.size || 0;
+    }
+    ages.forEach((a) => { a.share = totalBytes ? a.bytes / totalBytes : 0; });
+    const largest = withFolder.slice().sort((a, b) => (b.size || 0) - (a.size || 0) || a.name.localeCompare(b.name)).slice(0, 20);
+    const oldest = withFolder.filter((r) => r.mtimeMs > 0).sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name)).slice(0, 20);
+    const directFolders = (childrenByParent.get(scopePath) || []).map((fo) => ({ type: 'folder', name: fo.name, path: fo.relPath, size: fo.size, files: fo.files }));
+    const directFiles = withFolder.filter((r) => r.folderRel === scopePath).map((r) => ({ type: 'file', id: r.id, name: r.name, path: r.relPath, size: r.size || 0, kind: r.kind || 'other', ext: r.ext || '' }));
+    directFiles.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+    let items = directFolders.concat(directFiles);
+    items.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+    if (items.length > 24) {
+      const kept = items.slice(0, 23), rest = items.slice(23);
+      kept.push({ type: 'other', name: rest.length + ' more items', path: '', size: rest.reduce((s, x) => s + (x.size || 0), 0), count: rest.length });
+      items = kept;
+    }
+    return {
+      totals: { files: totalFiles, bytes: totalBytes, folders: folders.length, zeroByte: withFolder.filter((r) => !(r.size > 0)).length },
+      folders, types, ages, largest, oldest,
+      treemap: { path: scopePath, items },
+    };
+  }
+  function analysis(db, rawOpts) {
+    const opt = normalizeAnalysisOpts(rawOpts);
+    let lib = null;
+    if (opt.libraryId) {
+      lib = db.libraries.find((l) => l.id === opt.libraryId);
+      if (!lib) throw err(404, 'Source not found.');
+    }
+    const now = Date.now();
+    const excludes = excludeRegexes(opt.exclude);
+    const rows = [];
+    for (const f of db.files) {
+      if (opt.libraryId && f.libraryId !== opt.libraryId) continue;
+      const row = Object.assign({}, fileOut(db, f), { folderRel: f.folderRel != null ? normRel(f.folderRel) : dirOfRel(f.relPath), relPath: normRel(f.relPath) });
+      if (analysisMatches(row, opt, now, excludes)) rows.push(row);
+    }
+    const out = analysisFromRows(rows, opt, now);
+    out.scope = { libraryId: opt.libraryId, libraryName: lib ? lib.name : 'All sources', path: opt.path, all: !opt.libraryId };
+    out.filters = { minSize: opt.minSize, maxSize: opt.maxSize, olderDays: opt.olderDays, ext: opt.ext, exclude: opt.exclude };
+    return out;
+  }
+  function snapshotEntries(db, libraryId) {
+    let lib = null;
+    if (libraryId) {
+      lib = db.libraries.find((l) => l.id === Number(libraryId));
+      if (!lib) throw err(404, 'Source not found.');
+    }
+    const entries = [];
+    for (const f of db.files) {
+      if (libraryId && f.libraryId !== Number(libraryId)) continue;
+      const l = db.libraries.find((x) => x.id === f.libraryId);
+      entries.push({ library: l ? l.name : '', relPath: normRel(f.relPath), size: f.size || 0, mtimeMs: f.mtimeMs || 0, kind: f.kind || 'other' });
+    }
+    return { scope: { libraryId: libraryId ? Number(libraryId) : null, libraryName: lib ? lib.name : 'All sources', all: !libraryId }, entries };
+  }
+  function snapshotSummary(s) { return { id: s.id, name: s.name, createdAt: s.createdAt, scope: s.scope, files: s.entries.length, bytes: s.entries.reduce((sum, x) => sum + (x.size || 0), 0) }; }
+  function createSnapshot(db, name, libraryId) {
+    const { scope, entries } = snapshotEntries(db, libraryId);
+    const clean = String(name == null ? '' : name).trim().slice(0, 80) || ('Snapshot ' + new Date().toLocaleString());
+    const rec = { id: nextId(db), name: clean, createdAt: Date.now(), scope: scope.libraryName, scopeInfo: scope, entries };
+    db.snapshots = Array.isArray(db.snapshots) ? db.snapshots : [];
+    db.snapshots.push(rec);
+    return rec;
+  }
+  function compareSnapshotEntries(fromName, fromEntries, toName, toEntries) {
+    const mapOf = (list) => { const m = new Map(); for (const e of list || []) m.set((e.library || '') + '\u0000' + normRel(e.relPath), e); return m; };
+    const a = mapOf(fromEntries), b = mapOf(toEntries);
+    const added = [], removed = [], grown = [], shrunk = [];
+    for (const [k, e] of b) if (!a.has(k)) added.push({ library: e.library || '', relPath: normRel(e.relPath), size: e.size || 0 });
+    for (const [k, e] of a) {
+      if (!b.has(k)) { removed.push({ library: e.library || '', relPath: normRel(e.relPath), size: e.size || 0 }); continue; }
+      const n = b.get(k), delta = (n.size || 0) - (e.size || 0);
+      if (delta > 0) grown.push({ library: n.library || '', relPath: normRel(n.relPath), from: e.size || 0, to: n.size || 0, delta });
+      else if (delta < 0) shrunk.push({ library: n.library || '', relPath: normRel(n.relPath), from: e.size || 0, to: n.size || 0, delta });
+    }
+    const byAbs = (x, y) => Math.abs(y.delta || y.size || 0) - Math.abs(x.delta || x.size || 0);
+    added.sort(byAbs); removed.sort(byAbs); grown.sort(byAbs); shrunk.sort(byAbs);
+    const fromBytes = (fromEntries || []).reduce((s, x) => s + (x.size || 0), 0), toBytes = (toEntries || []).reduce((s, x) => s + (x.size || 0), 0);
+    return {
+      from: { name: fromName }, to: { name: toName },
+      summary: { fromFiles: (fromEntries || []).length, toFiles: (toEntries || []).length, fromBytes, toBytes, bytesDelta: toBytes - fromBytes, addedCount: added.length, removedCount: removed.length, grownCount: grown.length, shrunkCount: shrunk.length, changedCount: added.length + removed.length + grown.length + shrunk.length },
+      added: added.slice(0, 50), removed: removed.slice(0, 50), grown: grown.slice(0, 50), shrunk: shrunk.slice(0, 50),
+    };
+  }
+  function compareSnapshots(db, fromRef, toRef, libraryId) {
+    const load = (ref) => {
+      if (String(ref) === 'current') return { name: 'Current', entries: snapshotEntries(db, libraryId || null).entries };
+      const snap = (db.snapshots || []).find((s) => s.id === Number(ref));
+      if (!snap) throw err(404, 'Snapshot not found.');
+      return { name: snap.name, entries: snap.entries || [] };
+    };
+    const from = load(fromRef), to = load(toRef);
+    const out = compareSnapshotEntries(from.name, from.entries, to.name, to.entries);
+    out.from.id = String(fromRef) === 'current' ? 'current' : Number(fromRef);
+    out.to.id = String(toRef) === 'current' ? 'current' : Number(toRef);
+    return out;
+  }
+
+  /* ---------- database file manager (export, import, folder files) ---------- */
+  async function exportDatabase(dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const payload = {
+      app: 'filecraft', format: 'filecraft-browser-master', version: 1, savedAt: new Date().toISOString(), browserTag: TAG,
+      database: { slug: db.slug, name: db.name },
+      libraries: db.libraries.map((l) => Object.assign({}, l, { handleKey: '', dbFile: '', dbError: '' })),
+      folders: db.folders, files: db.files, pulls: db.pulls || {},
+    };
+    return { filename: 'FileCraft-' + db.slug + '-' + TAG + '.master.filedb.json', type: 'application/json;charset=utf-8', text: JSON.stringify(payload, null, 1) };
+  }
+  async function importDatabase(text) {
+    let data;
+    try { data = JSON.parse(String(text || '')); } catch (e) { throw err(400, 'That file is not JSON. Pick a FileCraft database file.'); }
+    if (!data || data.app !== 'filecraft') throw err(400, 'That is not a FileCraft database file.');
+    const { dbs } = await ensureDefaultDb();
+    const baseName = String((data.database && data.database.name) || (data.library && data.library.name) || 'Loaded database').trim().slice(0, 50) || 'Loaded database';
+    let name = baseName;
+    if (dbs.some((d) => d.name.toLowerCase() === name.toLowerCase())) name = baseName + ' (loaded)';
+    for (let i = 2; dbs.some((d) => d.name.toLowerCase() === name.toLowerCase()); i++) name = baseName + ' (loaded ' + i + ')';
+    let baseSlug = slugify(name); if (baseSlug === 'default') baseSlug = 'browser-default';
+    let slug = baseSlug;
+    for (let i = 2; dbs.some((d) => d.slug === slug); i++) slug = baseSlug + '-' + i;
+    const rec = newDbRecord(slug, name);
+    let maxId = 0;
+    const next = () => ++maxId;
+    if (data.format === 'filecraft-browser-master' && Array.isArray(data.libraries)) {
+      const libIdMap = new Map();
+      rec.libraries = data.libraries.map((l) => {
+        const nid = next(); libIdMap.set(Number(l.id), nid);
+        return Object.assign({}, l, { id: nid, handleKey: '', dbFile: '', dbError: '', source: l.source === 'pull' ? 'pull' : 'browser' });
+      });
+      const folderByRel = new Map();
+      rec.folders = [];
+      for (const fo of data.folders || []) {
+        const libNew = libIdMap.get(Number(fo.libraryId));
+        if (!libNew) continue;
+        const nf = Object.assign({}, fo, { id: next(), libraryId: libNew });
+        rec.folders.push(nf);
+        folderByRel.set(libNew + '\u0000' + fo.relPath, nf.id);
+      }
+      rec.files = [];
+      for (const f of data.files || []) {
+        const libNew = libIdMap.get(Number(f.libraryId));
+        if (!libNew) continue;
+        const rel = normRel(f.relPath || f.name || '');
+        const folderRel = f.folderRel != null ? normRel(f.folderRel) : dirOfRel(rel);
+        const nf = Object.assign({}, f, { id: next(), libraryId: libNew, relPath: rel, name: f.name || rel.slice(rel.lastIndexOf('/') + 1), folderRel, folderId: folderByRel.get(libNew + '\u0000' + folderRel) || 0 });
+        rec.files.push(nf);
+      }
+      rec.pulls = {};
+      for (const [oldLibId, p] of Object.entries(data.pulls || {})) {
+        const nid = libIdMap.get(Number(oldLibId));
+        if (nid) rec.pulls[nid] = Object.assign({}, p);
+      }
+      rec.libraries.forEach((l) => {
+        const fs = rec.files.filter((f) => f.libraryId === l.id);
+        l.fileCount = fs.length; l.totalBytes = fs.reduce((s, f) => s + (f.size || 0), 0);
+        l.folderCount = rec.folders.filter((f) => f.libraryId === l.id).length;
+        l.textFiles = fs.filter((f) => (f.text || '').length > 0).length; l.ocrFiles = 0;
+        l.status = 'ready'; l.error = ''; l.updatedAt = Date.now();
+      });
+    } else if (data.format === 'filecraft-browser-db' && Array.isArray(data.files)) {
+      const libName = (data.library && data.library.name) || name;
+      const lib = {
+        id: next(), name: libName, slug: slugify(libName) || 'folder', kind: (data.library && data.library.kind) || 'folder', source: 'browser',
+        rootPath: (data.library && data.library.rootPath) || libName, ocr: false, status: 'ready', createdAt: Date.now(), updatedAt: Date.now(),
+        lastScanAt: (data.library && data.library.lastScanAt) || Date.now(), error: '', fileCount: 0, totalBytes: 0, folderCount: 0, textFiles: 0, ocrFiles: 0, handleKey: '', dbFile: '', dbError: '',
+      };
+      const relFolderId = new Map();
+      const ensureFolder = (rel) => {
+        let cur = normRel(rel);
+        const chain = [];
+        while (cur) { if (!relFolderId.has(cur)) chain.unshift(cur); const i = cur.lastIndexOf('/'); cur = i >= 0 ? cur.slice(0, i) : ''; }
+        for (const p of chain) {
+          const nfo = { id: next(), libraryId: lib.id, relPath: p, parentRel: dirOfRel(p), name: p.slice(p.lastIndexOf('/') + 1), depth: p.split('/').length };
+          relFolderId.set(p, nfo.id); rec.folders.push(nfo);
+        }
+      };
+      rec.folders = [];
+      for (const fo of data.folders || []) { const rel = normRel(fo.relPath); if (rel) ensureFolder(rel); }
+      rec.files = [];
+      for (const f of data.files) {
+        const rel = normRel(f.relPath || f.name || '');
+        const name2 = f.name || rel.slice(rel.lastIndexOf('/') + 1);
+        if (!rel) continue;
+        const folderRel = f.folderRel != null ? normRel(f.folderRel) : dirOfRel(rel);
+        if (folderRel) ensureFolder(folderRel);
+        const txt = String(f.text || '');
+        rec.files.push(Object.assign({}, f, {
+          id: next(), libraryId: lib.id, libraryName: libName, relPath: rel, name: name2, ext: f.ext || extOf(name2), kind: f.kind || 'other', mime: f.mime || 'application/octet-stream',
+          size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0, sha256: f.sha256 || null, folderRel, folderId: relFolderId.get(folderRel) || 0,
+          text: txt, textSource: f.textSource || (txt ? 'text' : 'none'), textState: f.textState || (txt ? 'ok' : 'none'), textNote: f.textNote || '', textChars: txt.length, note: f.textNote || '', ocr: false,
+        }));
+      }
+      rec.libraries = [lib];
+      lib.fileCount = rec.files.length; lib.totalBytes = rec.files.reduce((s, f) => s + f.size, 0); lib.folderCount = rec.folders.length;
+      lib.textFiles = rec.files.filter((f) => (f.text || '').length > 0).length; lib.ocrFiles = 0;
+    } else {
+      throw err(400, 'That FileCraft file has an unknown database format.');
+    }
+    rec.nextId = maxId + 1;
+    await putDb(rec);
+    const { dbs: all, def } = await ensureDefaultDb();
+    return { database: dbOut(rec, def), slug: rec.slug, name: rec.name, databases: listDatabaseOut(all, def) };
+  }
+  async function folderFileCtx(libId, dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const lib = db.libraries.find((l) => l.id === Number(libId));
+    if (!lib) throw err(404, 'Source not found.');
+    const handle = await handleForLib(db, lib);
+    return { db, lib, handle };
+  }
+  async function saveFolderFile(libId, dbSlug) {
+    const { db, lib, handle } = await folderFileCtx(libId, dbSlug);
+    if (!handle) throw err(409, 'This folder has no folder file link. Use Add folder to make one.');
+    const ok = await writeDbFile(db, lib, handle);
+    await putDb(db);
+    if (!ok) throw err(409, lib.dbError || 'Could not write the database file.');
+    return libOut(db, lib);
+  }
+  async function renameFolderFile(libId, newName, dbSlug) {
+    const { db, lib, handle } = await folderFileCtx(libId, dbSlug);
+    if (!handle) throw err(409, 'This folder has no folder file link. Use Add folder to make one.');
+    let clean = String(newName || '').trim().replace(/^.*[\\/]/, '');
+    if (!clean) throw err(400, 'Type a file name.');
+    if (!/\.filedb\.json$/i.test(clean)) clean += '.filedb.json';
+    if (/[\\/:*?"<>|]/.test(clean)) throw err(400, 'Use a plain file name without folders or special characters.');
+    if (clean === lib.dbFile) return libOut(db, lib);
+    const old = lib.dbFile;
+    lib.dbFile = clean;
+    const ok = await writeDbFile(db, lib, handle);
+    if (!ok) { lib.dbFile = old; throw err(409, lib.dbError || 'Could not write the new database file.'); }
+    if (old && typeof handle.removeEntry === 'function') { try { await handle.removeEntry(old); } catch (e) { /* old file is gone or cannot be removed */ } }
+    await putDb(db);
+    return libOut(db, lib);
+  }
+  async function deleteFolderFile(libId, dbSlug) {
+    const { db, lib, handle } = await folderFileCtx(libId, dbSlug);
+    if (!handle || !lib.dbFile) throw err(409, 'This folder has no database file to delete.');
+    if (!(await ensurePerm(handle, 'readwrite'))) throw err(403, 'Write access to the folder was not allowed.');
+    try { await handle.removeEntry(lib.dbFile); } catch (e) { /* keep the library and clear the link */ }
+    lib.dbFile = ''; lib.dbError = '';
+    await putDb(db);
+    return libOut(db, lib);
+  }
+  async function loadFolderFile(libId, dbSlug) {
+    const { db, lib, handle } = await folderFileCtx(libId, dbSlug);
+    if (!handle || !lib.dbFile) throw err(409, 'This folder has no database file to load.');
+    if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
+    let text;
+    try { const fh = await handle.getFileHandle(lib.dbFile); const file = await fh.getFile(); text = await file.text(); }
+    catch (e) { throw err(404, 'The database file was not found in this folder. Press Save file to make it again.'); }
+    let data;
+    try { data = JSON.parse(text); } catch (e) { throw err(400, 'The database file is not valid FileCraft JSON.'); }
+    if (!data || data.app !== 'filecraft' || data.format !== 'filecraft-browser-db' || !Array.isArray(data.files)) throw err(400, 'That file is not a FileCraft folder database.');
+    const relFolderId = new Map();
+    const folders = [];
+    const ensureFolder = (rel) => {
+      let cur = normRel(rel);
+      const chain = [];
+      while (cur) { if (!relFolderId.has(cur)) chain.unshift(cur); const i = cur.lastIndexOf('/'); cur = i >= 0 ? cur.slice(0, i) : ''; }
+      for (const p of chain) {
+        if (!relFolderId.has(p)) {
+          const nfo = { id: nextId(db), libraryId: lib.id, relPath: p, parentRel: dirOfRel(p), name: p.slice(p.lastIndexOf('/') + 1), depth: p.split('/').length };
+          relFolderId.set(p, nfo.id); folders.push(nfo);
+        }
+      }
+    };
+    for (const fo of data.folders || []) { const rel = normRel(fo.relPath); if (rel) ensureFolder(rel); }
+    const recs = [];
+    for (const f of data.files) {
+      const rel = normRel(f.relPath || f.name || '');
+      if (!rel) continue;
+      const name2 = f.name || rel.slice(rel.lastIndexOf('/') + 1);
+      const folderRel = f.folderRel != null ? normRel(f.folderRel) : dirOfRel(rel);
+      if (folderRel) ensureFolder(folderRel);
+      const txt = String(f.text || '');
+      recs.push(Object.assign({}, f, {
+        id: nextId(db), libraryId: lib.id, libraryName: lib.name, relPath: rel, name: name2, ext: f.ext || extOf(name2), kind: f.kind || 'other', mime: f.mime || 'application/octet-stream',
+        size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0, sha256: f.sha256 || null, folderRel, folderId: relFolderId.get(folderRel) || 0,
+        text: txt, textSource: f.textSource || (txt ? 'text' : 'none'), textState: f.textState || (txt ? 'ok' : 'none'), textNote: f.textNote || '', textChars: txt.length, note: f.textNote || '', ocr: false,
+      }));
+    }
+    db.folders = db.folders.filter((x) => x.libraryId !== lib.id).concat(folders);
+    db.files = db.files.filter((x) => x.libraryId !== lib.id).concat(recs);
+    lib.fileCount = recs.length; lib.totalBytes = recs.reduce((s, f) => s + f.size, 0); lib.folderCount = folders.length;
+    lib.textFiles = recs.filter((f) => (f.text || '').length > 0).length; lib.ocrFiles = 0;
+    lib.status = 'ready'; lib.error = ''; lib.lastScanAt = (data.library && data.library.lastScanAt) || Date.now(); lib.updatedAt = Date.now();
+    await putDb(db);
+    return libOut(db, lib);
+  }
+
   /* ---------- API router ---------- */
   async function route(input, opts, dbSlug) {
     const u = new URL(String(input || '/'), 'http://browser.local');
@@ -690,7 +1081,7 @@
         return { ok: true, database: { slug, name, path: 'Saved in this browser' }, current: currentOut(db), databases: listDatabaseOut(all, def) };
       }
       if (method === 'DELETE') {
-        if (slug === def) throw err(400, 'The default database cannot be removed. Set another database as the default first.');
+        if (slug === def) throw err(400, 'The Master DB cannot be removed. Set another database as the master first.');
         const target = dbs.find((d) => d.slug === slug);
         if (!target) throw err(404, 'Database not found.');
         await deleteDbRecord(slug);
@@ -740,6 +1131,42 @@
       await putDb(target);
       const { dbs, def } = await ensureDefaultDb();
       return { ok: true, from: currentOut(db), to: { slug: target.slug, name: target.name }, results, totalFiles: results.reduce((s, r) => s + r.files, 0), databases: listDatabaseOut(dbs, def) };
+    }
+
+    if (p === '/api/analysis' && method === 'GET') {
+      const { db } = await resolveDb(dbSlug);
+      const libraryId = qs.get('library') ? Number(qs.get('library')) : null;
+      return analysis(db, { libraryId, path: qs.get('path') || '', minSize: qs.get('minSize'), maxSize: qs.get('maxSize'), olderDays: qs.get('olderDays'), ext: qs.get('ext') || '', exclude: qs.get('exclude') || '' });
+    }
+    if (p === '/api/snapshots') {
+      const { db } = await resolveDb(dbSlug);
+      db.snapshots = Array.isArray(db.snapshots) ? db.snapshots : [];
+      if (method === 'GET') return { snapshots: db.snapshots.slice().sort((a, b) => b.createdAt - a.createdAt || b.id - a.id).map(snapshotSummary) };
+      if (method === 'POST') {
+        const libraryId = body.libraryId ? Number(body.libraryId) : null;
+        const rec = createSnapshot(db, body.name, libraryId);
+        await putDb(db);
+        return { snapshot: snapshotSummary(rec), snapshots: db.snapshots.slice().sort((a, b) => b.createdAt - a.createdAt || b.id - a.id).map(snapshotSummary) };
+      }
+      throw err(405, 'Method not allowed.');
+    }
+    if (p === '/api/snapshots/compare' && method === 'GET') {
+      const { db } = await resolveDb(dbSlug);
+      const from = qs.get('from') || '', to = qs.get('to') || '';
+      if (!from || !to) throw err(400, 'Pick two snapshots to compare.');
+      const libraryId = qs.get('library') ? Number(qs.get('library')) : null;
+      return compareSnapshots(db, from, to, libraryId);
+    }
+    const snapM = /^\/api\/snapshots\/(\d+)$/.exec(p);
+    if (snapM && method === 'DELETE') {
+      const { db } = await resolveDb(dbSlug);
+      db.snapshots = Array.isArray(db.snapshots) ? db.snapshots : [];
+      const id = Number(snapM[1]);
+      const hit = db.snapshots.find((s) => s.id === id);
+      if (!hit) throw err(404, 'Snapshot not found.');
+      db.snapshots = db.snapshots.filter((s) => s.id !== id);
+      await putDb(db);
+      return { ok: true, removed: hit.name, snapshots: db.snapshots.slice().sort((a, b) => b.createdAt - a.createdAt || b.id - a.id).map(snapshotSummary) };
     }
 
     if (p === '/api/search' && method === 'GET') {
@@ -809,6 +1236,7 @@
         return out;
       }
       if (sub === 'storage' && method === 'GET') return storage(db, id);
+      if (sub === 'analysis' && method === 'GET') return analysis(db, { libraryId: id, path: qs.get('path') || '', minSize: qs.get('minSize'), maxSize: qs.get('maxSize'), olderDays: qs.get('olderDays'), ext: qs.get('ext') || '', exclude: qs.get('exclude') || '' });
       throw err(404, 'Not found.');
     }
     throw err(404, 'Not found.');
@@ -821,7 +1249,8 @@
 
   window.FileCraftBrowser = {
     api, readFile, addFolderFromHandle, addFolderFromFiles, exportFile,
-    saveAll, clearData, setDefault,
+    saveAll, clearData, setDefault, exportDatabase, importDatabase,
+    saveFolderFile, renameFolderFile, deleteFolderFile, loadFolderFile,
     defaultSlug: () => lsGet(DEFAULT_KEY, ''),
     tag: () => TAG,
   };
