@@ -72,7 +72,7 @@
     view: 'list', tabs: [], curTab: '', tabsKey: '', pins: [], pinsKey: '', dragTab: '',
     pal: { open: false, q: '', items: [], active: 0, token: 0, timer: 0 },
     qp: { open: false, id: 0, rows: [], index: 0, url: '', token: 0 },
-    cmp: null, cmpToken: 0,
+    cmp: null, cmpToken: 0, clean: null,
     dl: { items: [], settings: null, loading: false, loaded: false, timer: 0, err: '', form: { url: '', filename: '', sha256: '', target: '' } },
   };
   function modeDbKey() { return L.storeMode === 'browser' ? 'fc-lib-db-browser' : 'fc-lib-db'; }
@@ -384,6 +384,9 @@
       (isPull ? '<small>Edit the selection in the first database, then press Pull again. Files stay on disk. Removing this copy does not touch the first database.</small>' : '') +
       (lib.status === 'error' && lib.error ? '<small class="fc-lib-bad">Last scan failed: ' + esc(lib.error) + '</small>' : '') + '</div>' +
       '<div class="fc-lib-srcacts">' +
+        (L.storeMode === 'browser' && !isPull && !busy && lib.dbFile && lib.handleKey && window.FileCraftNames
+          ? '<button class="btn sm" type="button" data-action="lib-clean-open" title="Rename the files in this folder to safe English names on disk">Clean names…</button>'
+          : '') +
         '<button class="btn sm" type="button" data-action="lib-cmp-open" title="Compare this folder with another source or folder">Compare…</button>' +
         '<button class="btn sm" type="button" data-action="lib-pin-add" title="Add this folder to Quick access">Pin folder</button>' +
         (isPull
@@ -1465,6 +1468,127 @@
     m.hidden = false;
   }
   function closeCompareModal() { const m = $('fc-lib-cmpmodal'); if (m) m.hidden = true; }
+  /* ---------- clean names in a linked browser folder (renames files on disk) ---------- */
+  function splitFileExt(name) {
+    const dot = name.lastIndexOf('.');
+    return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  }
+  async function openLibCleanDialog() {
+    const lib = activeLib(); if (!lib) return;
+    if (L.storeMode !== 'browser' || !window.FileCraftNames) { toast('Clean names works with folder sources in this browser.'); return; }
+    const m = $('fc-lib-cleanmodal'); if (!m) return;
+    const Names = window.FileCraftNames;
+    const canWords = !!(Names.canTranslate && Names.canTranslate());
+    const token = (L.clean ? L.clean.token : 0) + 1;
+    L.clean = { token, libId: lib.id, libName: lib.name, mode: 'letters', canWords, files: [], folders: [], plan: [], busy: false };
+    m.hidden = false;
+    const title = $('fc-lib-clean-title'); if (title) title.textContent = 'Clean names in "' + lib.name + '"';
+    const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
+    const sum = $('fc-lib-clean-sum'); if (sum) sum.textContent = '';
+    const body = $('fc-lib-clean-body'); if (body) body.innerHTML = '<p class="fc-lib-hint">Reading file names…</p>';
+    const letters = $('fc-lib-clean-letters'), words = $('fc-lib-clean-words'), wrap = $('fc-lib-clean-wordswrap'), note = $('fc-lib-clean-note');
+    if (letters) letters.checked = true;
+    if (words) { words.checked = false; words.disabled = !canWords; if (wrap) wrap.classList.toggle('fc-off', !canWords); }
+    if (note) note.textContent = canWords ? '' : 'This browser has no built-in translator, so English words are not offered here. Chrome or Edge can do it; English letters works in every browser.';
+    const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
+    try {
+      const data = await api('/api/libraries/' + lib.id + '/names');
+      if (!L.clean || L.clean.token !== token) return;
+      L.clean.files = data.files || [];
+      L.clean.folders = data.folders || [];
+      await planLibClean();
+    } catch (e) {
+      if (L.clean && L.clean.token === token && body) body.innerHTML = '<div class="fc-lib-empty">Could not read the file names: ' + esc(e.message || String(e)) + '</div>';
+    }
+  }
+  function closeLibClean() { const m = $('fc-lib-cleanmodal'); if (m) m.hidden = true; L.clean = null; }
+  async function planLibClean() {
+    const c = L.clean; if (!c) return;
+    const Names = window.FileCraftNames; if (!Names) return;
+    const token = c.token;
+    const body = $('fc-lib-clean-body');
+    const words = c.mode === 'words' && c.canWords;
+    if (body) body.innerHTML = '<p class="fc-lib-hint">' + (words ? 'Translating file names…' : 'Reading file names…') + '</p>';
+    const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
+    const byFolder = new Map();
+    for (const f of c.files || []) {
+      const folder = f.folderRel || '';
+      if (!byFolder.has(folder)) byFolder.set(folder, []);
+      byFolder.get(folder).push(f);
+    }
+    const rows = [];
+    for (const [folder, list] of byFolder) {
+      const targets = [];
+      for (const f of list) {
+        if (token !== c.token) return;
+        let t = null;
+        if (words) { try { t = await Names.englishName(f.name); } catch (e) { t = null; } }
+        targets.push(t || Names.cleanName(f.name));
+      }
+      if (token !== c.token) return;
+      const pp = Names.planPaths(targets);
+      const taken = new Set();
+      for (const fd of c.folders || []) if ((fd.parentRel || '') === folder) taken.add(String(fd.name).toLowerCase());
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        let newName = pp[i].newName;
+        if (newName !== f.name) {
+          const parts = splitFileExt(newName);
+          let k = 2;
+          while (taken.has(newName.toLowerCase())) { newName = parts[0] + ' (' + k + ')' + parts[1]; k++; }
+        }
+        taken.add(newName.toLowerCase());
+        if (newName === f.name) continue;
+        rows.push({ id: f.id, oldRel: f.relPath, newRel: folder ? folder + '/' + newName : newName });
+      }
+    }
+    if (token !== c.token) return;
+    rows.sort((a, b) => a.oldRel.localeCompare(b.oldRel));
+    c.plan = rows;
+    renderLibClean();
+  }
+  function renderLibClean() {
+    const c = L.clean; if (!c) return;
+    const body = $('fc-lib-clean-body'); if (!body) return;
+    const rows = c.plan || [];
+    const total = (c.files || []).length;
+    const sum = $('fc-lib-clean-sum');
+    if (sum) sum.textContent = rows.length
+      ? rows.length + ' of ' + total + ' file name' + (total === 1 ? '' : 's') + ' will change in the folder on disk.'
+      : (total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.');
+    const btn = document.querySelector('[data-action="lib-clean-run"]');
+    if (btn) { btn.disabled = !rows.length || c.busy; btn.textContent = rows.length ? 'Rename ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') : 'Rename files'; }
+    if (!rows.length) { body.innerHTML = '<div class="fc-lib-empty">' + (total ? 'All file names in this source are already clean: English letters and no unsafe characters.' : 'This source has no files to rename.') + '</div>'; return; }
+    const shown = rows.slice(0, 200);
+    let html = '<table class="fc-clean-table"><thead><tr><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>' +
+      shown.map((r) => '<tr><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + '</td></tr>').join('') +
+      '</tbody></table>';
+    if (rows.length > shown.length) html += '<p class="fc-lib-hint">Showing the first ' + shown.length + ' of ' + rows.length + ' names.</p>';
+    body.innerHTML = html;
+  }
+  async function runLibClean() {
+    const c = L.clean; if (!c || c.busy) return;
+    const rows = c.plan || []; if (!rows.length) return;
+    const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
+    c.busy = true;
+    const btn = document.querySelector('[data-action="lib-clean-run"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Renaming files…'; }
+    try {
+      const res = await api('/api/libraries/' + c.libId + '/clean-names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: rows.map((r) => ({ oldRel: r.oldRel, newRel: r.newRel })) }) });
+      const name = c.libName, errors = res.errors || [];
+      closeLibClean();
+      L.activeWasBusy = false;
+      await refreshLibraries();
+      await loadActive();
+      let msg = 'Renamed ' + res.renamed + ' file' + (res.renamed === 1 ? '' : 's') + ' in ' + name + '.';
+      if (errors.length) msg += ' ' + errors.length + ' not changed: ' + errors[0];
+      toast(msg);
+    } catch (e) {
+      c.busy = false;
+      if (err) err.textContent = e.message || String(e);
+      renderLibClean();
+    }
+  }
   async function fetchLibFiles(libId, folderPath, token) {
     const raw = String(folderPath || '').replace(/^\/+|\/+$/g, '');
     const prefix = raw ? raw + '/' : '';
@@ -2856,6 +2980,9 @@
     if (a === 'lib-qp-next') { qpStep(1); return; }
     if (a === 'lib-qp-open') { qpOpenCurrent(); return; }
     if (a === 'lib-pal-close') { closePalette(); return; }
+    if (a === 'lib-clean-open') { openLibCleanDialog(); return; }
+    if (a === 'lib-clean-close') { closeLibClean(); return; }
+    if (a === 'lib-clean-run') { runLibClean(); return; }
     if (a === 'lib-cmp-open') { openCompareModal(); return; }
     if (a === 'lib-cmp-close') { closeCompareModal(); return; }
     if (a === 'lib-cmp-run') { runCompare(); return; }
@@ -3060,6 +3187,8 @@
     const palModal = $('fc-lib-palette'); if (palModal) palModal.addEventListener('mousedown', (e) => { if (e.target === palModal) closePalette(); });
     const qpModal = $('fc-lib-qp'); if (qpModal) qpModal.addEventListener('mousedown', (e) => { if (e.target === qpModal) qpClose(); });
     const cmpModal = $('fc-lib-cmpmodal'); if (cmpModal) cmpModal.addEventListener('mousedown', (e) => { if (e.target === cmpModal) closeCompareModal(); });
+    const cleanModal = $('fc-lib-cleanmodal'); if (cleanModal) cleanModal.addEventListener('mousedown', (e) => { if (e.target === cleanModal) closeLibClean(); });
+    document.querySelectorAll('input[name="fc-lib-clean-mode"]').forEach((r) => r.addEventListener('change', () => { if (L.clean && r.checked) { L.clean.mode = r.value === 'words' ? 'words' : 'letters'; L.clean.plan = []; planLibClean(); } }));
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;
       const shortcut = (e.altKey && (e.code === 'Space' || e.key === ' ')) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key || '').toLowerCase() === 'k');

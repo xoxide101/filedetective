@@ -324,6 +324,70 @@
     return libOut(db, lib);
   }
 
+  /* ---------- clean names: rename files in a linked folder on disk ---------- */
+  function safeNewName(oldRel, newRel) {
+    const o = String(oldRel || ''), n = String(newRel || '');
+    if (!o || !n || o === n) return; 
+    const oi = o.lastIndexOf('/'), ni = n.lastIndexOf('/');
+    if (o.slice(0, oi + 1) !== n.slice(0, ni + 1)) return null;
+    const base = n.slice(ni + 1);
+    if (!base || base === '.' || base === '..') return null;
+    if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return null;
+    const Names = window.FileCraftNames;
+    if (Names && typeof Names.cleanName === 'function' && Names.cleanName(base) !== base) return null;
+    return base;
+  }
+  async function cleanLibraryNames(db, lib, pairs) {
+    if (lib.source === 'pull') throw err(400, 'Pulled sources follow the first database. Clean the names in the first database instead.');
+    const handle = await handleForLib(db, lib);
+    if (!handle) throw err(409, 'This source is not a linked folder now. Add the folder again to change its files.');
+    if (!(await ensurePerm(handle, 'readwrite'))) throw err(403, 'Write access to the folder was not allowed. The browser asks for permission to change files in a folder.');
+    const list = Array.isArray(pairs) ? pairs : [];
+    if (!list.length) throw err(400, 'No file names to change.');
+    if (list.length > 5000) throw err(400, 'Too many files to rename at once.');
+    const byOld = new Map();
+    for (const f of db.files) if (f.libraryId === lib.id) byOld.set(f.relPath, f);
+    const done = [], errors = [], used = new Set();
+    for (const p of list) {
+      const oldRel = String(p && p.oldRel || ''), newRel = String(p && p.newRel || '');
+      const newBase = safeNewName(oldRel, newRel);
+      if (!newBase) { errors.push(oldRel + ': not a safe new name.'); continue; }
+      if (used.has(newRel)) { errors.push(oldRel + ': two files would get the same new name.'); continue; }
+      const rec = byOld.get(oldRel);
+      if (!rec) { errors.push(oldRel + ': not in this source now. Press Rescan.'); continue; }
+      try {
+        const oi = oldRel.lastIndexOf('/');
+        const folder = oi >= 0 ? oldRel.slice(0, oi) : '';
+        const oldBase = oldRel.slice(oi + 1);
+        let dir = handle;
+        if (folder) for (const part of folder.split('/')) dir = await dir.getDirectoryHandle(part);
+        let exists = true;
+        try { await dir.getFileHandle(newBase); } catch (e) { exists = false; }
+        if (exists) { errors.push(oldRel + ': a file named "' + newBase + '" already exists there.'); continue; }
+        const fh = await dir.getFileHandle(oldBase);
+        const bytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+        const out = await dir.getFileHandle(newBase, { create: true });
+        const w = await out.createWritable();
+        try { await w.write(bytes); await w.close(); }
+        catch (e) { try { await out.remove(); } catch (e2) { /* ignore */ } throw e; }
+        await dir.removeEntry(oldBase);
+        rec.relPath = newRel; rec.name = newBase;
+        rec.ext = newBase.indexOf('.') > 0 ? newBase.slice(newBase.lastIndexOf('.') + 1).toLowerCase() : '';
+        rec.mtimeMs = Date.now();
+        used.add(newRel);
+        done.push({ oldRel, newRel, id: rec.id });
+      } catch (e) {
+        errors.push(oldRel + ': ' + (e && e.message ? e.message : String(e)));
+      }
+    }
+    if (done.length) {
+      lib.updatedAt = Date.now();
+      await writeDbFile(db, lib, handle);
+      await putDb(db);
+    }
+    return { ok: true, renamed: done.length, changed: done, errors, library: libOut(db, lib) };
+  }
+
   async function readBytesFrom(db, lib, relPath) {
     const handle = await handleForLib(db, lib);
     if (handle) {
@@ -1202,7 +1266,7 @@
       return o;
     }
 
-    const lm = /^\/api\/libraries\/(\d+)(?:\/([a-z]+))?$/.exec(p);
+    const lm = /^\/api\/libraries\/(\d+)(?:\/([a-z-]+))?$/.exec(p);
     if (lm) {
       const { db } = await resolveDb(dbSlug);
       const id = Number(lm[1]);
@@ -1227,6 +1291,14 @@
       if (sub === 'rescan' && method === 'POST') {
         if (lib.source === 'pull') throw err(400, 'This source is pulled from another database. Press Pull again to refresh it.');
         return { library: await rescanLibrary(db, lib) };
+      }
+      if (sub === 'names' && method === 'GET') {
+        const files = db.files.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, name: f.name, folderRel: f.folderRel || '', kind: f.kind || '' }));
+        const folders = db.folders.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, parentRel: f.parentRel || '', name: f.name }));
+        return { library: libOut(db, lib), files, folders };
+      }
+      if (sub === 'clean-names' && method === 'POST') {
+        return cleanLibraryNames(db, lib, body.pairs);
       }
       if (sub === 'pull' && method === 'POST') {
         const link = db.pulls && db.pulls[id];

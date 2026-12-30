@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=41">
+<link rel="stylesheet" href="./app.css?v=42">
 </head>
 <body>
 
@@ -38,7 +38,7 @@
     <button class="btn ghost" id="fc-names-btn" data-action="names" title="Make file names easy to read in English letters and safe on every system. Also cleans names inside ZIP archives. Files are not uploaded.">Clean names…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 41</span>
+    <span class="fc-build" id="fc-build">Build 42</span>
   </div>
 </header>
 
@@ -294,6 +294,31 @@
   </div>
 </div>
 
+<div class="fc-modal" id="fc-lib-cleanmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-clean-title">
+  <div class="fc-modal-box fc-lib-cleanbox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-clean-title">Clean names</h2>
+        <p>Rename the files in this linked folder on disk to safe English names. File contents stay the same.</p>
+      </div>
+      <button class="btn sm" type="button" data-action="lib-clean-close">Close</button>
+    </div>
+    <div class="fc-clean-opts fc-lib-cleanopts">
+      <label class="fc-clean-opt"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-letters" value="letters" checked> <b>English letters</b> <span class="fc-dim">— pinyin, romaji or letter by letter. Fast, and works offline.</span></label>
+      <label class="fc-clean-opt" id="fc-lib-clean-wordswrap"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-words" value="words"> <b>English words</b> <span class="fc-dim">— the browser's built-in translator turns the names into English (Chrome or Edge, on this device).</span></label>
+      <p class="fc-clean-note" id="fc-lib-clean-note"></p>
+    </div>
+    <p class="fc-clean-sum" id="fc-lib-clean-sum"></p>
+    <div id="fc-lib-clean-body" class="fc-lib-cleanbody"></div>
+    <p class="fc-clean-err" id="fc-lib-clean-err" role="alert"></p>
+    <p class="fc-lib-hint fc-lib-cleanhint">Only the file names change. Subfolders keep their names, and files inside ZIP archives keep their names here. When you press Rename, the browser asks for permission to change files in the folder. The database file in the folder is updated too.</p>
+    <div class="fc-lib-cleanacts">
+      <button class="btn sm" type="button" data-action="lib-clean-close">Cancel</button>
+      <button class="btn sm primary" type="button" data-action="lib-clean-run" disabled>Rename files</button>
+    </div>
+  </div>
+</div>
+
 <div class="fc-modal" id="fc-lib-cmpmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-cmp-title">
   <div class="fc-modal-box fc-lib-cmpbox">
     <div class="fc-modal-head">
@@ -357,15 +382,16 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=41"></script>
-<script src="./js/identify.js?v=41"></script>
-<script src="./js/hash.js?v=41"></script>
-<script src="./js/zip.js?v=41"></script>
-<script src="./js/names-han.js?v=41"></script>
-<script src="./js/names.js?v=41"></script>
-<script src="./js/tables.js?v=41"></script>
-<script src="./js/app.js?v=41"></script>
-<script src="./js/catalog-browser.js?v=41"></script>
-<script src="./js/catalog.js?v=41"></script>
+<script src="./js/types.js?v=42"></script>
+<script src="./js/identify.js?v=42"></script>
+<script src="./js/hash.js?v=42"></script>
+<script src="./js/zip-legacy.js?v=42"></script>
+<script src="./js/zip.js?v=42"></script>
+<script src="./js/names-han.js?v=42"></script>
+<script src="./js/names.js?v=42"></script>
+<script src="./js/tables.js?v=42"></script>
+<script src="./js/app.js?v=42"></script>
+<script src="./js/catalog-browser.js?v=42"></script>
+<script src="./js/catalog.js?v=42"></script>
 </body>
 </html>

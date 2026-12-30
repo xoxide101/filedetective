@@ -743,6 +743,12 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-qpimg { max-width: 100%; max-height: 52vh; display: block; margin: 0 auto 8px; border-radius: 6px; background: #fff; }
 .fc-lib-qptext { margin: 8px 0 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line-2); border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); max-height: 45vh; overflow: auto; }
 .fc-lib-cmpbox { width: min(980px, 100%); }
+.fc-lib-cleanbox { width: min(900px, 100%); }
+.fc-lib-cleanopts { padding: 4px 18px 0; }
+.fc-lib-cleanbody { padding: 0 18px 4px; overflow: auto; max-height: 46vh; }
+.fc-lib-cleanhint { padding: 0 18px; }
+.fc-lib-cleanacts { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 18px 14px; }
+.fc-lib-cleanbox .fc-clean-err { padding: 0 18px; }
 .fc-lib-cmpform { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 0 18px 8px; }
 .fc-lib-cmpcol { display: flex; flex-direction: column; gap: 4px; font-size: 12px; flex: 1 1 220px; min-width: 0; }
 .fc-lib-cmpcol b { font: 700 11px var(--sans); text-transform: uppercase; letter-spacing: .5px; color: var(--amber-2); }

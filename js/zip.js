@@ -18,11 +18,80 @@
   function isZip(bytes) {
     return !!bytes && (at(bytes, 0, 'PK\x03\x04') || at(bytes, 0, 'PK\x05\x06') || at(bytes, 0, 'PK\x07\x08'));
   }
+  /* Legacy ZIP name encodings: entry names without the UTF-8 flag are often Shift-JIS,
+     GBK, Big5 or EUC-KR. Decode with each candidate and keep the most likely text:
+     common characters (tables from zip-legacy.js) and expected scripts score higher.
+     Very short names can match more than one encoding; the best score wins. */
+  const LEGACY_ENCODINGS = ['shift_jis', 'gbk', 'big5', 'euc-kr'];
+  let legacySets = null;
+  let hanCore = null;
+  function legacyTables() {
+    if (legacySets) return legacySets;
+    const data = (typeof require === 'function' && typeof module !== 'undefined')
+      ? (function () { try { return require('./zip-legacy.js'); } catch (e) { return null; } })()
+      : root.FileCraftZipLegacy;
+    if (!data || !data.S || !data.T || !data.K) return null;
+    legacySets = { s: new Set(data.S.split('')), t: new Set(data.T.split('')), k: new Set(data.K.split('')) };
+    return legacySets;
+  }
+  function legacyHanCore() {
+    if (hanCore) return hanCore;
+    const han = (typeof require === 'function' && typeof module !== 'undefined')
+      ? (function () { try { return require('./names-han.js'); } catch (e) { return null; } })()
+      : root.FileCraftNamesHan;
+    if (!han || !han.HAN) return null;
+    hanCore = new Set();
+    for (let i = 0; i < han.HAN.length; i++) hanCore.add(han.HAN.charAt(i));
+    return hanCore;
+  }
+  function legacyCharScore(ch, sets) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x80) return (cp >= 0x20 && cp !== 0x7f) ? 1 : -8;
+    if (cp >= 0x3040 && cp <= 0x30ff) return 2;                    // kana
+    if (cp >= 0xff61 && cp <= 0xff9f) return 0;                    // half-width katakana
+    if (cp >= 0xac00 && cp <= 0xd7a3) return sets.k.has(ch) ? 3 : 1;
+    if (cp >= 0x4e00 && cp <= 0x9fff) {
+      if (sets.s.has(ch) || sets.t.has(ch)) return 3;
+      const core = legacyHanCore();
+      return core ? (core.has(ch) ? 1 : -3) : 0;
+    }
+    return -2;
+  }
+  function legacyScore(text, sets) {
+    let score = 0, n = 0;
+    for (const ch of text) { score += legacyCharScore(ch, sets); n++; }
+    return n ? score / n : -99;
+  }
+  function win1252Score(text) {
+    let score = 0, n = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0); n++;
+      if (cp < 0x80) score += (cp >= 0x20 && cp !== 0x7f) ? 1 : -8;
+      else if (cp >= 0xc0 && cp <= 0xff) score += 1;
+      else if (cp >= 0xa0 && cp <= 0xbf) score -= 3;
+      else score -= 8;
+    }
+    return n ? score / n : -99;
+  }
+  function tryDecode(label, slice) {
+    try { return new TextDecoder(label, { fatal: true }).decode(slice); } catch (e) { return null; }
+  }
   function decodeName(bytes, start, len, utf8) {
     const slice = bytes.subarray(start, start + len);
     if (utf8) { try { return new TextDecoder('utf-8').decode(slice); } catch (e) { /* fall through */ } }
-    try { return new TextDecoder('utf-8', { fatal: true }).decode(slice); } catch (e) { /* legacy name */ }
-    return new TextDecoder('windows-1252').decode(slice);
+    const plain = tryDecode('utf-8', slice);
+    if (plain !== null) return plain;
+    const win = new TextDecoder('windows-1252').decode(slice);
+    const sets = legacyTables();
+    if (!sets) return win;
+    let best = null;
+    for (const label of LEGACY_ENCODINGS) {
+      const text = tryDecode(label, slice);
+      if (!text) continue;
+      const score = legacyScore(text, sets);
+      if (!best || score > best.score) best = { text, score };
+    }
+    return (best && best.score > 0.6 && best.score > win1252Score(win) + 0.05) ? best.text : win;
   }
   function dosDate(date, time) {
     return new Date(1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31, time >> 11, (time >> 5) & 63, (time & 31) * 2);

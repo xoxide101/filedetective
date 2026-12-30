@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 41** · 56 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 42** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -669,6 +669,26 @@ Build 41 adds **Clean names**: English letters, safe characters and names inside
   the preview. Names inside ZIP files that sit inside folders are not
   changed.
 
+Build 42 adds **Clean names in linked library folders** and reads **old ZIP entry names**.
+- **Old ZIP names:** entry names without the UTF-8 flag are decoded as
+  Shift-JIS (CP932), GBK, Big5 or EUC-KR when one of them gives the most likely
+  text (common characters and expected scripts score higher; the lists are in
+  `js/zip-legacy.js`). If none is likely, Windows-1252 is used as before. An
+  old Japanese ZIP now shows `請求書 2024年3月.txt` and `写真/ファイル 1.txt`
+  in the preview, Save and Convert tabs. Very short names that are valid in
+  more than one encoding can still come out wrong.
+- **Clean names… in the File library** (source bar, browser mode, linked
+  folder source): the dialog lists the files in that source whose names will
+  change, with English letters or English words (the browser's built-in
+  translator on this device). Press **Rename N files**: the browser asks for
+  permission to change files in the folder, then each file is copied to its
+  new name and the old name is removed, so the names change on disk. Subfolder
+  names stay as they are; a new name that would match a subfolder gets
+  ` (2)`. File contents stay the same, the database file in the folder is
+  written again with the new paths, and the library rows show the new names.
+  Server mode, pulled sources and session-only sources do not show the button.
+- Files inside ZIP archives in a library source keep their entry names here.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -849,7 +869,8 @@ index.html, app.css        the page and its look
 js/types.js                the extension list: name, MIME, group, how it is found, preview, convert, tick, app and next step (unsupported)
 js/identify.js             signatures, container sniffing, text and name checks
 js/hash.js                 CRC32, MD5, SHA-1/256 (Web Crypto), entropy, strings, Base64
-js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream)
+js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream), old ZIP name decoding
+js/zip-legacy.js           common Han and Hangul tables for old ZIP name decoding, made by tools/build-zip-legacy.py
 js/names.js                clean file names: romanize, safe names, unique paths, English words (browser translator)
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
@@ -862,9 +883,10 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             56 node:test tests (identify, hash, zip, tables, types, catalog, names)
+test/*.test.js             72 node:test tests (identify, hash, zip, tables, types, catalog, names)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
+tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)
 docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
 docs/extensions.csv        the same list as a spreadsheet (made by the checker)
 docs/CATALOG.md            file library design, research notes, API, limits and migration plan
@@ -1725,6 +1747,40 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-81-build41-clean-dialog-after-rename-1280.png`,
   `shots/filecraft-82-build41-clean-dialog-no-translator-1280.png`.
 
+- Build 42 (old ZIP names and library Clean names): preview browser,
+  Chromium 159 on a static host, browser mode, at 1280 x 860. Old ZIP names:
+  made stored archives without the UTF-8 flag (file header and central
+  directory cleared) read `請求書 2024年3月.pdf` (Shift-JIS), `下载文件.zip`
+  (GBK), `資料夾/說明.txt` (Big5), `사진/파일.txt` (EUC-KR) and
+  `Ångström.txt` (Windows-1252) through `FileCraftZip.read`; an uploaded
+  `legacy-jp.zip` preview showed `請求書 2024年3月.txt`; `legacy-mix.zip`
+  (GBK folder and file, Windows-1252 file) showed `報告/`,
+  `報告/下載檔案.zip` and `café résumé.txt`, and its Convert tab offered
+  `New ZIP with clean file names` (`3 of 3 names inside change …`) and
+  `New ZIP with English file names (translated on this device)`. Library
+  Clean names with an in-page OPFS folder `B42 Folder` (files
+  `請求書 2024年3月.txt`, `café résumé.txt`, `报告.txt`, `ok.txt`, folders
+  `bao gao.txt` and `資料` with `説明 1.txt`, `notes.txt`): **Clean names…**
+  dialog `4 of 7 file names will change in the folder on disk.` with rows
+  `café résumé.txt → cafe resume.txt`, `报告.txt → bao gao (2).txt`,
+  `請求書 2024年3月.txt → qing qiu shu 2024 nian 3 yue.txt`,
+  `資料/説明 1.txt → 資料/shuo ming 1.txt`; **Rename 4 files** gave toast
+  `Renamed 3 files in B42 Folder.` and one earlier partial result in the
+  first run (a path bug for top-level files, fixed), then all files in the
+  OPFS folder had the new names with the same contents, the old names were
+  gone, the `.filedb.json` file in the folder had the new `relPath` values,
+  and the library rows showed the new names. A second OPFS source `B42 Words`
+  (`請求書.txt`, `報告.pdf`, `写真.png`) with a made `Translator` stub:
+  English letters gave `xie zhen.png`, `bao gao.pdf`, `qing qiu shu.txt`;
+  English words gave `Photo.png`, `Report.pdf`, `Invoice.txt`; **Rename 3
+  files** gave toast `Renamed 3 files in B42 Words.` and the folder held
+  `Invoice.txt=invoice`, `Photo.png=png`, `Report.pdf=report`; reopening the
+  dialog said `All 3 file names are already clean.` with the Rename button
+  disabled. No page errors (only the expected `/api/health` 404 from the
+  static host). Screenshots viewed:
+  `shots/filecraft-83-build42-lib-clean-dialog-1280.png`,
+  `shots/filecraft-84-build42-lib-after-clean-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1741,7 +1797,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet
@@ -1802,6 +1858,11 @@ thousands of files were not tried.
   common Han characters): the Unicode Han Database (Unihan),
   https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip, © Unicode, Inc.,
   under the Unicode License v3.0. Generated by `tools/build-names-han.py`.
+- Common character tables in `js/zip-legacy.js` (1,000 Simplified Han, 1,000
+  Traditional Han and 1,000 Hangul syllables, for old ZIP name decoding):
+  the Tesseract langdata unigram frequency lists,
+  https://github.com/tesseract-ocr/langdata, under the Apache License 2.0.
+  Generated by `tools/build-zip-legacy.py`.
 - `js/vendor/craftworks-import.js` — CraftWorks Standalone File Readers v1.9
   (MIT), by the author of this workspace. Unchanged copy.
 - Apps that open each type (supported rows): the public gist [Interactive
