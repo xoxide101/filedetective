@@ -382,8 +382,8 @@ opened folder or dropped folder root. For one file opened on its own, it is
 only the file name. 682 extensions are listed and 610 are supported.
 
 Build 27 adds named databases to the **File library**. The File library page
-has a **Database** menu, a **New database** name box with **Save and use**,
-and **Remove current**. Each named database has its own SQLite file and its
+has a **Database** menu, a **New database** name box with **Create and use**
+(called **Save and use** before Build 36), and **Remove current**. Each named database has its own SQLite file and its
 own copied dropped folders: Default uses `<data>/catalog.db`, and a named
 database uses `<data>/databases/<slug>/catalog.db`. The browser remembers the
 selected database name and keeps using it until you change or remove it. If
@@ -537,6 +537,15 @@ Build 35 adds first-run setup and databases built from folders.
   type the mount path. FileCraft does not sign in to Google Drive or OneDrive;
   it uses their local synced folders.
 - Browser mode is unchanged: it has no typed server paths or first-run scan.
+
+Build 36 fixes a database mix-up in **This browser** mode. The button next to
+**New database** is now **Create and use** (it was **Save and use**). It makes
+a new, empty database and switches to it. The files you loaded stay in the
+database you added them to: pick that database in the **Database** list to
+see its files again. In browser mode, files you add save in this browser at
+once, and the hint under the database row says so. **Save now** saves the
+current database and its folder database files. To download a database file,
+open **Database files…** and press **Save copy**.
 
 ### 2. Inspect it
 
@@ -1337,6 +1346,25 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-49-build35-db-manager-1280.png` and
   `shots/filecraft-49-build35-firstrun-1280.png`.
 
+- Build 36 (Create and use button and database hint): preview browser checks,
+  1280 × 800, browser mode on a static host. The database row showed the
+  **Create and use** button (was Save and use), the placeholder `New database
+  name` and the hint `Adding a folder saves its files here. New database
+  starts empty; earlier databases keep their files.` Made `B36 Files`, added
+  `MyFolder` with 2 text files and saw the toast `Created and using database
+  "B36 Files". It starts empty; earlier databases keep their files.`; the
+  page showed 1 source, 2 files. Made `B36 Empty`; it showed 0 sources and
+  0 files and its toast named the new database; Database files showed `B36
+  Empty` with 0 folders · 0 files and `B36 Files` with 1 folder · 2 files
+  (`MyFolder`). Picked `B36 Files` in the Database list again: both files were
+  back; Save now showed `Saved "B36 Files" in this browser.`; Save copy showed
+  `Saved a copy: FileCraft-b36-files-Chrome-TF5W.master.filedb.json` and
+  `exportDatabase` gave a `filecraft-browser-master` text with 1 library
+  (`MyFolder`, 2 files), 2 files and 1791 bytes. A second database with the
+  same name gave `A database named "B36 Toast" already exists. Pick it from
+  the list.` and kept the current database. No page errors. Screenshot
+  viewed: `shots/filecraft-50-build36-browser-db-bar-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1353,7 +1381,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

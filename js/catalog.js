@@ -2165,7 +2165,7 @@
     if (df) df.disabled = !cur || Boolean(cur && cur.isDefault);
     const hint = $('fc-lib-db-hint');
     if (hint) hint.textContent = cur ? (isBrowser
-      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Folder database files are written inside each folder you add.')
+      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Adding a folder saves its files here. New database starts empty; earlier databases keep their files.')
       : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path)) : '';
     updateSelBar();
   }
@@ -2231,7 +2231,7 @@
       if (inp) inp.value = '';
       await refreshAfterDbChange();
       await loadDatabases();
-      toast('Saved and using database "' + out.database.name + '".');
+      toast('Created and using database "' + out.database.name + '". It starts empty; earlier databases keep their files.');
     } catch (e) {
       if (err) err.textContent = e.message || String(e);
       toast('Could not make database: ' + (e.message || e));
@@ -2307,7 +2307,7 @@
     const srv = $('fc-lib-mode-server'); if (srv) srv.hidden = !L.serverAvailable;
     const ex = $('fc-lib-dbs-explain');
     if (ex) ex.textContent = browser
-      ? 'This browser has its own built-in Master DB with a unique name (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '). Save it, clear it, or set it as the master. Add a folder to make a folder database file inside that folder. Open Database files… to load, rename, copy or remove database files.'
+      ? 'This browser has its own built-in Master DB with a unique name (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '). Files you add save to the selected database at once. New database makes a new empty database; earlier databases keep their files. Use Save now to save the current database, or Database files… to load, rename, copy or remove database files.'
       : 'Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.';
     const drop = $('fc-lib-dropzone');
     if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder saves a database file inside it.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
