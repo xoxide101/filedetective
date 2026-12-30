@@ -161,15 +161,33 @@ async function startServer(opts = {}) {
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(dbRegistryPath, JSON.stringify(dbRegistry, null, 2));
   }
-  function listDatabases() {
-    const out = [{ slug: 'default', name: 'Default', path: path.join(dataDir, 'catalog.db') }];
+  function dbSourcesFor(slug, dir) {
+    let s = null;
+    try {
+      if (slug === currentDb.slug) s = store;
+      else s = new CatalogStore({ dataDir: dir });
+      return s.listLibraries().map((l) => ({
+        id: l.id, name: l.name, kind: l.kind, source: l.source, rootPath: l.rootPath || '',
+        fileCount: l.fileCount || 0, totalBytes: l.totalBytes || 0, status: l.status || '',
+      }));
+    } catch (e) { return []; }
+    finally { if (s && s !== store) { try { s.close(); } catch (e) { /* ignore */ } } }
+  }
+  function listDatabases(details) {
+    const out = [];
     const seen = new Set(['default']);
+    const add = (slug, name, dir, pathFile) => {
+      const item = { slug, name, path: path.join(dir, 'catalog.db') };
+      if (details) item.sources = dbSourcesFor(slug, dir);
+      out.push(item);
+    };
+    add('default', 'Default', dataDir, 'catalog.db');
     for (const slug of Object.keys(dbRegistry)) {
       if (!dbSlugRe.test(slug) || seen.has(slug)) continue;
       const dir = dbDirFor(slug);
       if (!fs.existsSync(path.join(dir, 'catalog.db'))) continue;
       const info = dbRegistry[slug] || {};
-      out.push({ slug, name: info.name ? String(info.name) : slug, path: path.join(dir, 'catalog.db') });
+      add(slug, info.name ? String(info.name) : slug, dir, 'catalog.db');
       seen.add(slug);
     }
     return out;
@@ -192,6 +210,56 @@ async function startServer(opts = {}) {
     currentDb = { slug: s, name: s === 'default' ? 'Default' : (info && info.name) || s, dir };
     try { old.close(); } catch (e) { /* ignore */ }
     return currentDb;
+  }
+
+  const firstRunPath = path.join(dataDir, 'first-run.json');
+  let firstRunMarked = fs.existsSync(firstRunPath);
+  function markFirstRunDone(extra) {
+    if (firstRunMarked) return;
+    firstRunMarked = true;
+    try { fs.writeFileSync(firstRunPath, JSON.stringify(Object.assign({ done: true, at: Date.now() }, extra || {}), null, 2)); }
+    catch (e) { /* marker is not critical */ }
+  }
+  function firstRunNeedsSetup() {
+    if (firstRunMarked) return false;
+    const hasLibs = store.listLibraries().length > 0;
+    if (hasLibs || currentDb.slug !== 'default' || Object.keys(dbRegistry).length > 0) {
+      markFirstRunDone({ existing: true });
+      return false;
+    }
+    return true;
+  }
+  function folderEntries(body) {
+    const raw = Array.isArray(body && body.folders) ? body.folders : [];
+    const out = [];
+    const seen = new Set();
+    for (const f of raw) {
+      const obj = typeof f === 'string' ? { path: f } : (f || {});
+      const pin = String(obj.path || '').trim();
+      if (!pin) continue;
+      const rootPath = path.resolve(expandHome(pin));
+      if (!isDir(rootPath)) throw httpError(400, 'Folder not found: ' + rootPath);
+      if (seen.has(rootPath)) continue;
+      seen.add(rootPath);
+      const name = String(obj.name || '').trim().replace(/\s+/g, ' ').slice(0, 80) || path.basename(rootPath) || rootPath;
+      const kind = SCAN_KINDS.has(obj.kind) ? obj.kind : 'folder';
+      out.push({ rootPath, name, kind, ocr: true });
+    }
+    return out;
+  }
+  function addFolderLibraries(folders, doScan) {
+    const added = [];
+    const skipped = [];
+    const existing = new Set(store.listLibraries().filter((l) => l.source === 'scan' && l.rootPath).map((l) => path.resolve(l.rootPath)));
+    for (const f of folders) {
+      if (existing.has(f.rootPath)) { skipped.push(f.name); continue; }
+      const slug = uniqueSlug(store, f.name);
+      const lib = store.createLibrary({ name: f.name, slug, kind: f.kind, source: 'scan', rootPath: f.rootPath, ocr: f.ocr });
+      if (doScan) enqueue(lib.id, 'scan', {});
+      existing.add(f.rootPath);
+      added.push(store.getLibrary(lib.id));
+    }
+    return { added, skipped };
   }
 
   const withJob = (lib) => lib ? Object.assign({}, lib, { job: jobs.get(lib.id) || null }) : null;
@@ -338,15 +406,38 @@ async function startServer(opts = {}) {
       throw httpError(405, 'Method not allowed.');
     }
 
+    if (p === '/api/setup/first-run' && method === 'POST') {
+      if (!firstRunNeedsSetup()) {
+        return sendJson(res, 200, { ok: true, already: true, added: [], libraries: store.listLibraries().map(withJob), firstRun: false });
+      }
+      if (currentDb.slug !== 'default') selectDb('default');
+      const docs = findSuggestions().find((s) => s.kind === 'documents' && s.label === 'Documents');
+      const added = [];
+      if (docs && isDir(docs.path)) {
+        const lib = store.createLibrary({ name: 'My Documents', slug: uniqueSlug(store, 'My Documents'), kind: 'documents', source: 'scan', rootPath: path.resolve(docs.path), ocr: true });
+        enqueue(lib.id, 'scan', {});
+        added.push({ name: lib.name, path: lib.rootPath, library: withJob(store.getLibrary(lib.id)) });
+      }
+      markFirstRunDone({ added: added.map((a) => a.path) });
+      return sendJson(res, added.length ? 201 : 200, {
+        ok: true, already: false, added,
+        libraries: store.listLibraries().map(withJob),
+        current: { slug: currentDb.slug, name: currentDb.name },
+        databases: listDatabases(), firstRun: false,
+        message: added.length ? '' : 'No Documents folder was found on this computer. Add a folder on the left, or make a database with folders in Database files…',
+      });
+    }
+
     if (p === '/api/databases') {
       if (method === 'GET') {
-        return sendJson(res, 200, { current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases() });
+        return sendJson(res, 200, { current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases(u.searchParams.get('details') === '1') });
       }
       if (method === 'POST') {
         const body = await readJson(req);
         const name = String(body.name == null ? '' : body.name).trim();
         if (!name) throw httpError(400, 'Type a name for the database.');
         if (name.length > 60) throw httpError(400, 'Keep the database name to 60 characters or less.');
+        const folders = folderEntries(body);
         const dup = listDatabases().find((d) => d.name.toLowerCase() === name.toLowerCase());
         if (dup) throw httpError(409, 'A database named "' + dup.name + '" already exists. Pick it from the list.');
         if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you change the database.');
@@ -362,14 +453,40 @@ async function startServer(opts = {}) {
         dbRegistry[slug] = { name, createdAt: Date.now() };
         saveDbRegistry();
         selectDb(slug);
-        return sendJson(res, 201, { database: { slug, name, path: path.join(dir, 'catalog.db') }, current: { slug, name }, databases: listDatabases() });
+        markFirstRunDone({ existing: true });
+        const resFolders = folders.length ? addFolderLibraries(folders, body.scan !== false) : { added: [], skipped: [] };
+        return sendJson(res, 201, {
+          database: { slug, name, path: path.join(dir, 'catalog.db') }, current: { slug, name }, databases: listDatabases(),
+          added: resFolders.added.length, skipped: resFolders.skipped, libraries: resFolders.added.map(withJob),
+        });
       }
       throw httpError(405, 'Method not allowed.');
     }
 
-    const dbm = /^\/api\/databases\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
+    const dbm = /^\/api\/databases\/([a-z0-9][a-z0-9-]{0,39})(?:\/([a-z]+))?$/.exec(p);
     if (dbm) {
       const slug = dbm[1];
+      const sub = dbm[2] || '';
+      if (sub === 'folders' && method === 'POST') {
+        const info = listDatabases().find((d) => d.slug === slug);
+        if (!info) throw httpError(404, 'Database not found.');
+        const body = await readJson(req);
+        const folders = folderEntries(body);
+        if (!folders.length) throw httpError(400, 'Pick at least one folder.');
+        if (slug !== currentDb.slug) {
+          if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you change the database.');
+          selectDb(slug);
+        }
+        const resFolders = addFolderLibraries(folders, body.scan !== false);
+        markFirstRunDone({ existing: true });
+        return sendJson(res, resFolders.added.length ? 202 : 200, {
+          ok: true, database: { slug, name: currentDb.name, path: info.path },
+          current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases(),
+          added: resFolders.added.length, skipped: resFolders.skipped,
+          libraries: store.listLibraries().map(withJob),
+        });
+      }
+      if (sub) throw httpError(404, 'Not found.');
       if (method === 'PATCH') {
         if (slug === 'default') throw httpError(400, 'The default database cannot be renamed.');
         const info = listDatabases().find((d) => d.slug === slug);
@@ -453,6 +570,7 @@ async function startServer(opts = {}) {
       const st = ocr.status();
       return sendJson(res, 200, {
         ok: true, app: 'filecraft', build: BUILD, dataDir,
+        firstRun: firstRunNeedsSetup(),
         database: { slug: currentDb.slug, name: currentDb.name, path: store.dbPath },
         databases: listDatabases(),
         backend: { engine: 'sqlite', label: 'SQLite + FTS5', sqlite: store.version(), path: store.dbPath, schema: 1 },
@@ -478,6 +596,7 @@ async function startServer(opts = {}) {
           const rootPath = path.join(currentDb.dir, 'libraries', slug, 'files');
           fs.mkdirSync(rootPath, { recursive: true });
           const lib = store.createLibrary({ name, slug, kind, source: 'upload', rootPath, ocr: wantOcr, status: 'new' });
+          markFirstRunDone({ existing: true });
           return sendJson(res, 201, { library: withJob(lib) });
         }
         if (!pathIn) throw httpError(400, 'Type the folder path on this computer.');
@@ -487,6 +606,7 @@ async function startServer(opts = {}) {
         const slug = uniqueSlug(store, name);
         const lib = store.createLibrary({ name, slug, kind, source: 'scan', rootPath, ocr: wantOcr });
         enqueue(lib.id, 'scan', {});
+        markFirstRunDone({ existing: true });
         return sendJson(res, 202, { library: withJob(store.getLibrary(lib.id)) });
       }
       throw httpError(405, 'Method not allowed.');

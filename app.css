@@ -757,3 +757,29 @@ code { font-family: var(--mono); font-size: .92em; }
   .fc-lib-dlacts { justify-content: flex-start; }
 }
 .fc-lib-dlform label:nth-of-type(3) { flex: 1.4 1 230px; }
+/* ---------- Build 35: first-run setup, database folders builder ---------- */
+.fc-lib-fmdb { margin: 4px 18px 10px; border: 1px solid var(--amber); border-radius: 10px; background: #fffaf0; padding: 10px 12px; }
+.fc-lib-fmdb[hidden] { display: none; }
+.fc-lib-fmdbhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.fc-lib-fmdbhead b { font: 700 14px/1.2 var(--serif); color: var(--ink); }
+.fc-fm-dbname { display: flex; flex-direction: column; gap: 2px; font-size: 11px; font-weight: 600; color: var(--ink-2); margin-bottom: 7px; max-width: 360px; }
+.fc-fm-dbname input, .fc-fm-badd input { padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: 13px var(--sans); width: 100%; }
+.fc-lib-fmdbhint { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; line-height: 1.45; }
+.fc-fm-brows { display: flex; flex-direction: column; gap: 3px; max-height: 240px; overflow: auto; margin-bottom: 7px; }
+.fc-fm-brow { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); font-size: 12px; cursor: pointer; }
+.fc-fm-brow input { margin-top: 2px; accent-color: var(--amber-2); flex: none; }
+.fc-fm-bmain { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fc-fm-bmain code { font: 11px/1.4 var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+.fc-fm-bmain small { color: var(--dim); font-size: 10.5px; }
+.fc-fm-badd { display: flex; gap: 5px; align-items: center; margin-bottom: 4px; }
+.fc-fm-badd input { flex: 1; min-width: 0; }
+.fc-lib-fmdb .fc-lib-check { display: flex; align-items: center; gap: 5px; font-size: 12px; margin: 5px 0; }
+.fc-lib-fmdbsave { margin-top: 7px; }
+.fc-lib-fmdbsave .btn.primary { min-width: 130px; }
+.fc-lib-fmdb .fc-lib-hint { margin: 2px 0 4px; }
+.fc-lib-fmdb .fc-lib-err { margin: 5px 0 0; }
+@media (max-width: 600px) {
+  .fc-lib-fmdb { margin-left: 10px; margin-right: 10px; padding: 9px 10px; }
+  .fc-fm-badd { flex-wrap: wrap; }
+  .fc-fm-badd input { flex-basis: 100%; }
+}

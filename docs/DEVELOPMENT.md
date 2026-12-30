@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 34** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 35** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -512,6 +512,31 @@ local server is needed.
   the Chrome/Edge/Firefox extension, Windows startup and register, aria2
   JSON-RPC, the Windows player and Mark of the Web are not included. Existing
   FileCraft preview, conversion and archive features stay in place.
+
+Build 35 adds first-run setup and databases built from folders.
+
+- **First-run setup (local server):** when the File library opens in Local
+  server mode for the first time and no database has sources yet, FileCraft
+  adds **My Documents** (the Documents folder of the computer account that runs
+  the server) to the Default database and starts the scan. A marker file
+  `first-run.json` in the server data folder stops this from happening again
+  after you remove sources. If no Documents folder exists, FileCraft says so
+  and lets you add a folder.
+- **New database with folders… (Database files, local server):** type a
+  database name, then check the folders to include: Documents, OneDrive or
+  Google Drive (their local synced folders on this computer), folders already
+  used in other databases, or your own folder paths. The database is made, the
+  folders become sources, and the scan starts. For example, one database can
+  hold four QNAP shares, and another can hold OneDrive and Google Drive.
+- **Add folders…:** each database card lists its folders with paths, file
+  counts and sizes. Add folders… adds more folders to that database. A folder
+  path that is already in the database is skipped.
+- **Network storage:** QNAP and other NAS shares work as normal folder sources.
+  On Windows, map a share to a drive letter (for example `Z:\share`) or type
+  the network path (`\\QNAP\share`). On Linux or macOS, mount the share and
+  type the mount path. FileCraft does not sign in to Google Drive or OneDrive;
+  it uses their local synced folders.
+- Browser mode is unchanged: it has no typed server paths or first-run scan.
 
 ### 2. Inspect it
 
@@ -1280,6 +1305,38 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   errors. Screenshots viewed: `shots/filecraft-48-build34-downloads-1280.png`
   and `shots/filecraft-48-build34-downloads-mobile-600.png`.
 
+- Build 35 (first-run setup and databases from folders): direct server API
+  test with a made home folder holding `Documents`, `OneDrive` and
+  `Google Drive` passed: fresh data folder reported `firstRun: true`;
+  `POST /api/setup/first-run` returned 201 with `My Documents` at the Documents
+  path, scanned 2 files and search found `hello.txt`; health then reported
+  `firstRun: false`; a second call returned `already: true`. Creating database
+  `QNAP Storage` with two folders returned 201, switched to it and scanned both
+  folders; `GET /api/databases?details=1` listed the sources in Default and
+  QNAP Storage; `POST /api/databases/qnap-storage/folders` added one folder and
+  skipped a duplicate (202, added 1, skipped 1); adding to `default` from
+  another database switched back to Default and scanned the new folder; a
+  missing folder path returned 400 and created no database; a fresh data
+  folder with no Documents folder returned `added: 0` with the message and then
+  `firstRun: false`. Preview browser checks on the local server with a made
+  home folder: after clearing this browser's saved library data, File library
+  opened in browser mode; Local server showed `My Documents` added and scanned
+  (2 files) and Browse opened on it; the first-run toast said `First setup:
+  added My Documents (…). Scanning now.` Database files showed Default with
+  `My Documents` and its path. New database with folders listed Documents,
+  OneDrive and Google Drive; adding four made QNAP folders and creating
+  `QNAP Storage` made 4 sources and scanned them; `Cloud Sync` made from
+  OneDrive and Google Drive made 2 sources; Add folders… on `QNAP Storage`
+  while `Cloud Sync` was current switched to it, added OneDrive and skipped
+  QNAP1-Photos (toast `Added 1 folder to "QNAP Storage" (1 already there).`);
+  the manager listed folders and paths for all three databases; at 600 × 900
+  document width was 585; in browser mode the new-database and add-folders
+  buttons were hidden and the manager still listed the browser databases. No
+  page errors. Screenshots viewed:
+  `shots/filecraft-49-build35-db-builder-1280.png`,
+  `shots/filecraft-49-build35-db-manager-1280.png` and
+  `shots/filecraft-49-build35-firstrun-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1291,7 +1348,12 @@ a picked folder was not kept across a browser restart; browser mode was tried
 in Chromium only and has no OCR. For Build 31, the browser download event for
 CSV/JSONL export did not fire in the preview (the Blob and anchor click were
 seen); nested browser pulls used an in-page directory handle, not a real
-folder. For Build 34, HTTP downloads were tried against a local Range test server only
+folder. For Build 35, real QNAP/NAS shares, mapped Windows drives and synced OneDrive
+or Google Drive accounts were not used (local folders stood in for them);
+Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
+Linux test machine; first-run setup was checked with fresh server data folders
+and made home folders, not with an old FileCraft data folder; first-run runs
+only in Local server mode (browser mode is unchanged). For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

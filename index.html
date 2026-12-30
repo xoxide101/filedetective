@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=34">
+<link rel="stylesheet" href="./app.css?v=35">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 34</span>
+    <span class="fc-build" id="fc-build">Build 35</span>
   </div>
 </header>
 
@@ -173,7 +173,7 @@
         </label>
         <label class="fc-lib-server-only">Folder path on this computer <input id="fc-lib-path" type="text" placeholder="C:\Users\you\Documents" autocomplete="off"></label>
         <div class="fc-lib-suggest fc-lib-server-only" id="fc-lib-suggest"></div>
-        <p class="fc-lib-hint fc-lib-server-only">Google Drive and OneDrive use their local synced folder on this computer. FileCraft does not sign in to them. On Windows, Google Drive is often <code>G:\My Drive</code>.</p>
+        <p class="fc-lib-hint fc-lib-server-only">Google Drive and OneDrive use their local synced folder on this computer. FileCraft does not sign in to them. On Windows, Google Drive is often <code>G:\My Drive</code>. For a QNAP or other NAS, type its mapped drive or share path, for example <code>Z:\share</code> or <code>\\QNAP\share</code>.</p>
         <label class="fc-lib-check fc-lib-server-only"><input type="checkbox" id="fc-lib-ocr" checked> OCR images and scanned PDFs</label>
         <button class="btn primary sm fc-lib-server-only" id="fc-lib-scan" type="button">Scan folder</button>
         <p class="fc-lib-hint fc-lib-server-only" id="fc-lib-ocrhint"></p>
@@ -243,9 +243,11 @@
     <div class="fc-lib-filesacts">
       <button class="btn sm" type="button" data-action="lib-files-newmaster">New master…</button>
       <button class="btn sm" type="button" data-action="lib-files-import">Load file as database…</button>
+      <button class="btn sm" type="button" data-action="lib-files-newdb">New database with folders…</button>
       <input type="file" id="fc-lib-files-input" accept=".json,.filedb" hidden>
     </div>
     <p class="fc-lib-hint fc-lib-files-hint" id="fc-lib-files-hint"></p>
+    <div class="fc-lib-fmdb" id="fc-lib-fmdb" hidden></div>
     <div class="fc-lib-files-list" id="fc-lib-files-list"></div>
     <p class="fc-lib-err fc-lib-files-hint" id="fc-lib-files-err" role="alert"></p>
   </div>
@@ -328,13 +330,13 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=34"></script>
-<script src="./js/identify.js?v=34"></script>
-<script src="./js/hash.js?v=34"></script>
-<script src="./js/zip.js?v=34"></script>
-<script src="./js/tables.js?v=34"></script>
-<script src="./js/app.js?v=34"></script>
-<script src="./js/catalog-browser.js?v=34"></script>
-<script src="./js/catalog.js?v=34"></script>
+<script src="./js/types.js?v=35"></script>
+<script src="./js/identify.js?v=35"></script>
+<script src="./js/hash.js?v=35"></script>
+<script src="./js/zip.js?v=35"></script>
+<script src="./js/tables.js?v=35"></script>
+<script src="./js/app.js?v=35"></script>
+<script src="./js/catalog-browser.js?v=35"></script>
+<script src="./js/catalog.js?v=35"></script>
 </body>
 </html>
