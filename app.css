@@ -119,6 +119,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .fc-item-meta .fc-mis { color: var(--bad); font-weight: 700; }
 .fc-item-x { border: 0; background: transparent; cursor: pointer; color: var(--dim); font-size: 18px; line-height: 1; padding: 0 8px; border-radius: 7px; }
 .fc-item-x:hover { color: var(--bad); background: var(--bad-bg); }
+.fc-item-folder .fc-item-name { font-weight: 700; }
 .fc-side-foot { margin: 10px 4px 2px; font-size: 11.5px; color: var(--dim); }
 
 .fc-main { min-width: 0; }
@@ -277,6 +278,25 @@ code { font-family: var(--mono); font-size: .92em; }
 .fc-conv-name { font-weight: 700; font-size: 13.5px; color: var(--ink); }
 .fc-conv-desc { font-size: 12px; color: var(--dim); line-height: 1.4; }
 .fc-conv-status { margin-top: 14px; padding: 9px 11px; border-radius: 9px; background: var(--paper); border: 1px dashed var(--line); font-size: 13.5px; min-height: 40px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- dropped folder view ---------- */
+.fc-fold-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 0 0 10px; font-size: 12.5px; color: var(--dim); }
+.fc-fold-crumbs button { border: 0; background: transparent; color: var(--amber-2); font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 5px; text-decoration: underline dotted; text-underline-offset: 2px; font-size: 12.5px; }
+.fc-fold-crumbs button:hover { background: var(--paper-2); }
+.fc-fold-list { display: flex; flex-direction: column; gap: 6px; }
+.fc-fold-row { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 11px; display: flex; align-items: flex-start; gap: 10px; }
+.fc-fold-row:hover { border-color: var(--line); }
+.fc-fold-row.is-off { opacity: .7; }
+.fc-fold-row .fc-chip.sm { flex: none; margin-top: 1px; }
+.fc-fold-info { flex: 1; min-width: 0; }
+.fc-fold-name { font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+.fc-fold-name button { border: 0; background: transparent; padding: 0; cursor: pointer; color: var(--ink); font: inherit; text-align: left; text-decoration: none; }
+.fc-fold-name button:hover { color: var(--amber-2); text-decoration: underline; }
+.fc-fold-meta { font-size: 11.5px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 3px 9px; align-items: center; margin-top: 2px; overflow-wrap: anywhere; }
+.fc-fold-acts { flex: none; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.fc-fold-empty { background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius); padding: 22px 18px; color: var(--ink-2); font-size: 13.5px; }
+.fc-fold-note { border-radius: 9px; padding: 8px 11px; font-size: 12.5px; margin-bottom: 8px; }
+.fc-fold-note.bad { background: var(--bad-bg); border: 1px solid #ecc4ba; color: #7c1d10; }
 
 /* ---------- overlay, toast ---------- */
 .fc-drop { position: fixed; inset: 0; z-index: 50; background: rgba(23, 33, 43, .72); display: grid; place-items: center; pointer-events: none; }
@@ -473,6 +493,8 @@ code { font-family: var(--mono); font-size: .92em; }
   .fc-lib-stats { grid-template-columns: 1fr; }
   .fc-lib-row { flex-wrap: wrap; }
   .fc-lib-rowacts { margin-left: auto; }
+  .fc-fold-row { flex-wrap: wrap; }
+  .fc-fold-acts { margin-left: auto; }
   .fc-lib-searchbar select { flex: 1 1 120px; }
   .fc-lib-top-actions { width: 100%; }
 }

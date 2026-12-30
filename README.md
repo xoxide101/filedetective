@@ -31,10 +31,11 @@ server on your own computer and keeps its catalog there too.
   pages** and **PDF**; text is cut at 200 KB for the preview), with **Save
   file** for the entry you are looking at, and **Unpack all files** makes a
   new ZIP.
-- **Open dropped folders.** Drop one or more folders and FileCraft adds the
-  files inside them to the case list, with the folder path kept in each name.
-  Empty folders are skipped. It adds up to 200 files from dropped folders in
-  name order; use **File library** for whole folders.
+- **Open dropped folders.** Drop one or more folders and they show as folder
+  rows in the case list. Press a folder to go into it, press a subfolder to go
+  deeper, or press the path at the top to go back. Press a file inside the
+  folder to inspect it; it joins the case list with its folder path. Empty
+  folders show `This folder is empty.`
 - **Read the hex and the text.** A hex view and a strings view with encodings.
 - **Convert to a usable copy.** Pictures to PNG, JPEG or WebP, text to TXT,
   tables to CSV, HTML pages to a safe page that keeps its styles, and unpack
@@ -155,10 +156,12 @@ list inside the app.
 - Build 20: a ZIP with 9.3–9.96 MB entries (text, 1800 × 1800 PNG, padded PDF)
   opens each entry in Preview on the local server and on the live Pages site,
   instead of showing the old 8 MB limit message.
-- Build 21: dropped folders on the file detective were sent as synthetic folder
-  entries. A folder tree added 4 files with folder paths and no `Empty file`
-  rows; an empty folder added nothing and showed a message; a folder with 205
-  files added the first 200 and showed the limit message.
+- Build 22: dropped folders on the file detective open as clickable folder
+  rows (synthetic folder entries). A drop with nested folders, a loose file
+  and an empty folder showed folder rows with no `Empty file` rows. Clicking a
+  folder, a nested folder, a breadcrumb and a file all worked; the file opened
+  in the inspector with its folder path and joined the case list; the empty
+  folder showed `This folder is empty.`. No sideways scroll at 600 × 900.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by
@@ -166,7 +169,7 @@ list inside the app.
   made sample files were tried: real Word/Excel/EPUB files, real scanned PDFs,
   real Google Drive or OneDrive sync folders, the Tesseract command-line
   program, `pdftoppm`, a real operating-system folder drag and folders with
-  many thousands of files were not tried (the Build 21 folder drop used
+  many thousands of files were not tried (the Build 22 folder drop used
   synthetic folder entries, not a real drag from the desktop). The browser download dialog for the
   export links was not observed in the cloud browser; the export requests were
   checked directly.

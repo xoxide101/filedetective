@@ -8,8 +8,8 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 21;
-  const FOLDER_FILE_LIMIT = 200;
+  const BUILD = 22;
+  const FOLDER_DEPTH_LIMIT = 20;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -226,55 +226,169 @@
       try { entry.file(resolve, reject); } catch (err) { reject(err); }
     });
   }
-  async function collectDroppedEntries(roots) {
-    const out = { files: [], folders: 0, emptyFolders: 0, skipped: 0, cut: false };
-    const seen = new Set();
-    async function walk(dirEntry, prefix, depth) {
-      if (out.files.length >= FOLDER_FILE_LIMIT) { out.cut = true; return; }
-      if (depth > 20) { out.skipped++; return; }
-      const key = dirEntry.fullPath || (prefix + dirEntry.name);
-      if (seen.has(key)) { out.skipped++; return; }
-      seen.add(key);
-      const res = await readDirEntries(dirEntry.createReader());
-      if (!res.entries.length) { if (!res.error) out.emptyFolders++; else out.skipped++; return; }
-      res.entries.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' }));
-      for (const child of res.entries) {
-        if (out.files.length >= FOLDER_FILE_LIMIT) { out.cut = true; return; }
-        if (child.isFile) {
-          try {
-            const file = await entryAsFile(child);
-            out.files.push({ file, name: prefix + child.name });
-          } catch (err) { out.skipped++; }
-        } else if (child.isDirectory) {
-          await walk(child, prefix + child.name + '/', depth + 1);
-        } else out.skipped++;
-      }
-    }
-    for (const root of roots) {
-      if (root.isFile) {
-        try {
-          const file = await entryAsFile(root);
-          out.files.push({ file, name: root.name || file.name || 'file' });
-        } catch (err) { out.skipped++; }
-      } else if (root.isDirectory) {
-        out.folders++;
-        await walk(root, (root.name || 'Folder') + '/', 0);
-      } else out.skipped++;
-    }
-    return out;
+  function makeFolderNode(name, relPath, path, entry, parent, depth) {
+    return { name, relPath, path, entry, parent, depth, loaded: false, loading: false, error: '', dirs: [], files: [] };
   }
-  async function addDroppedEntries(roots) {
-    let found;
-    try { found = await collectDroppedEntries(roots); }
-    catch (e) { toast('Could not read the dropped folder: ' + (e.message || e)); return; }
-    if (!found.files.length) {
-      if (found.emptyFolders && !found.skipped) toast(found.folders === 1 ? 'That folder is empty.' : 'Those folders are empty.');
-      else toast('No files found in the dropped folder' + (found.folders === 1 ? '.' : 's.'));
+  async function loadFolderNode(node) {
+    if (!node || node.loaded || node.loading) return;
+    if (node.depth > FOLDER_DEPTH_LIMIT) { node.error = 'This folder is nested too deep to show.'; node.loaded = true; return; }
+    node.loading = true;
+    try {
+      if (!node.entry || !node.entry.createReader) { node.error = 'This folder cannot be opened.'; return; }
+      const res = await readDirEntries(node.entry.createReader());
+      if (res.error) node.error = res.error;
+      const sorted = res.entries.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' }));
+      const dirs = [];
+      const files = [];
+      for (const ch of sorted) {
+        const rel = node.relPath ? node.relPath + '/' + ch.name : ch.name;
+        const childPath = node.path + '/' + ch.name;
+        if (ch.isDirectory) {
+          dirs.push(makeFolderNode(ch.name, rel, childPath, ch, node, node.depth + 1));
+        } else if (ch.isFile) {
+          try {
+            const file = await entryAsFile(ch);
+            files.push({ type: 'file', name: ch.name, file, size: file.size || 0, mtime: file.lastModified || 0, path: childPath });
+          } catch (e) {
+            files.push({ type: 'file', name: ch.name, file: null, size: 0, mtime: 0, path: childPath, error: 'Could not read this file.' });
+          }
+        }
+      }
+      node.dirs = dirs;
+      node.files = files;
+    } catch (e) {
+      node.error = (e && e.message) || String(e) || 'Could not read this folder.';
+    } finally {
+      node.loading = false;
+      node.loaded = true;
+    }
+  }
+  function findFolderNode(root, rel) {
+    let node = root;
+    const parts = String(rel || '').split('/').filter(Boolean);
+    for (const part of parts) {
+      if (!node || !node.dirs) return null;
+      const next = node.dirs.find((d) => d.name === part);
+      if (!next) return null;
+      node = next;
+    }
+    return node;
+  }
+  function folderMetaText(node) {
+    if (!node || !node.loaded) return 'Folder';
+    if (node.error) return 'Folder · could not read';
+    const dirs = node.dirs.length, files = node.files.length;
+    if (!dirs && !files) return 'Folder · empty';
+    const bits = [];
+    if (dirs) bits.push(dirs + ' folder' + (dirs === 1 ? '' : 's'));
+    if (files) bits.push(files + ' file' + (files === 1 ? '' : 's'));
+    return 'Folder · ' + bits.join(' · ');
+  }
+  async function addDroppedRoots(roots) {
+    const items = [];
+    let skipped = 0;
+    for (const root of roots) {
+      if (root && root.isDirectory) {
+        const name = root.name || 'Folder';
+        const node = makeFolderNode(name, '', name, root, null, 0);
+        const entry = {
+          id: ++state.seq, type: 'folder', name, node, openPath: '',
+          file: null, size: 0, mtime: Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null,
+          error: null, docPromise: null,
+        };
+        items.push({ kind: 'folder', entry });
+      } else if (root && root.isFile) {
+        try { const file = await entryAsFile(root); items.push({ kind: 'file', file, name: root.name || file.name || 'untitled' }); }
+        catch (err) { skipped++; }
+      } else skipped++;
+    }
+    if (!items.length) {
+      if (skipped) toast('Could not read the dropped item' + (skipped === 1 ? '.' : 's.'));
       return;
     }
-    await addFiles(found.files);
-    if (found.cut) toast('Added the first ' + FOLDER_FILE_LIMIT + ' files. Use File library to scan the whole folder.');
-    else if (found.skipped) toast('Skipped ' + found.skipped + ' item' + (found.skipped === 1 ? '' : 's') + ' that could not be read.');
+    let firstId = null;
+    for (const it of items) {
+      const entry = it.kind === 'folder' ? it.entry : await analyzeFile(it.file, it.name);
+      state.entries.push(entry);
+      if (firstId === null) firstId = entry.id;
+    }
+    state.active = firstId;
+    render();
+    const a = activeEntry();
+    if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
+    if (skipped) toast('Skipped ' + skipped + ' item' + (skipped === 1 ? '' : 's') + ' that could not be read.');
+  }
+  async function openFolderFile(folderEntry, node, fileRec) {
+    if (!folderEntry || !node || !fileRec) return;
+    if (!fileRec.file) { toast(fileRec.error || 'Could not read this file.'); return; }
+    const existing = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
+    if (existing) { state.active = existing.id; render(); return; }
+    toast('Opening ' + fileRec.name + '…');
+    const entry = await analyzeFile(fileRec.file, fileRec.path);
+    entry.sourceFile = fileRec;
+    state.entries.push(entry);
+    state.active = entry.id;
+    render();
+  }
+
+  /* ---------- folder rows ---------- */
+  function folderRowHTML(folderEntry, dir) {
+    const rel = dir.relPath;
+    return '<div class="fc-fold-row">' +
+      '<span class="fc-chip sm" style="--k:#8a6d1f" aria-hidden="true">DIR</span>' +
+      '<div class="fc-fold-info">' +
+        '<div class="fc-fold-name"><button type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '">' + esc(dir.name) + '</button></div>' +
+        '<div class="fc-fold-meta"><span>Folder</span><span>' + esc(dir.path) + '</span></div>' +
+      '</div>' +
+      '<div class="fc-fold-acts"><button class="btn sm" type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '">Open folder</button></div>' +
+    '</div>';
+  }
+  function folderFileHTML(folderEntry, node, fileRec, index) {
+    const ext = (fileRec.name.match(/\.([A-Za-z0-9_+-]{1,12})$/) || ['', ''])[1].toUpperCase().slice(0, 5) || '?';
+    const rel = node.relPath;
+    const label = esc(fileRec.name);
+    const open = fileRec.file
+      ? '<button type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '" data-index="' + index + '" title="Inspect this file">' + label + '</button>'
+      : '<span>' + label + '</span>';
+    return '<div class="fc-fold-row' + (fileRec.file ? '' : ' is-off') + '">' +
+      '<span class="fc-chip sm" style="--k:#57534e" aria-hidden="true">' + esc(ext.trim()) + '</span>' +
+      '<div class="fc-fold-info">' +
+        '<div class="fc-fold-name">' + open + '</div>' +
+        '<div class="fc-fold-meta"><span>' + esc(fileRec.error || 'File') + '</span><span>' + esc(Hash.size(fileRec.size || 0)) + '</span>' + (fileRec.mtime ? '<span>' + esc(fmtDate(fileRec.mtime)) + '</span>' : '') + '</div>' +
+      '</div>' +
+      (fileRec.file ? '<div class="fc-fold-acts"><button class="btn sm" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '" data-index="' + index + '">Inspect</button></div>' : '') +
+    '</div>';
+  }
+  function folderVerdictHTML(entry, node) {
+    return '<span class="fc-chip" style="--k:#8a6d1f">DIR</span>' +
+      '<div class="fc-vtext">' +
+      '<h2 title="' + esc(node.path) + '">' + esc(node.name) + '</h2>' +
+      '<p class="fc-vline"><strong>Folder</strong> · ' + esc(node.path) + '</p>' +
+      '<p class="fc-say">Press a folder below to go into it, or press a file to inspect it.</p>' +
+      '</div>' +
+      '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span></div>';
+  }
+  function folderPanelHTML(folderEntry, node) {
+    const parts = [];
+    const crumbs = [{ name: folderEntry.name, path: '' }];
+    let acc = '';
+    for (const part of String(node.relPath || '').split('/').filter(Boolean)) {
+      acc = acc ? acc + '/' + part : part;
+      crumbs.push({ name: part, path: acc });
+    }
+    parts.push('<div class="fc-fold-crumbs" aria-label="Folder path">' +
+      crumbs.map((c, i) => (i ? '<span>/</span>' : '') + (i === crumbs.length - 1
+        ? '<span aria-current="page">' + esc(c.name) + '</span>'
+        : '<button type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(c.path) + '">' + esc(c.name) + '</button>')).join('') +
+      '</div>');
+    if (node.error) parts.push('<div class="fc-fold-note bad">' + esc(node.error) + '</div>');
+    if (!node.loaded) { parts.push('<div class="fc-fold-empty">Reading folder…</div>'); return parts.join(''); }
+    const rows = [];
+    for (const d of node.dirs) rows.push(folderRowHTML(folderEntry, d));
+    for (let i = 0; i < node.files.length; i++) rows.push(folderFileHTML(folderEntry, node, node.files[i], i));
+    if (!rows.length) { if (!node.error) parts.push('<div class="fc-fold-empty">This folder is empty.</div>'); }
+    else parts.push('<div class="fc-fold-list">' + rows.join('') + '</div>');
+    return parts.join('');
   }
 
   /* ---------- sidebar ---------- */
@@ -283,17 +397,25 @@
     $('fc-count').textContent = state.entries.length ? '(' + state.entries.length + ')' : '';
     $('fc-clear').disabled = !state.entries.length;
     list.innerHTML = state.entries.map((e) => {
+      const on = e.id === state.active;
+      const remove = '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button>';
+      if (e.type === 'folder') {
+        const node = findFolderNode(e.node, e.openPath) || e.node;
+        return '<li class="fc-item fc-item-folder' + (on ? ' on' : '') + '">' +
+          '<button class="fc-item-main" data-action="folder-open" data-id="' + e.id + '" data-path=""' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.node.path) + '">' +
+          '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
+          '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
+          '<span class="fc-item-meta">' + esc(folderMetaText(node)) + '</span></span>' +
+          '</button>' + remove + '</li>';
+      }
       const v = e.verdict || Identify.identify(new Uint8Array(0), e.name);
       const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
-      const on = e.id === state.active;
       return '<li class="fc-item' + (on ? ' on' : '') + '">' +
         '<button class="fc-item-main" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
         '<span class="fc-chip sm" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
         '<span class="fc-item-meta">' + (v.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(v.family) + ' · ' + Hash.size(e.size) + '</span></span>' +
-        '</button>' +
-        '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button>' +
-        '</li>';
+        '</button>' + remove + '</li>';
     }).join('');
   }
 
@@ -1179,6 +1301,24 @@
     const entry = activeEntry();
     if (!entry) return;
     const token = ++state.renderToken;
+    const tabs = document.querySelector('.fc-tabs');
+    if (entry.type === 'folder') {
+      if (tabs) tabs.hidden = true;
+      const node = findFolderNode(entry.node, entry.openPath) || entry.node;
+      $('fc-verdict').innerHTML = folderVerdictHTML(entry, node);
+      const panel = $('fc-panel');
+      panel.innerHTML = folderPanelHTML(entry, node);
+      panel.scrollTop = 0;
+      if (!node.loaded && !node.loading) {
+        loadFolderNode(node).then(() => {
+          if (state.active !== entry.id) return;
+          const cur = activeEntry();
+          if (cur && cur.type === 'folder' && (cur.openPath || '') === node.relPath) { renderSidebar(); renderMain(); }
+        });
+      }
+      return;
+    }
+    if (tabs) tabs.hidden = false;
     $('fc-verdict').innerHTML = verdictHTML(entry);
     document.querySelectorAll('.fc-tab').forEach((b) => {
       const on = b.dataset.tab === state.tab;
@@ -1371,6 +1511,22 @@
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') { state.active = Number(btn.dataset.id); render(); return; }
+    if (a === 'folder-open' || a === 'folder-crumb') {
+      const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
+      if (!folderEntry) return;
+      folderEntry.openPath = btn.dataset.path || '';
+      state.active = folderEntry.id;
+      render();
+      return;
+    }
+    if (a === 'folder-file') {
+      const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
+      if (!folderEntry) return;
+      const node = findFolderNode(folderEntry.node, btn.dataset.path || '');
+      const fileRec = node && node.files ? node.files[Number(btn.dataset.index)] : null;
+      if (fileRec) openFolderFile(folderEntry, node, fileRec);
+      return;
+    }
     if (a === 'remove') { removeEntry(Number(btn.dataset.id)); return; }
     if (a === 'tab') { state.tab = btn.dataset.tab; renderMain(); return; }
     if (a === 'copy') {
@@ -1489,7 +1645,7 @@
         try { en = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; } catch (err) { en = null; }
         if (en) roots.push(en);
       }
-      if (roots.length) addDroppedEntries(roots);
+      if (roots.length) addDroppedRoots(roots);
       else if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
     });
     window.addEventListener('fc-library-close', () => { render(); });

@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 21** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 22** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -330,6 +330,15 @@ no files are found. Up to 200 files are added from dropped folders in name
 order; **File library** scans whole folders without that limit. 682 extensions
 are listed and 610 are supported.
 
+Build 22 makes dropped folders clickable in **Case files**. A dropped folder
+shows as a folder row with the folder path. Press it to open the folder below
+with its subfolders and files. Press a subfolder to go into it, press the path
+at the top to go back, or press a file to inspect it. A file opened from a
+folder joins **Case files** with its folder path. Empty folders show
+`This folder is empty.`. Folders now load one level at a time instead of
+flattening up to 200 files (Build 21), so there is no 200-file limit for
+dropped folders. 682 extensions are listed and 610 are supported.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -476,10 +485,10 @@ are in [docs/CATALOG.md](docs/CATALOG.md).
 - ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
   "Unpack all". A larger result stops with a clear message. ZIP entry preview
   uses the same 200 MB per-entry cap as Save; preview text still stops at 200 KB.
-- Dropping folders on the file detective adds up to 200 files from them, in
-  name order, with the folder path kept in each name. A dropped folder with
-  more files stops at 200 and says so; use **File library** for the whole
-  folder. Single files and **Open files…** have no folder limit.
+- Dropped folders on the file detective open as folders in **Case files**.
+  Each folder loads one level at a time when you open it. A file is read only
+  when you press it inside its folder; the rest of the folder is not loaded
+  into memory. Folders deeper than 20 levels are not opened.
 - **Not supported** in the static page: password-protected files (ZIP entries
   say "locked"; Office files say "Password-locked"), unpacking
   RAR/7z/BZIP2/XZ (they are named, not opened), writing back to Office/PDF/EPUB,
@@ -844,6 +853,21 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   (`big/note-000.txt` to `big/note-199.txt`) and showed the 200-file message.
   Screenshot `shots/filecraft-33-build21-folders-1280.png` (viewed).
 
+- Build 22 (dropped folders as clickable rows on the file detective, synthetic
+  drop entries with `webkitGetAsEntry`): a drop with folders `ansel` (with
+  `2026/notes.txt`), `Contacts` (`ada.vcf`), an empty `Links`, `go`
+  (`main.go`) and a loose `loose.txt` showed 5 items with `DIR` folder rows
+  and no `Empty file` rows. Clicking `ansel` opened its folder view; clicking
+  `2026` opened the nested folder and its breadcrumb; clicking `notes.txt`
+  opened the inspector with name `ansel/2026/notes.txt` and added it to
+  **Case files**; clicking `ansel` in the sidebar and its breadcrumb returned
+  to the folder. `Contacts` showed `ada.vcf` and opened it; `Links` showed
+  `This folder is empty.`. No page errors. At 600 × 900, no sideways scroll
+  (document width 600). Screenshots
+  `shots/filecraft-34-build22-folder-view-1280.png`,
+  `shots/filecraft-34-build22-file-from-folder-1280.png` (viewed) and
+  `shots/filecraft-34-build22-folder-view-600.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -883,8 +907,9 @@ program and Poppler's `pdftoppm` were not tried (OCR was tried with the
 `tesseract.js` package on the PNG receipt, and PDF OCR with a stand-in
 engine). A real folder drag from the operating system was not tried; the drop
 was sent as synthetic drop entries. For Build 21, an operating-system folder
-drag onto the file detective was not tried; the drop was sent as synthetic
-folder entries. The browser download dialog for the two
+drag onto the file detective was not tried (Build 21 and Build 22 used
+synthetic folder entries). Folders with many thousands of files were not
+tried. The browser download dialog for the two
 export links was not observed in the cloud browser; the export requests were
 checked directly (status, headers, rows and text). Real folders with many
 thousands of files were not tried.
