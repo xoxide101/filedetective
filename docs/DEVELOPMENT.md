@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 32** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 33** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -456,6 +456,37 @@ including Current) for added, removed, grown and smaller files; and
 **Download HTML report**. TreeSize desktop features that need Windows admin
 access (NTFS/MFT direct scan, shell integration, Recycle Bin, secure delete,
 scheduled background scans or email) are not part of FileCraft.
+
+Build 33 adds file-manager and quick-access features from RustyFiles and WinRust
+to the File library.
+
+- **Tabs:** New tab opens another tab. Switch tabs, pin a tab (★), rename a tab
+  (double-click it) and drag tabs to reorder them. Tabs and Quick access pins
+  stay after a reload, separate for each database and storage mode.
+- **Quick access:** Pin folder adds the current source folder to the sidebar.
+  Click a pin to open it; click × to remove it.
+- **Quick search (Alt+Space or Ctrl+K):** a palette for files, sources, tabs
+  and actions. `ext:pdf` and `kind:image` filter results. A sum such as `2+2*2`
+  shows the result; Enter copies it. Up/Down moves, Enter runs, Esc closes.
+- **Search operators:** the Search box and Search tab accept `ext:rs` and
+  `kind:image` tokens.
+- **Quick preview (DirectLook-style):** Preview, or Space on a focused file
+  name, opens a preview card with facts, text and pictures. Arrow keys move to
+  the previous or next file; Space or Esc closes it.
+- **List and Grid views:** switch the file list between rows and cards. The
+  choice stays after a reload.
+- **Compare folders:** Compare… compares the current folder with another
+  source and folder path. Files are marked different, left only, right only or
+  same (times within 2 seconds count as the same). Select left differences
+  selects those files for Store in another database.
+- Existing FileCraft conversions, archive/PDF/media preview, hex, hashes, OCR,
+  duplicates, snapshots and exports stay in place.
+
+Desktop-only RustyFiles and WinRust features are not included: Windows shell,
+taskbar, task manager and disk cleaner; Recycle Bin and secure delete; direct
+NTFS/MFT scans; bulk rename or undo on disk; FTP, SFTP and cloud mounts; Ferry
+device transfer, HyperDownload, background services, scheduled scans and
+debloat.
 
 ### 2. Inspect it
 
@@ -1177,6 +1208,30 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-46-build32-analysis-mobile-600.png` and
   `shots/filecraft-46-build32-server-analysis-full-1280.png`.
 
+- Build 33 (tabs, Quick access, views, Quick search, preview, Compare folders):
+  preview browser checks, 1280 × 800 and 600 × 900. Server mode: New tab opened
+  a second tab at the source root; double-click renamed it `Docs tab`; Pin tab
+  showed ★ and hid ×; unpin showed ×; close left one tab; dragging the second
+  tab onto the first changed the order. Pin folder added `Disk Test` and
+  `Disk Test / Docs`; a pin opened `Docs`; pins and tabs stayed after a reload.
+  Grid view showed 4 cards; List view returned to rows. Ctrl+K and Alt+Space
+  opened Quick search with sources and actions; `2+2*2` gave `= 6` and copied
+  `6`; `ext:txt` found 7 text files; `analysis` ran Go to Analysis; `compare`
+  opened Compare folders. Compare Disk Test against Other Disk showed 7 files:
+  Different 1 (`newscan.txt` 25 B vs 999 B), Left only 4, Right only 1
+  (`rightonly.txt`), Same 1 (`top.txt`); Select left differences selected 5
+  files and showed the selection bar. Preview on `old.txt` showed text `old file
+  content here`; Next showed `big.bin` facts, Prev returned to `old.txt`; Space
+  on the focused name button opened `newscan.txt` text, Space closed it.
+  `ext:txt` in the Search box returned 4 text files. Browser mode: `ext:txt`
+  returned 6 text files after a browser backend fix; Preview showed `old notes`;
+  Compare Docs against the same source path Docs showed 6 same files; at
+  600 × 900 no sideways scroll (document width 585). No page errors.
+  Screenshots viewed: `shots/filecraft-47-build33-grid-1280.png`,
+  `shots/filecraft-47-build33-compare-result-1280.png`,
+  `shots/filecraft-47-build33-preview-1280.png` and
+  `shots/filecraft-47-build33-browser-grid-mobile-600.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1188,7 +1243,10 @@ a picked folder was not kept across a browser restart; browser mode was tried
 in Chromium only and has no OCR. For Build 31, the browser download event for
 CSV/JSONL export did not fire in the preview (the Blob and anchor click were
 seen); nested browser pulls used an in-page directory handle, not a real
-folder. For Build 32, folder database file checks in the browser used an
+folder. For Build 33, Preview showed a picture only by code path (test files were text
+and data); drag reorder used a made drag event; tabs and pins were checked in
+Chromium only; Quick search file results open in FileCraft, not in the library.
+For Build 32, folder database file checks in the browser used an
 in-page directory handle, not a real folder on disk; the preview browser
 download event did not fire for Save copy and the HTML report (the Blob and
 anchor click were seen); snapshot compare checks file names and sizes between

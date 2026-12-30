@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=32">
+<link rel="stylesheet" href="./app.css?v=33">
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 32</span>
+    <span class="fc-build" id="fc-build">Build 33</span>
   </div>
 </header>
 
@@ -150,6 +150,10 @@
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
     </section>
     <aside class="fc-lib-side">
+      <div class="fc-lib-quick" id="fc-lib-quick">
+        <div class="fc-lib-side-head"><span>Quick access</span><span class="fc-dim" id="fc-lib-pins-count"></span></div>
+        <div id="fc-lib-pins" class="fc-lib-pins"></div>
+      </div>
       <div class="fc-lib-side-head"><span>Sources</span><span id="fc-lib-totals" class="fc-dim"></span></div>
       <ul id="fc-lib-sources" class="fc-lib-sources"></ul>
       <div class="fc-lib-add">
@@ -180,9 +184,10 @@
       </div>
     </aside>
     <section class="fc-lib-main">
+      <div class="fc-lib-worktabs" id="fc-lib-worktabs" role="tablist" aria-label="Open tabs"></div>
       <div class="fc-lib-srcbar" id="fc-lib-srcbar"></div>
       <div class="fc-lib-searchbar">
-        <input type="search" id="fc-lib-q" placeholder="Search file names, folders and text…" aria-label="Search the library" autocomplete="off">
+        <input type="search" id="fc-lib-q" placeholder="Search names, folders and text… try ext:pdf or kind:image" aria-label="Search the library" autocomplete="off">
         <select id="fc-lib-mode" aria-label="Search mode"><option value="all">All words</option><option value="phrase">Exact phrase</option><option value="name">File names only</option></select>
         <select id="fc-lib-kindf" aria-label="Kind"><option value="">Any kind</option></select>
         <select id="fc-lib-sort" aria-label="Sort"><option value="relevance">Relevance</option><option value="largest">Largest</option><option value="newest">Newest</option><option value="name">Name</option></select>
@@ -192,6 +197,10 @@
         <button class="fc-tab" data-action="lib-tab" data-ltab="search" role="tab" aria-selected="false">Search</button>
         <button class="fc-tab" data-action="lib-tab" data-ltab="analysis" role="tab" aria-selected="false">Analysis</button>
         <button class="fc-tab" data-action="lib-tab" data-ltab="storage" role="tab" aria-selected="false">Storage</button>
+        <span class="fc-lib-viewbtns" role="group" aria-label="File view">
+          <button class="btn sm" type="button" data-action="lib-view" data-view="list" title="List view">List</button>
+          <button class="btn sm" type="button" data-action="lib-view" data-view="grid" title="Grid view">Grid</button>
+        </span>
         <span class="fc-lib-searchmeta" id="fc-lib-searchmeta"></span>
       </div>
       <div class="fc-lib-progress" id="fc-lib-progress" hidden></div>
@@ -241,6 +250,53 @@
   </div>
 </div>
 
+<div class="fc-modal" id="fc-lib-palette" hidden role="dialog" aria-modal="true" aria-label="Quick search">
+  <div class="fc-modal-box fc-lib-palbox">
+    <div class="fc-lib-palhead">
+      <input type="search" id="fc-lib-pal-q" placeholder="Search files, sources, tabs and actions. Or type 2+2*2" aria-label="Quick search" autocomplete="off" spellcheck="false">
+      <button class="btn sm" type="button" data-action="lib-pal-close">Close</button>
+    </div>
+    <div id="fc-lib-pal-list" class="fc-lib-pallist" role="listbox"></div>
+    <p class="fc-lib-hint fc-lib-palhint">Alt+Space or Ctrl+K opens Quick search. Up/Down moves, Enter runs the result, Esc closes. Try <code>ext:pdf</code> or <code>kind:image</code>.</p>
+  </div>
+</div>
+
+<div class="fc-modal" id="fc-lib-qp" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-qp-title">
+  <div class="fc-modal-box fc-lib-qpbox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-qp-title">Quick preview</h2>
+        <p id="fc-lib-qp-sub"></p>
+      </div>
+      <div class="fc-lib-fileacts">
+        <button class="btn sm" type="button" data-action="lib-qp-prev" aria-label="Previous file">←</button>
+        <button class="btn sm" type="button" data-action="lib-qp-next" aria-label="Next file">→</button>
+        <button class="btn sm" type="button" data-action="lib-qp-open">Open in FileCraft</button>
+        <button class="btn sm" type="button" data-action="lib-qp-close">Close</button>
+      </div>
+    </div>
+    <div id="fc-lib-qp-body" class="fc-lib-qpbody"></div>
+  </div>
+</div>
+
+<div class="fc-modal" id="fc-lib-cmpmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-cmp-title">
+  <div class="fc-modal-box fc-lib-cmpbox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-cmp-title">Compare folders</h2>
+        <p id="fc-lib-cmp-sub"></p>
+      </div>
+      <button class="btn sm" type="button" data-action="lib-cmp-close">Close</button>
+    </div>
+    <div class="fc-lib-cmpform">
+      <div class="fc-lib-cmpcol"><b>Left (this window)</b><span id="fc-lib-cmp-left"></span></div>
+      <div class="fc-lib-cmpcol"><b>Right</b><label>Source <select id="fc-lib-cmp-src" aria-label="Right source"></select></label><label>Folder path (empty = all) <input id="fc-lib-cmp-path" type="text" placeholder="Docs/Sub" autocomplete="off"></label></div>
+      <div class="fc-lib-cmpacts"><button class="btn sm primary" type="button" data-action="lib-cmp-run">Compare</button><button class="btn sm" type="button" data-action="lib-cmp-select" disabled>Select left differences</button></div>
+    </div>
+    <div id="fc-lib-cmp-body" class="fc-lib-cmpbody"></div>
+  </div>
+</div>
+
 <div class="fc-modal" id="fc-types" hidden role="dialog" aria-modal="true" aria-labelledby="fc-types-title">
   <div class="fc-modal-box">
     <div class="fc-modal-head">
@@ -271,13 +327,13 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=32"></script>
-<script src="./js/identify.js?v=32"></script>
-<script src="./js/hash.js?v=32"></script>
-<script src="./js/zip.js?v=32"></script>
-<script src="./js/tables.js?v=32"></script>
-<script src="./js/app.js?v=32"></script>
-<script src="./js/catalog-browser.js?v=32"></script>
-<script src="./js/catalog.js?v=32"></script>
+<script src="./js/types.js?v=33"></script>
+<script src="./js/identify.js?v=33"></script>
+<script src="./js/hash.js?v=33"></script>
+<script src="./js/zip.js?v=33"></script>
+<script src="./js/tables.js?v=33"></script>
+<script src="./js/app.js?v=33"></script>
+<script src="./js/catalog-browser.js?v=33"></script>
+<script src="./js/catalog.js?v=33"></script>
 </body>
 </html>

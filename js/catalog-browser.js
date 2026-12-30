@@ -418,8 +418,9 @@
     const q = String(p.q || ''), mode = p.mode || 'all';
     const libraryId = p.library ? Number(p.library) : null;
     const kind = p.kind || '';
+    const ext = String(p.ext || '').toLowerCase().replace(/^\./, '');
     const tokens = (q.match(/[\p{L}\p{N}_]+/gu) || []).filter((t) => t.length <= 80).slice(0, 12).map((t) => t.toLowerCase());
-    let rows = db.files.filter((f) => (!libraryId || f.libraryId === libraryId) && (!kind || f.kind === kind));
+    let rows = db.files.filter((f) => (!libraryId || f.libraryId === libraryId) && (!kind || f.kind === kind) && (!ext || String(f.ext || '').toLowerCase() === ext));
     if (q) {
       const phrase = q.toLowerCase().replace(/\s+/g, ' ').trim();
       rows = rows.filter((f) => {
@@ -1171,7 +1172,7 @@
 
     if (p === '/api/search' && method === 'GET') {
       const { db } = await resolveDb(dbSlug);
-      return search(db, { q: qs.get('q') || '', mode: qs.get('mode') || 'all', library: qs.get('library') || '', kind: qs.get('kind') || '', sort: qs.get('sort') || 'relevance', limit: qs.get('limit') || 40, offset: qs.get('offset') || 0 });
+      return search(db, { q: qs.get('q') || '', mode: qs.get('mode') || 'all', library: qs.get('library') || '', kind: qs.get('kind') || '', ext: qs.get('ext') || '', sort: qs.get('sort') || 'relevance', limit: qs.get('limit') || 40, offset: qs.get('offset') || 0 });
     }
     if (p === '/api/storage' && method === 'GET') {
       const { db } = await resolveDb(dbSlug);
