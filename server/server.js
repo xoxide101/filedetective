@@ -297,6 +297,21 @@ async function startServer(opts = {}) {
     const dbm = /^\/api\/databases\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
     if (dbm) {
       const slug = dbm[1];
+      if (method === 'PATCH') {
+        if (slug === 'default') throw httpError(400, 'The default database cannot be renamed.');
+        const info = listDatabases().find((d) => d.slug === slug);
+        if (!info) throw httpError(404, 'Database not found.');
+        const body = await readJson(req);
+        const name = String(body.name == null ? '' : body.name).trim();
+        if (!name) throw httpError(400, 'Type a name for the database.');
+        if (name.length > 60) throw httpError(400, 'Keep the database name to 60 characters or less.');
+        const dup = listDatabases().find((d) => d.slug !== slug && d.name.toLowerCase() === name.toLowerCase());
+        if (dup) throw httpError(409, 'A database named "' + dup.name + '" already exists. Pick it from the list.');
+        dbRegistry[slug] = Object.assign({}, dbRegistry[slug] || {}, { name });
+        saveDbRegistry();
+        if (currentDb.slug === slug) currentDb = Object.assign({}, currentDb, { name });
+        return sendJson(res, 200, { ok: true, database: { slug, name, path: info.path }, current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases() });
+      }
       if (method === 'DELETE') {
         if (slug === 'default') throw httpError(400, 'The default database cannot be removed.');
         const info = listDatabases().find((d) => d.slug === slug);

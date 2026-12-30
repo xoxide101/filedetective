@@ -181,7 +181,8 @@ list inside the app.
 - Build 27: File library named databases. The page has a Database menu, a
   New database name box (Save and use) and Remove current. Each named
   database has its own SQLite file and copied drops; the browser remembers
-  the selected name until changed or removed. Needs the local Node server.
+  the selected name until changed or removed. Rename current changes the
+  name of a named database and keeps its data. Needs the local Node server.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

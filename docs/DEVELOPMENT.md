@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 27** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 28** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -389,6 +389,11 @@ that name is gone, the page falls back to Default. The Default database
 cannot be removed. You cannot change or remove the current database while a
 scan, OCR job or folder copy runs. 682 extensions are listed and 610 are
 supported.
+
+Build 28 adds **Rename current** to the database bar. It changes the name of
+the selected named database, keeps the same database file and sources, and
+refuses a name that is empty, too long, already used, or Default. Default
+cannot be renamed.
 
 ### 2. Inspect it
 
@@ -996,6 +1001,23 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-39-build27-db-removed-1280.png`,
   `shots/filecraft-39-build27-db-open-file-1280.png` and
   `shots/filecraft-39-build27-db-600.png` viewed.
+
+- Build 28 (Rename current): API checks renamed `onedrive-work` to
+  `Rare Archive`, blocked a duplicate name (409), an empty name (400), a
+  61-character name (400), renaming Default (400) and a missing database
+  (404), trimmed spaces, and kept the new name after a server restart.
+  Busy checks on a 6000-file scan: switching, creating and deleting the
+  active database returned 409 while polling the active database returned
+  200; after the scan, alternating requests for two databases returned their
+  separate lists. Browser (local server, 1280 × 800 and 600 × 900):
+  created `OneDrive Work`, added source `Docs A`, renamed it to `OneDrive
+  Archive` and kept the same slug, source and file; reloaded and still had
+  `OneDrive Archive` and `Docs A`; a duplicate rename (`second db` → 409)
+  showed the error and kept the old name; canceling the prompt kept the
+  name; Default disabled Rename current and Remove current; at 600 × 900
+  no sideways scroll (document width 585). Screenshots
+  `shots/filecraft-40-build28-renamed-1280.png` and
+  `shots/filecraft-40-build28-600.png` viewed.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

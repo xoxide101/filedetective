@@ -743,6 +743,8 @@
     }
     const rm = document.querySelector('[data-action="lib-db-remove"]');
     if (rm) rm.disabled = L.db === 'default';
+    const rn = document.querySelector('[data-action="lib-db-rename"]');
+    if (rn) rn.disabled = L.db === 'default' || !dbInfo(L.db);
     const hint = $('fc-lib-db-hint');
     const cur = dbInfo(L.db);
     if (hint) hint.textContent = cur ? ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path) : '';
@@ -807,6 +809,29 @@
       if (err) err.textContent = e.message || String(e);
       toast('Could not make database: ' + (e.message || e));
     } finally { L.dbBusy = false; }
+  }
+  async function renameDatabase() {
+    const err = $('fc-lib-db-err');
+    if (err) err.textContent = '';
+    const cur = dbInfo(L.db);
+    if (!cur || cur.slug === 'default') { if (err) err.textContent = 'The default database cannot be renamed.'; return; }
+    if (L.dbBusy) return;
+    const input = window.prompt('New name for database "' + cur.name + '":', cur.name);
+    if (input == null) return;
+    const name = String(input).trim();
+    if (!name) { if (err) err.textContent = 'Type a name for the database.'; return; }
+    if (name === cur.name) return;
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/databases/' + encodeURIComponent(cur.slug), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      L.dbs = out.databases || L.dbs;
+      if (L.health && out.database) { L.health.database = { slug: out.database.slug, name: out.database.name, path: out.database.path }; L.health.databases = L.dbs; }
+      renderDatabases();
+      toast('Renamed database to "' + ((dbInfo(L.db) || {}).name || name) + '".');
+    } catch (e) {
+      if (err) err.textContent = e.message || String(e);
+      toast('Could not rename database: ' + (e.message || e));
+    } finally { L.dbBusy = false; renderDatabases(); }
   }
   async function removeDatabase() {
     const err = $('fc-lib-db-err');
@@ -896,6 +921,7 @@
     if (a === 'lib-retry') { loadActive(); return; }
     if (a === 'lib-close') { closeLibrary(); return; }
     if (a === 'lib-db-new') { createDatabase(); return; }
+    if (a === 'lib-db-rename') { renameDatabase(); return; }
     if (a === 'lib-db-remove') { removeDatabase(); return; }
   }
 
