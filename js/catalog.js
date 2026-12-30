@@ -2145,6 +2145,11 @@
     $('fc-lib-export-csv').hidden = !on;
   }
   function dbInfo(slug) { return L.dbs.find((d) => d.slug === slug) || null; }
+  function dbNoteText() {
+    const n = L.dbNote;
+    if (!n || n.slug === L.db) return '';
+    return '"' + n.name + '" ' + (n.files ? 'keeps its files; pick it in the Database list to see them.' : 'is still in the Database list.');
+  }
   function rememberDb(slug) {
     L.db = slug || (L.storeMode === 'browser' ? '' : 'default');
     try { if (window.localStorage) localStorage.setItem(modeDbKey(), L.db); } catch (e) { /* browser memory off */ }
@@ -2164,9 +2169,10 @@
     const df = document.querySelector('[data-action="lib-db-default"]');
     if (df) df.disabled = !cur || Boolean(cur && cur.isDefault);
     const hint = $('fc-lib-db-hint');
+    const note = dbNoteText();
     if (hint) hint.textContent = cur ? (isBrowser
-      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Adding a folder saves its files here. New database starts empty; earlier databases keep their files.')
-      : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path)) : '';
+      ? ('Using "' + cur.name + '". Saved in this browser' + (cur.isDefault ? ' as the Master DB' : '') + '. Adding a folder saves its files here. ' + (note || 'New database starts empty; earlier databases keep their files.'))
+      : ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path + (note ? ' ' + note : ''))) : '';
     updateSelBar();
   }
   async function loadDatabases() {
@@ -2203,6 +2209,7 @@
     const blocked = dbSwitchBlocked();
     if (blocked) { toast(blocked); renderDatabases(); return; }
     const old = L.db;
+    L.dbNote = null;
     L.dbBusy = true;
     rememberDb(slug);
     try {
@@ -2224,14 +2231,18 @@
     if (L.dbBusy) return;
     const blocked = dbSwitchBlocked();
     if (blocked) { if (err) err.textContent = blocked; return; }
+    const prev = dbInfo(L.db);
+    const prevNote = prev ? { slug: prev.slug, name: prev.name, files: L.libs.length > 0 } : null;
     L.dbBusy = true;
     try {
       const out = await api('/api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
       rememberDb(out.database.slug);
+      L.dbNote = prevNote && prevNote.slug !== out.database.slug ? prevNote : null;
       if (inp) inp.value = '';
       await refreshAfterDbChange();
       await loadDatabases();
-      toast('Created and using database "' + out.database.name + '". It starts empty; earlier databases keep their files.');
+      const note = dbNoteText();
+      toast('Created and using database "' + out.database.name + '". It starts empty.' + (note ? ' ' + note : ''));
     } catch (e) {
       if (err) err.textContent = e.message || String(e);
       toast('Could not make database: ' + (e.message || e));
@@ -2276,6 +2287,7 @@
     try {
       const out = await api('/api/databases/' + encodeURIComponent(cur.slug), { method: 'DELETE' });
       rememberDb(out.current.slug);
+      L.dbNote = null;
       await refreshAfterDbChange();
       await loadDatabases();
       toast('Removed database "' + cur.name + '". Now using "' + out.current.name + '".');
@@ -2448,6 +2460,7 @@
     if (L.booting) return;
     if (L.booted && L.health && L.bootedMode === L.storeMode) { try { await loadDatabases(); if (L.health.firstRun) await runFirstRunSetup(); else await refreshLibraries(); if (L.open && L.tab === 'downloads') loadDownloads(); } catch (e) { /* ignore */ } return; }
     L.booting = true;
+    L.dbNote = null;
     try {
       L.serverAvailable = await checkServerAvailable();
       applyModeUI();

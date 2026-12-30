@@ -547,6 +547,13 @@ once, and the hint under the database row says so. **Save now** saves the
 current database and its folder database files. To download a database file,
 open **Database files…** and press **Save copy**.
 
+Build 37 makes the database messages name the database you came from. When
+**Create and use** makes a new database, the toast and the hint under the
+database row name the earlier database, for example `"My browser
+(Chrome-XXXX)" keeps its files; pick it in the Database list to see them.` If
+the earlier database had no files, the message says it is still in the
+Database list. The note goes away when you change database.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -1365,6 +1372,20 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   the list.` and kept the current database. No page errors. Screenshot
   viewed: `shots/filecraft-50-build36-browser-db-bar-1280.png`.
 
+- Build 37 (old database named after Create and use): preview browser checks,
+  1280 × 800, browser mode on a static host. Made `C37 Files` from `B36 Files`
+  and saw the toast and hint name `"B36 Files" keeps its files; pick it in the
+  Database list to see them.`; added `C37Folder` with 2 files (1 source,
+  2 files). Made `C37 Empty` and saw the toast and hint name `"C37 Files"`
+  keeping its files; the new database showed 0 sources and 0 files. Made
+  `C37 Empty2` from the empty database and saw `"C37 Empty" is still in the
+  Database list.` in the toast and hint. Picked `C37 Files` in the Database
+  list: both files were back (1 source · 2 files) and the hint returned to
+  `New database starts empty; earlier databases keep their files.`; switching
+  to `C37 Empty` also showed the generic hint (old-database note cleared). No
+  page errors. Screenshot viewed:
+  `shots/filecraft-51-build37-old-db-named-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1381,7 +1402,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet
