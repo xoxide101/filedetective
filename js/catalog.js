@@ -2227,7 +2227,7 @@
     if (failed) throw new Error('Copied ' + (total - failed) + ' of ' + total + ' files. ' + failed + ' failed. ' + lastErr);
     return Object.assign({}, lib, { fileCount: total, totalBytes: bytesTotal });
   }
-  async function addFolderToCurrentDb(sourceName, entries, opts) {
+  async function addFolderToDb(dbSlug, sourceName, entries, opts) {
     const o = opts || {};
     const name = String(sourceName || 'Folder').trim().slice(0, 80) || 'Folder';
     let mode = L.storeMode;
@@ -2235,41 +2235,141 @@
       let up = false;
       try { up = await checkServerAvailable(); } catch (e) { up = false; }
       if (up) {
-        const db = L.db || 'default';
+        const db = dbSlug || L.db || 'default';
+        const isCur = !dbSlug || dbSlug === (L.db || 'default');
         if (o.onProgress) o.onProgress({ phase: 'copy', done: 0, total: (entries.files || []).length, bytesDone: 0, bytesTotal: 0 });
         const lib = await uploadEntriesToServerDb(db, name, entries, o.onProgress);
-        if (L.booted && L.bootedMode === 'server') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+        if (isCur && L.booted && L.bootedMode === 'server') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
         window.dispatchEvent(new CustomEvent('fc-library-changed'));
         let summary = null;
         try { summary = await currentServerSummary(db); } catch (e) { summary = null; }
-        return { mode: 'server', database: (summary && summary.name) || db, summary, library: lib };
+        return { mode: 'server', database: (summary && summary.name) || dbNameForSlug(db, db), summary, library: lib };
       }
       if (!window.FileCraftBrowser) throw new Error('Local server is not running and this browser cannot store the library.');
       mode = 'browser';
     }
     if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
     if (o.onProgress) o.onProgress({ phase: 'saving', done: 0, total: (entries.files || []).length });
-    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
-    const curSlug = (dbOut.current && dbOut.current.slug) || L.db || '';
+    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, dbSlug || L.db || '');
+    const curSlug = (dbOut.current && dbOut.current.slug) || dbSlug || L.db || '';
+    const isCur = !dbSlug || dbSlug === (L.db || '');
     const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug);
     if (o.onProgress) o.onProgress({ phase: 'done', done: (entries.files || []).length, total: (entries.files || []).length });
-    if (L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+    if (isCur && L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
-    const summary = await currentDbSummary();
-    return { mode: 'browser', database: (summary && summary.name) || (dbOut.current && dbOut.current.name) || '', summary, library: lib };
+    const summary = isCur ? await currentDbSummary() : null;
+    const dbName = (summary && summary.name) || ((dbOut.databases || []).find((d) => d.slug === curSlug) || {}).name || dbNameForSlug(curSlug, (dbOut.current && dbOut.current.name) || '');
+    return { mode: 'browser', database: dbName, summary, library: lib };
   }
-  async function addFolderHandleToCurrentDb(handle, opts) {
+  async function addFolderHandleToDb(dbSlug, handle, opts) {
     const o = opts || {};
     if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
-    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
-    const curSlug = (dbOut.current && dbOut.current.slug) || L.db || '';
+    const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, dbSlug || L.db || '');
+    const curSlug = (dbOut.current && dbOut.current.slug) || dbSlug || L.db || '';
+    const isCur = !dbSlug || dbSlug === (L.db || '');
     if (o.onProgress) o.onProgress({ phase: 'saving', done: 0, total: 0 });
     const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, curSlug);
     if (o.onProgress) o.onProgress({ phase: 'done', done: lib.fileCount || 0, total: lib.fileCount || 0 });
-    if (L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
+    if (isCur && L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
-    const summary = await currentDbSummary();
-    return { mode: 'browser', database: (summary && summary.name) || (dbOut.current && dbOut.current.name) || '', summary, library: lib };
+    const summary = isCur ? await currentDbSummary() : null;
+    const dbName = (summary && summary.name) || ((dbOut.databases || []).find((d) => d.slug === curSlug) || {}).name || dbNameForSlug(curSlug, (dbOut.current && dbOut.current.name) || '');
+    return { mode: 'browser', database: dbName, summary, library: lib };
+  }
+  function addFolderToCurrentDb(sourceName, entries, opts) { return addFolderToDb('', sourceName, entries, opts); }
+  function addFolderHandleToCurrentDb(handle, opts) { return addFolderHandleToDb('', handle, opts); }
+  async function listDatabases() {
+    if (L.booted && L.bootedMode === L.storeMode && L.dbs.length) {
+      const cur = dbInfo(L.db) || L.dbs.find((d) => d.isDefault) || L.dbs[0] || null;
+      return {
+        mode: L.storeMode, browser: L.storeMode === 'browser',
+        current: cur ? { slug: cur.slug, name: cur.name } : { slug: '', name: '' },
+        databases: L.dbs.map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+      };
+    }
+    if (L.storeMode === 'browser' && window.FileCraftBrowser) {
+      const out = await window.FileCraftBrowser.api('/api/databases', {}, L.db || '');
+      return {
+        mode: 'browser', browser: true,
+        current: out.current || { slug: '', name: '' },
+        databases: (out.databases || []).map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+      };
+    }
+    const res = await fetch(withDb('/api/databases', L.db || 'default'), { cache: 'no-store' });
+    if (!res.ok) throw new Error('The local server is not running.');
+    const data = await res.json();
+    return {
+      mode: 'server', browser: false,
+      current: data.current || { slug: L.db || 'default', name: dbNameForSlug(L.db, L.db || 'default') },
+      databases: (data.databases || []).map((d) => ({ slug: d.slug, name: d.name, isDefault: Boolean(d.isDefault) })),
+    };
+  }
+  async function createDatabaseAndUse(name) {
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Type a name for the new database.');
+    if (clean.length > 60) throw new Error('Keep the database name to 60 characters or less.');
+    if (L.dbBusy) throw new Error('Wait for the current database action to finish.');
+    const blocked = dbSwitchBlocked();
+    if (blocked) throw new Error(blocked);
+    if (L.storeMode === 'server') {
+      let up = false;
+      try { up = await checkServerAvailable(); } catch (e) { up = false; }
+      if (!up) throw new Error('The local server is not running. Start it, then try again.');
+    }
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: clean }) });
+      const prev = dbInfo(L.db);
+      const prevNote = prev ? { slug: prev.slug, name: prev.name, files: L.libs.length > 0 } : null;
+      rememberDb(out.database.slug);
+      L.dbNote = prevNote && prevNote.slug !== out.database.slug ? prevNote : null;
+      if (L.booted && L.bootedMode === L.storeMode) {
+        await refreshAfterDbChange();
+        await loadDatabases();
+      } else {
+        L.dbs = out.databases || L.dbs;
+        window.dispatchEvent(new CustomEvent('fc-library-changed'));
+      }
+      return { slug: out.database.slug, name: out.database.name, note: dbNoteText() };
+    } finally { L.dbBusy = false; }
+  }
+  async function switchDatabaseBySlug(slug) {
+    if (!slug) throw new Error('Pick a database.');
+    if (L.dbBusy) throw new Error('Wait for the current database action to finish.');
+    if (slug === (L.db || '')) return { slug, name: dbNameForSlug(slug, slug) };
+    if (L.booted && L.bootedMode === L.storeMode) {
+      const blocked = dbSwitchBlocked();
+      if (blocked) throw new Error(blocked);
+      const old = L.db;
+      L.dbNote = null;
+      L.dbBusy = true;
+      try {
+        rememberDb(slug);
+        await refreshAfterDbChange();
+        await loadDatabases();
+      } catch (e) {
+        rememberDb(old);
+        try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
+        throw e;
+      } finally { L.dbBusy = false; }
+      return { slug, name: dbNameForSlug(slug, slug) };
+    }
+    if (L.storeMode === 'server') {
+      let up = false;
+      try { up = await checkServerAvailable(); } catch (e) { up = false; }
+      if (!up) throw new Error('The local server is not running. Start it, then try again.');
+    }
+    rememberDb(slug);
+    L.dbNote = null;
+    L.dbs = [];
+    window.dispatchEvent(new CustomEvent('fc-library-changed'));
+    let name = '';
+    try {
+      const info = await listDatabases();
+      const hit = (info.databases || []).find((d) => d.slug === slug) || {};
+      name = hit.name || ((info.current && info.current.slug === slug && info.current.name) || '');
+    } catch (e) { name = ''; }
+    return { slug, name: name || dbNameForSlug(slug, slug) };
   }
 
   /* ---------- open and close the page ---------- */
@@ -2278,6 +2378,12 @@
     $('fc-lib-export-csv').hidden = !on;
   }
   function dbInfo(slug) { return L.dbs.find((d) => d.slug === slug) || null; }
+  function dbNameForSlug(slug, fallback) {
+    const info = dbInfo(slug);
+    if (info && info.name) return info.name;
+    if (L.health && L.health.database && L.health.database.slug === slug && L.health.database.name) return L.health.database.name;
+    return fallback || slug || '';
+  }
   function currentDbName() {
     const cur = dbInfo(L.db);
     if (cur && cur.name) return cur.name;
@@ -2976,5 +3082,5 @@
   else initCatalog();
 
   // Small hook for tests and debugging.
-  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb };
+  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug };
 })();

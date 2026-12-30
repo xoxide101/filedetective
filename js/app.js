@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 38;
+  const BUILD = 39;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -49,6 +49,7 @@
     busy: false,
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
     lib: null, dbAdding: null,
+    sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '',
     types: { q: '', state: 'all', group: 'all' },
   };
 
@@ -374,7 +375,7 @@
     }
     state.active = firstId;
     const first = activeEntry();
-    if (first && first.type === 'folder') state.expanded.add(first.id + ':');
+    if (first && first.type === 'folder') state.expanded.add(keyFolder(first.id, ''));
     else if (first) state.tab = defaultTabFor(first);
     render();
     const a = activeEntry();
@@ -383,11 +384,11 @@
   }
   function expandTreePath(entry, rel) {
     if (!entry || entry.type !== 'folder') return;
-    state.expanded.add(entry.id + ':');
+    state.expanded.add(keyFolder(entry.id, ''));
     let acc = '';
     for (const part of String(rel || '').split('/').filter(Boolean)) {
       acc = acc ? acc + '/' + part : part;
-      state.expanded.add(entry.id + ':' + acc);
+      state.expanded.add(keyFolder(entry.id, acc));
     }
   }
   async function openFolderFile(folderEntry, node, fileRec) {
@@ -405,10 +406,232 @@
     render();
   }
 
+  /* ---------- tree selection, databases and temp items ---------- */
+  function keyRoot(id) { return 'r|' + id; }
+  function keyFolder(id, rel) { return 'f|' + id + '|' + encodeURIComponent(rel || ''); }
+  function keyFile(id, rel, index) { return 'x|' + id + '|' + encodeURIComponent(rel || '') + '|' + index; }
+  function rowKeyOf(btn) {
+    if (!btn) return '';
+    if (btn.dataset && btn.dataset.key) return btn.dataset.key;
+    const row = btn.closest && btn.closest('.fc-fold-row, .fc-item');
+    return row && row.dataset.key ? row.dataset.key : '';
+  }
+  function savedBadgeHTML(dbName, ok) {
+    if (!ok) return '<span class="fc-tsave temp" title="Temporary: not in a database. Right-click to put it in one.">Temp</span>';
+    return '<span class="fc-tsave ok" title="Saved in database &quot;' + esc(dbName) + '&quot;.">in "' + esc(dbName) + '"</span>';
+  }
+  function tempEntries() {
+    return state.entries.filter((e) => e && !e.hidden && !e.savedTo);
+  }
+  function savedForRoot(e) { return (e && e.savedTo) || ''; }
+  function selectForCtx(key, add) {
+    if (!key) return;
+    if (add) { if (state.sel.has(key)) state.sel.delete(key); else state.sel.add(key); state.selAnchor = key; }
+    else if (!state.sel.has(key)) { state.sel.clear(); state.sel.add(key); state.selAnchor = key; }
+  }
+  function treeClickSelect(btn, ev) {
+    const key = rowKeyOf(btn);
+    if (!key) return;
+    state.pendingFocus = key;
+    if (ev && (ev.ctrlKey || ev.metaKey)) {
+      if (state.sel.has(key)) state.sel.delete(key); else state.sel.add(key);
+      state.selAnchor = key;
+    } else if (ev && ev.shiftKey && state.selAnchor) {
+      const a = state.flatKeys.indexOf(state.selAnchor);
+      const b = state.flatKeys.indexOf(key);
+      if (a >= 0 && b >= 0) {
+        state.sel.clear();
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.sel.add(state.flatKeys[i]);
+      } else { state.sel.clear(); state.sel.add(key); }
+    } else {
+      state.sel.clear(); state.sel.add(key); state.selAnchor = key;
+    }
+  }
+  function focusTreeKey(key) {
+    const listEl = $('fc-list');
+    if (!listEl || !key) return;
+    const b = Array.from(listEl.querySelectorAll('.fc-item-main')).find((x) => x.dataset.key === key);
+    if (b) { try { b.focus(); } catch (e) { /* ignore */ } }
+  }
+  function resolveTreeItems(keys) {
+    const out = [];
+    for (const key of keys || []) {
+      const parts = String(key).split('|');
+      const kind = parts[0];
+      if (kind === 'r') {
+        const id = Number(parts[1]);
+        const e = state.entries.find((x) => x.id === id && !x.hidden);
+        if (e) out.push({ kind: 'root', key, entry: e });
+      } else if (kind === 'f') {
+        const id = Number(parts[1]);
+        const rel = decodeURIComponent(parts[2] || '');
+        const e = state.entries.find((x) => x.id === id && x.type === 'folder');
+        if (!e) continue;
+        if (!rel) out.push({ kind: 'root', key: keyFolder(id, ''), entry: e });
+        else {
+          const node = findFolderNode(e.node, rel);
+          if (node) out.push({ kind: 'folder', key, entry: e, node });
+        }
+      } else if (kind === 'x') {
+        const id = Number(parts[1]);
+        const rel = decodeURIComponent(parts[2] || '');
+        const index = Number(parts[3]);
+        const e = state.entries.find((x) => x.id === id && x.type === 'folder');
+        if (!e) continue;
+        const node = findFolderNode(e.node, rel);
+        const fileRec = node && node.files ? node.files[index] : null;
+        if (fileRec) out.push({ kind: 'file', key, entry: e, node, fileRec, index });
+      }
+    }
+    return out;
+  }
+  function hideTreeCtx() {
+    const el = $('fc-ctx');
+    const hadFocus = !!(el && !el.hidden && el.contains(document.activeElement));
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+    state.ctx = null;
+    if (hadFocus && state.selAnchor) focusTreeKey(state.selAnchor);
+  }
+  function renderTreeCtx(el, x, y, html) {
+    el.innerHTML = html;
+    el.hidden = false;
+    el.style.left = '0px';
+    el.style.top = '0px';
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    el.style.left = Math.max(8, Math.min(x, vw - rect.width - 8)) + 'px';
+    el.style.top = Math.max(8, Math.min(y, vh - rect.height - 8)) + 'px';
+    try { const fb = el.querySelector('button'); if (fb) fb.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  }
+  function ctxItemLabel(it) {
+    if (it.kind === 'root') return it.entry.type === 'folder' ? it.entry.name + ' (folder)' : it.entry.name;
+    if (it.kind === 'folder') return it.node.name + ' (folder)';
+    return it.fileRec.name;
+  }
+  function treeCtxHTML(items, dbs, dbErr) {
+    const label = items.length === 1 ? ctxItemLabel(items[0]) : items.length + ' selected items';
+    const cur = dbs && dbs.current ? dbs.current : null;
+    const all = (dbs && dbs.databases) || [];
+    let html = '<div class="fc-lib-ctx-head">' + esc(label) + '</div>';
+    if (cur && cur.slug) {
+      html += '<div class="fc-lib-ctx-sub">Put into database · in use: "' + esc(cur.name || cur.slug) + '"</div>';
+      html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(cur.slug) + '"><b>Put in "' + esc(cur.name || cur.slug) + '"</b> (active)</button>';
+      for (const d of all) {
+        if (d.slug === cur.slug) continue;
+        html += '<button type="button" role="menuitem" data-action="ctx-put" data-slug="' + esc(d.slug) + '">Put in "' + esc(d.name) + '"</button>';
+      }
+    } else {
+      html += '<div class="fc-lib-ctx-sub">Put into database</div>';
+      html += '<div class="fc-lib-ctx-note">' + esc(dbErr || 'No database is available yet.') + '</div>';
+    }
+    html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
+    html += '<div class="fc-lib-ctx-sub">Selection</div>';
+    if (items.some((it) => it.kind === 'root')) html += '<button type="button" role="menuitem" data-action="ctx-remove">Remove from case files</button>';
+    html += '<button type="button" role="menuitem" data-action="ctx-clear-sel">Clear selection</button>';
+    return html;
+  }
+  function dbCtxHTML(dbs, err) {
+    const cur = dbs && dbs.current ? dbs.current : null;
+    const all = (dbs && dbs.databases) || [];
+    const temps = tempEntries().length;
+    let html = '<div class="fc-lib-ctx-head">Databases</div>';
+    if (cur && cur.slug) {
+      html += '<div class="fc-lib-ctx-sub">In use (active)</div>';
+      html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ "' + esc(cur.name || cur.slug) + '"</b> · ' + (dbs.browser ? 'this browser' : 'local server') + '</button>';
+      const others = all.filter((d) => d.slug !== cur.slug);
+      if (others.length) {
+        html += '<div class="fc-lib-ctx-sub">Switch active database</div>';
+        for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '">' + esc(d.name) + '</button>';
+      }
+    } else {
+      html += '<div class="fc-lib-ctx-sub">No database yet</div>';
+      if (err) html += '<div class="fc-lib-ctx-note">' + esc(err) + '</div>';
+    }
+    html += '<div class="fc-lib-ctx-sub">Manage</div>';
+    html += '<button type="button" role="menuitem" data-action="ctx-db-new">New database…</button>';
+    if (temps) {
+      html += '<div class="fc-lib-ctx-sub">Temp items not in a database: ' + temps + '</div>';
+      if (cur && cur.slug) html += '<button type="button" role="menuitem" data-action="ctx-db-puttemp" data-slug="' + esc(cur.slug) + '">Put temp items in "' + esc(cur.name || cur.slug) + '"</button>';
+      html += '<button type="button" role="menuitem" data-action="ctx-db-deltemp">Delete temp items…</button>';
+    }
+    return html;
+  }
+  async function showTreeCtx(x, y) {
+    const el = $('fc-ctx');
+    if (!el) return;
+    const keys = state.flatKeys.filter((k) => state.sel.has(k));
+    const useKeys = keys.length ? keys : Array.from(state.sel);
+    const items = resolveTreeItems(useKeys);
+    if (!items.length) { openDbMenu(x, y); return; }
+    let dbs = null, err = '';
+    if (window.FileCraftCatalog && window.FileCraftCatalog.listDatabases) {
+      try { dbs = await window.FileCraftCatalog.listDatabases(); } catch (e) { err = (e && e.message) || String(e); }
+    } else err = 'The File library is not available.';
+    state.ctx = { kind: 'tree', items, dbs };
+    renderTreeCtx(el, x, y, treeCtxHTML(items, dbs, err));
+  }
+  async function openDbMenu(x, y) {
+    const el = $('fc-ctx');
+    if (!el) return;
+    let dbs = null, err = '';
+    if (window.FileCraftCatalog && window.FileCraftCatalog.listDatabases) {
+      try { dbs = await window.FileCraftCatalog.listDatabases(); } catch (e) { err = (e && e.message) || String(e); }
+    } else err = 'The File library is not available.';
+    state.ctx = { kind: 'db', dbs };
+    renderTreeCtx(el, x, y, dbCtxHTML(dbs, err));
+  }
+  function openDbMenuAtButton(btn) {
+    const r = btn.getBoundingClientRect();
+    openDbMenu(Math.round(r.left), Math.round(r.bottom + 4));
+  }
+  function ctxDbTarget(info, slug) {
+    const dbs = info && info.dbs;
+    if (!dbs) return null;
+    const hit = (dbs.databases || []).find((d) => d.slug === slug);
+    if (hit) return { slug: hit.slug, name: hit.name || hit.slug };
+    const cur = dbs.current || {};
+    if (cur.slug === slug) return { slug: cur.slug, name: cur.name || cur.slug };
+    return slug ? { slug, name: slug } : null;
+  }
+  function finishSidebar() {
+    pruneSel();
+    renderDbBar();
+    const key = state.pendingFocus;
+    state.pendingFocus = '';
+    if (!key) return;
+    const listEl = $('fc-list');
+    const b = listEl && Array.from(listEl.querySelectorAll('.fc-item-main')).find((x) => x.dataset.key === key);
+    if (b) { try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+  }
+  function pruneSel() {
+    const keep = new Set(state.flatKeys);
+    for (const k of Array.from(state.sel)) if (!keep.has(k)) state.sel.delete(k);
+    if (state.selAnchor && !keep.has(state.selAnchor)) state.selAnchor = '';
+    document.querySelectorAll('#fc-panel .fc-fold-row[data-key]').forEach((row) => { row.classList.toggle('sel', state.sel.has(row.dataset.key)); });
+  }
+  function updateTempNote() {
+    const el = $('fc-temp-note');
+    if (!el) return;
+    const roots = state.entries.filter((e) => !e.hidden);
+    if (!roots.length) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    const temps = tempEntries();
+    const curName = (state.lib && state.lib.name) || '';
+    if (temps.length) {
+      el.className = 'fc-temp-note';
+      el.innerHTML = '<b>' + temps.length + ' temp item' + (temps.length === 1 ? '' : 's') + '</b> not in a database. Right-click to put them in' + (curName ? ' a database (in use: "' + esc(curName) + '")' : ' a database') + '.';
+    } else {
+      el.className = 'fc-temp-note ok';
+      el.innerHTML = '<b>All case files are in a database.</b>' + (curName ? ' In use: "' + esc(curName) + '".' : '');
+    }
+  }
+
   /* ---------- folder rows ---------- */
   function folderRowHTML(folderEntry, dir) {
     const rel = dir.relPath;
-    return '<div class="fc-fold-row">' +
+    const key = keyFolder(folderEntry.id, rel);
+    const sel = state.sel.has(key);
+    return '<div class="fc-fold-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '">' +
       '<span class="fc-chip sm" style="--k:#8a6d1f" aria-hidden="true">DIR</span>' +
       '<div class="fc-fold-info">' +
         '<div class="fc-fold-name"><button type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '">' + esc(dir.name) + '</button></div>' +
@@ -424,7 +647,9 @@
     const open = fileRec.file
       ? '<button type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '" data-index="' + index + '" title="Inspect this file">' + label + '</button>'
       : '<span>' + label + '</span>';
-    return '<div class="fc-fold-row' + (fileRec.file ? '' : ' is-off') + '">' +
+    const key = keyFile(folderEntry.id, rel, index);
+    const sel = state.sel.has(key);
+    return '<div class="fc-fold-row' + (fileRec.file ? '' : ' is-off') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '">' +
       '<span class="fc-chip sm" style="--k:#57534e" aria-hidden="true">' + esc(ext.trim()) + '</span>' +
       '<div class="fc-fold-info">' +
         '<div class="fc-fold-name">' + open + '</div>' +
@@ -436,6 +661,10 @@
   function dbAddCaseBtnHTML(folderEntry, node) {
     const lib = state.lib;
     if (!lib || !lib.name) return '';
+    if (!state.dbAdding) {
+      const saved = folderEntry.savedTo || (folderEntry.savedPaths && folderEntry.savedPaths.get(node.relPath || ''));
+      if (saved) return '<span class="fc-pill ok" title="This folder is saved in database &quot;' + esc(saved) + '&quot;.">In "' + esc(saved) + '"</span>';
+    }
     const busy = Boolean(state.dbAdding);
     const where = lib.browser ? 'this browser' : 'the local server';
     return '<button class="btn sm primary fc-dbadd" type="button" data-action="db-add-case" data-id="' + folderEntry.id + '" data-path="' + esc(node.relPath || '') + '"' + (busy ? ' disabled' : '') +
@@ -528,17 +757,22 @@
     return true;
   }
   function treeFolderHTML(entry, node, depth, out) {
-    const key = entry.id + ':' + node.relPath;
+    const key = keyFolder(entry.id, node.relPath);
     const open = state.expanded.has(key);
+    const sel = state.sel.has(key);
     const on = entry.id === state.active && entry.type === 'folder' && (entry.openPath || '') === node.relPath;
     const d = Math.min(depth, 8);
     const meta = folderMetaText(node) + ' · ' + node.path;
-    out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + '" style="--d:' + d + '">' +
+    const saved = depth === 0 ? savedForRoot(entry) : (!entry.savedTo && entry.savedPaths && entry.savedPaths.get(node.relPath)) || '';
+    const badge = saved ? savedBadgeHTML(saved, true) : (depth === 0 ? savedBadgeHTML('', false) : '');
+    state.flatKeys.push(key);
+    out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + d + '">' +
       '<button class="fc-twisty" type="button" data-action="tree-toggle" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(node.name) + '">' + (open ? '▾' : '▸') + '</button>' +
-      '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
+      '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
       '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(node.name) + '</span>' +
       '<span class="fc-item-meta">' + esc(meta) + '</span></span></button>' +
+      badge +
       (depth === 0 ? '<button class="fc-item-x" data-action="remove" data-id="' + entry.id + '" title="Remove from the list" aria-label="Remove ' + esc(node.name) + '">×</button>' : '') +
       '</li>');
     if (!open) return;
@@ -553,58 +787,85 @@
     const info = treeFileInfo(fileRec, opened);
     const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
     const on = opened && opened.id === state.active;
+    const key = keyFile(folderEntry.id, node.relPath, index);
+    const sel = state.sel.has(key);
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(fileRec.size || 0) + ' · ' + esc(node.path);
-    out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + '" style="--d:' + Math.min(depth, 8) + '">' +
+    const rel = (node.relPath ? node.relPath + '/' : '') + fileRec.name;
+    const saved = !folderEntry.savedTo && folderEntry.savedFiles && folderEntry.savedFiles.get(rel);
+    state.flatKeys.push(key);
+    out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
-      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(node.relPath) + '" data-index="' + index + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(fileRec.path) + '">' +
+      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '" data-index="' + index + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(fileRec.path) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(fileRec.name) + '</span>' +
-      '<span class="fc-item-meta">' + meta + '</span></span></button></li>');
+      '<span class="fc-item-meta">' + meta + '</span></span></button>' +
+      (saved ? savedBadgeHTML(saved, true) : '') + '</li>');
   }
   function treeRootFileHTML(e) {
     const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e);
     const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
     const on = e.id === state.active;
+    const key = keyRoot(e.id);
+    const sel = state.sel.has(key);
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
-    return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + '" style="--d:0">' +
+    const saved = savedForRoot(e);
+    state.flatKeys.push(key);
+    return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
-      '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
+      '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
+      (saved ? savedBadgeHTML(saved, true) : savedBadgeHTML('', false)) +
       '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button></li>';
   }
   function treeFlatRowHTML(item) {
     if (item.kind === 'folder') {
+      const key = keyFolder(item.entry.id, item.node.relPath);
+      const sel = state.sel.has(key);
       const meta = folderMetaText(item.node) + ' · ' + item.node.path;
-      return '<li class="fc-item fc-item-folder fc-tree-row" style="--d:0">' +
+      const saved = item.node.relPath === '' ? savedForRoot(item.entry) : (!item.entry.savedTo && item.entry.savedPaths && item.entry.savedPaths.get(item.node.relPath)) || '';
+      const badge = saved ? savedBadgeHTML(saved, true) : (item.node.relPath === '' ? savedBadgeHTML('', false) : '');
+      state.flatKeys.push(key);
+      return '<li class="fc-item fc-item-folder fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
-        '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
+        '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
         '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(item.node.name) + '</span>' +
-        '<span class="fc-item-meta">' + esc(meta) + '</span></span></button></li>';
+        '<span class="fc-item-meta">' + esc(meta) + '</span></span></button>' + badge + '</li>';
     }
     if (item.kind === 'rootfile') {
       const info = item.info, e = item.entry;
       const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+      const key = keyRoot(e.id);
+      const sel = state.sel.has(key);
+      const saved = savedForRoot(e);
       const meta = esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
-      return '<li class="fc-item fc-tree-row" style="--d:0">' +
+      state.flatKeys.push(key);
+      return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
-        '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" title="' + esc(e.name) + '">' +
+        '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '" title="' + esc(e.name) + '">' +
         '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
-        '<span class="fc-item-meta">' + meta + '</span></span></button></li>';
+        '<span class="fc-item-meta">' + meta + '</span></span></button>' +
+        (saved ? savedBadgeHTML(saved, true) : savedBadgeHTML('', false)) + '</li>';
     }
     const info = item.info, rec = item.fileRec;
     const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
+    const key = keyFile(item.folderEntry.id, item.node.relPath, item.index);
+    const sel = state.sel.has(key);
     const loc = folderOf(rec.path) || item.folderEntry.name;
     const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(rec.size || 0) + ' · ' + esc(loc);
-    return '<li class="fc-item fc-tree-row" style="--d:0">' +
+    const rel = (item.node.relPath ? item.node.relPath + '/' : '') + rec.name;
+    const saved = !item.folderEntry.savedTo && item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel);
+    state.flatKeys.push(key);
+    return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
-      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + item.folderEntry.id + '" data-path="' + esc(item.node.relPath) + '" data-index="' + item.index + '" title="' + esc(rec.path) + '">' +
+      '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + item.folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" data-index="' + item.index + '" title="' + esc(rec.path) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(rec.name) + '</span>' +
-      '<span class="fc-item-meta">' + meta + '</span></span></button></li>';
+      '<span class="fc-item-meta">' + meta + '</span></span></button>' +
+      (saved ? savedBadgeHTML(saved, true) : '') + '</li>';
   }
   function collectTreeMatches(out) {
     const addFile = (folderEntry, node, fileRec, index) => {
@@ -656,13 +917,23 @@
     const roots = state.entries.filter((e) => !e.hidden);
     $('fc-count').textContent = roots.length ? '(' + roots.length + ')' : '';
     $('fc-clear').disabled = !roots.length;
-    if (!roots.length) { list.innerHTML = ''; return; }
+    state.flatKeys = [];
+    if (!roots.length) {
+      list.innerHTML = '';
+      state.sel.clear(); state.selAnchor = '';
+      finishSidebar();
+      return;
+    }
     if (treeFilterActive()) {
-      if (state.treeBusy) { list.innerHTML = '<li class="fc-tree-note">Reading folder names…</li>'; return; }
+      if (state.treeBusy) { list.innerHTML = '<li class="fc-tree-note">Reading folder names…</li>'; finishSidebar(); return; }
       const matches = [];
       collectTreeMatches(matches);
-      if (!matches.length) { list.innerHTML = '<li class="fc-tree-note">No files match this search or type.</li>'; return; }
+      if (!matches.length) {
+        list.innerHTML = '<li class="fc-tree-note">No files match this search or type.</li>';
+        finishSidebar(); return;
+      }
       list.innerHTML = matches.slice(0, 300).map(treeFlatRowHTML).join('') + (matches.length > 300 ? '<li class="fc-tree-note">Showing the first 300 matches.</li>' : '');
+      finishSidebar();
       return;
     }
     const out = [];
@@ -671,6 +942,7 @@
       else out.push(treeRootFileHTML(e));
     }
     list.innerHTML = out.join('');
+    finishSidebar();
   }
 
   /* ---------- overview ---------- */
@@ -1610,18 +1882,28 @@
     return 'Adding "' + p.name + '" to "' + p.dbName + '"…';
   }
   function renderDbBar() {
+    updateTempNote();
     const bar = $('fc-libbar');
     if (!bar) return;
     const lib = state.lib;
     if (!lib || !lib.name) { bar.hidden = true; return; }
     bar.hidden = false;
     const txt = $('fc-libbar-text');
+    const temps = tempEntries().length;
     if (txt) {
       if (state.dbAdding) txt.innerHTML = '<b>' + esc(dbAddingText()) + '</b>';
-      else txt.innerHTML = '<b>Library database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + Number(lib.files || 0).toLocaleString('en-US') + ' files · ' + Hash.size(lib.bytes || 0) + ' · Case files are not saved here until you add them.';
+      else {
+        const tempTxt = temps
+          ? 'Temp items: ' + temps + ' — right-click a case file to put it in a database.'
+          : 'No temp items.';
+        const nfiles = Number(lib.files || 0);
+        txt.innerHTML = '<b>Active database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + nfiles.toLocaleString('en-US') + ' file' + (nfiles === 1 ? '' : 's') + ' · ' + Hash.size(lib.bytes || 0) + ' · ' + esc(tempTxt);
+      }
     }
     const add = $('fc-db-add-folder');
     if (add) add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
+    const menuBtn = $('fc-db-menu');
+    if (menuBtn) menuBtn.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
   }
   async function refreshDbBar() {
     if (document.body.classList.contains('lib-mode')) return;
@@ -1653,9 +1935,187 @@
       if (state.dbAdding && out.files.length % 25 === 0) { state.dbAdding.done = out.files.length; renderDbBar(); }
     }
   }
+  function dbTargetFromList(dbs, slug) {
+    if (!dbs) return null;
+    const hit = (dbs.databases || []).find((d) => d.slug === slug);
+    if (hit) return { slug: hit.slug, name: hit.name || hit.slug };
+    const cur = dbs.current || {};
+    if (cur.slug === slug) return { slug: cur.slug, name: cur.name || cur.slug };
+    return null;
+  }
+  async function putTreeItemsInDb(items, target) {
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.addFolderToDb !== 'function') { toast('The File library is not available.'); return false; }
+    if (state.dbAdding) { toast('Wait for the current add to finish.'); return false; }
+    if (!target || !target.slug) { toast('Pick a database.'); return false; }
+    const jobs = [];
+    for (const it of items || []) {
+      if (it.kind === 'root') {
+        if (it.entry.type === 'folder') jobs.push({ kind: 'tree', item: it, name: it.entry.name });
+        else jobs.push({ kind: 'file', item: it, name: it.entry.name, entry: it.entry });
+      } else if (it.kind === 'folder') jobs.push({ kind: 'node', item: it, name: it.node.name });
+      else if (it.kind === 'file') jobs.push({ kind: 'leaf', item: it, name: it.fileRec.name });
+    }
+    if (!jobs.length) return false;
+    const dbName = target.name || 'database';
+    const label = jobs.length === 1 ? jobs[0].name : jobs.length + ' items';
+    state.dbAdding = { name: label, dbName, done: 0, total: 0, phase: 'reading' };
+    renderDbBar();
+    const a0 = activeEntry(); if (a0 && a0.type === 'folder') renderMain();
+    let addedJobs = 0, addedFiles = 0;
+    const failed = [];
+    for (const job of jobs) {
+      try {
+        let entries;
+        if (job.kind === 'file') {
+          if (!job.entry.file) throw new Error('The file cannot be read.');
+          entries = { files: [{ file: job.entry.file, rel: job.entry.name }], dirs: [], errors: [] };
+        } else if (job.kind === 'leaf') {
+          if (!job.item.fileRec.file) throw new Error('The file cannot be read.');
+          entries = { files: [{ file: job.item.fileRec.file, rel: job.item.fileRec.name }], dirs: [], errors: [] };
+        } else {
+          entries = { files: [], dirs: [], errors: [] };
+          const node = job.kind === 'tree' ? job.item.entry.node : job.item.node;
+          state.dbAdding.name = job.name; state.dbAdding.phase = 'reading'; state.dbAdding.done = 0; state.dbAdding.total = 0;
+          renderDbBar();
+          await collectNodeEntries(node, '', entries);
+          if (!entries.files.length && !entries.dirs.length) {
+            if (entries.errors.length) throw new Error(entries.errors[0]);
+            failed.push(job.name + ': the folder is empty.');
+            continue;
+          }
+        }
+        const res = await cat.addFolderToDb(target.slug, job.name, entries, {
+          onProgress: (p) => {
+            if (!state.dbAdding || !p) return;
+            if (p.phase) state.dbAdding.phase = p.phase;
+            if (p.total) state.dbAdding.total = p.total;
+            if (p.done != null) state.dbAdding.done = p.done;
+            renderDbBar();
+          },
+        });
+        if (res && res.library) {
+          addedJobs++;
+          addedFiles += Number(res.library.fileCount || 0);
+          const entry = job.item.entry;
+          if (job.kind === 'tree' || job.kind === 'file') {
+            entry.savedTo = dbName; entry.savedSlug = target.slug;
+          } else if (job.kind === 'node') {
+            if (!job.item.node.relPath) { entry.savedTo = dbName; entry.savedSlug = target.slug; }
+            else {
+              if (!entry.savedPaths) entry.savedPaths = new Map();
+              entry.savedPaths.set(job.item.node.relPath, dbName);
+            }
+          } else if (job.kind === 'leaf') {
+            const rel = (job.item.node.relPath ? job.item.node.relPath + '/' : '') + job.item.fileRec.name;
+            if (!entry.savedFiles) entry.savedFiles = new Map();
+            entry.savedFiles.set(rel, dbName);
+          }
+        }
+      } catch (e) {
+        failed.push(job.name + ': ' + ((e && e.message) || e));
+      }
+    }
+    state.dbAdding = null;
+    if (state.lib && state.lib.slug === target.slug) { try { await refreshDbBar(); } catch (e) { renderDbBar(); } }
+    else renderDbBar();
+    const a = activeEntry(); if (a && a.type === 'folder') renderMain();
+    renderSidebar();
+    if (addedJobs) {
+      toast('Put ' + addedJobs + ' item' + (addedJobs === 1 ? '' : 's') + ' in database "' + dbName + '" (' + addedFiles.toLocaleString('en-US') + ' file' + (addedFiles === 1 ? '' : 's') + ').' + (failed.length ? ' ' + failed.length + ' could not be added.' : ''));
+    } else if (failed.length) {
+      toast('Could not put items in database "' + dbName + '": ' + failed[0]);
+    }
+    return addedJobs > 0;
+  }
+  function runCtxAction(a, btn) {
+    const info = state.ctx;
+    if (a === 'ctx-clear-sel') { hideTreeCtx(); state.sel.clear(); state.selAnchor = ''; renderSidebar(); return; }
+    if (a === 'ctx-remove') {
+      hideTreeCtx();
+      if (!info || info.kind !== 'tree') return;
+      const ids = info.items.filter((it) => it.kind === 'root').map((it) => it.entry.id);
+      for (const id of ids) removeEntry(id);
+      return;
+    }
+    if (a === 'ctx-put') {
+      const slug = btn.dataset.slug || '';
+      hideTreeCtx();
+      if (!info || info.kind !== 'tree') return;
+      putTreeItemsInDb(info.items, dbTargetFromList(info.dbs, slug));
+      return;
+    }
+    if (a === 'ctx-new-put') {
+      hideTreeCtx();
+      if (!info || info.kind !== 'tree') return;
+      const raw = window.prompt('Name for the new database:', '');
+      if (raw == null) return;
+      const name = String(raw).trim();
+      if (!name) { toast('Type a name for the new database.'); return; }
+      (async () => {
+        try {
+          const db = await window.FileCraftCatalog.createDatabaseAndUse(name);
+          await refreshDbBar();
+          const ok = await putTreeItemsInDb(info.items, { slug: db.slug, name: db.name });
+          if (ok) toast('Created and using database "' + db.name + '". Items put in it.');
+        } catch (e) { toast('Could not make database: ' + ((e && e.message) || e)); }
+      })();
+      return;
+    }
+    if (a === 'ctx-db-use') {
+      const slug = btn.dataset.slug || '';
+      const isCur = btn.dataset.cur === '1';
+      hideTreeCtx();
+      if (isCur) { toast('Database "' + (((info && info.dbs && info.dbs.current) || {}).name || slug) + '" is in use.'); return; }
+      (async () => {
+        try {
+          const db = await window.FileCraftCatalog.switchDatabaseBySlug(slug);
+          await refreshDbBar();
+          renderSidebar();
+          toast('Using database "' + db.name + '".');
+        } catch (e) { toast('Could not change database: ' + ((e && e.message) || e)); }
+      })();
+      return;
+    }
+    if (a === 'ctx-db-new') {
+      hideTreeCtx();
+      const raw = window.prompt('Name for the new database:', '');
+      if (raw == null) return;
+      const name = String(raw).trim();
+      if (!name) { toast('Type a name for the new database.'); return; }
+      (async () => {
+        try {
+          const db = await window.FileCraftCatalog.createDatabaseAndUse(name);
+          await refreshDbBar();
+          toast('Created and using database "' + db.name + '". It starts empty.' + (db.note ? ' ' + db.note : ''));
+        } catch (e) { toast('Could not make database: ' + ((e && e.message) || e)); }
+      })();
+      return;
+    }
+    if (a === 'ctx-db-puttemp') {
+      const slug = btn.dataset.slug || '';
+      hideTreeCtx();
+      const temps = tempEntries();
+      if (!temps.length) { toast('There are no temp items.'); return; }
+      const keys = temps.map((e) => (e.type === 'folder' ? keyFolder(e.id, '') : keyRoot(e.id)));
+      const items = resolveTreeItems(keys);
+      const target = dbTargetFromList(info && info.dbs, slug) || (state.lib ? { slug: state.lib.slug, name: state.lib.name } : null);
+      putTreeItemsInDb(items, target);
+      return;
+    }
+    if (a === 'ctx-db-deltemp') {
+      hideTreeCtx();
+      const temps = tempEntries();
+      if (!temps.length) { toast('There are no temp items.'); return; }
+      if (!window.confirm('Delete ' + temps.length + ' temp case file' + (temps.length === 1 ? '' : 's') + '? They are not in a database, so they will be gone from this tab.')) return;
+      for (const e of temps) removeEntry(e.id);
+      renderSidebar();
+      return;
+    }
+  }
   async function runDbAdd(displayName, entries, handle) {
     const cat = window.FileCraftCatalog;
-    if (!cat) { toast('The File library is not available.'); return; }
+    if (!cat) { toast('The File library is not available.'); return null; }
     const target = state.lib || {};
     state.dbAdding = { name: displayName || 'Folder', dbName: target.name || 'the database', done: 0, total: entries && entries.files ? entries.files.length : 0, phase: 'saving' };
     renderDbBar();
@@ -1678,7 +2138,7 @@
       const a = activeEntry();
       if (a && a.type === 'folder') renderMain();
       toast('Could not add the folder to the database: ' + ((e && e.message) || e));
-      return;
+      return null;
     }
     state.dbAdding = null;
     if (result && result.summary) state.lib = result.summary;
@@ -1691,6 +2151,7 @@
       const n = Number(lib.fileCount || 0);
       toast('Added "' + lib.name + '" to database "' + (s.name || result.database || 'the database') + '" (' + n.toLocaleString('en-US') + (n === 1 ? ' file' : ' files') + '). Open the File library to search it.');
     }
+    return result;
   }
   async function addCaseFolderToDb(entryId, relPath) {
     if (state.dbAdding) { toast('Wait for the folder add to finish.'); return; }
@@ -1716,7 +2177,17 @@
       toast(skipped ? 'Could not read files in that folder.' : 'That folder has no files to add.');
       return;
     }
-    await runDbAdd(name, entries, null);
+    const res = await runDbAdd(name, entries, null);
+    if (res && res.library) {
+      const dbName = (res.summary && res.summary.name) || res.database || ((state.lib && state.lib.name) || 'database');
+      if (!node.relPath) { folderEntry.savedTo = dbName; folderEntry.savedSlug = (res.summary && res.summary.slug) || ''; }
+      else {
+        if (!folderEntry.savedPaths) folderEntry.savedPaths = new Map();
+        folderEntry.savedPaths.set(node.relPath, dbName);
+      }
+      const curEntry = activeEntry(); if (curEntry && curEntry.type === 'folder') renderMain();
+      renderSidebar();
+    }
     if (skipped) toast('Added the files that could be read. ' + skipped + ' folder' + (skipped === 1 ? '' : 's') + ' could not be read.');
   }
   async function addFolderToDbFromPicker() {
@@ -1876,6 +2347,10 @@
 
   /* ---------- events ---------- */
   function clearAll() {
+    const temps = tempEntries().length;
+    if (temps && !window.confirm('Clear all case files? ' + temps + ' temp item' + (temps === 1 ? ' is' : 's are') + ' not in a database.')) return;
+    hideTreeCtx();
+    state.sel.clear(); state.selAnchor = '';
     for (const rec of state.pdf.values()) { try { rec.doc.destroy(); } catch (e) { /* ignore */ } }
     state.pdf.clear();
     for (const url of state.urls) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }
@@ -1896,6 +2371,7 @@
   function removeEntry(id) {
     const target = state.entries.find((e) => e.id === id);
     if (!target) return;
+    for (const k of Array.from(state.sel)) if (k === keyRoot(id) || k.indexOf('f|' + id + '|') === 0 || k.indexOf('x|' + id + '|') === 0) state.sel.delete(k);
     const removeIds = new Set([id]);
     if (target.type === 'folder') {
       const prefix = target.node.path + '/';
@@ -1907,7 +2383,7 @@
     }
     const wasActive = removeIds.has(state.active);
     state.entries = state.entries.filter((e) => !removeIds.has(e.id));
-    for (const key of [...state.expanded]) if (key.indexOf(id + ':') === 0) state.expanded.delete(key);
+    for (const key of [...state.expanded]) if (key.indexOf('f|' + id + '|') === 0) state.expanded.delete(key);
     if (wasActive) {
       const first = state.entries.find((e) => !e.hidden);
       state.active = first ? first.id : null;
@@ -1985,6 +2461,7 @@
   function onAction(btn, ev) {
     const a = btn.dataset.action;
     const entry = activeEntry();
+    if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
     if (a === 'types') { openTypes(); return; }
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
     if (a === 'types-close') { closeTypes(); return; }
@@ -1999,11 +2476,13 @@
     }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
+    if (a === 'db-menu') { openDbMenuAtButton(btn); return; }
     if (a === 'db-add-folder') { addFolderToDbFromPicker(); return; }
     if (a === 'db-add-case') { addCaseFolderToDb(Number(btn.dataset.id), btn.dataset.path || ''); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') {
+      treeClickSelect(btn, ev);
       state.active = Number(btn.dataset.id);
       const sel = activeEntry();
       if (sel && sel.type !== 'folder') state.tab = defaultTabFor(sel);
@@ -2015,7 +2494,7 @@
       if (!folderEntry) return;
       const node = findFolderNode(folderEntry.node, btn.dataset.path || '');
       if (!node) return;
-      const key = folderEntry.id + ':' + node.relPath;
+      const key = keyFolder(folderEntry.id, node.relPath);
       if (state.expanded.has(key)) state.expanded.delete(key);
       else {
         state.expanded.add(key);
@@ -2025,6 +2504,7 @@
       return;
     }
     if (a === 'folder-open' || a === 'folder-crumb') {
+      if (a === 'folder-open') treeClickSelect(btn, ev);
       const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
       if (!folderEntry) return;
       folderEntry.openPath = btn.dataset.path || '';
@@ -2034,6 +2514,7 @@
       return;
     }
     if (a === 'folder-file') {
+      treeClickSelect(btn, ev);
       const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
       if (!folderEntry) return;
       const node = findFolderNode(folderEntry.node, btn.dataset.path || '');
@@ -2139,10 +2620,111 @@
       e.target.value = '';
     });
     document.addEventListener('click', (e) => {
+      const inCtx = e.target.closest && e.target.closest('#fc-ctx');
+      if (!inCtx) hideTreeCtx();
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       if (btn.disabled) return;
       onAction(btn, e);
+    });
+    const ctxEl = $('fc-ctx');
+    if (ctxEl) {
+      ctxEl.addEventListener('contextmenu', (e) => e.preventDefault());
+      ctxEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { hideTreeCtx(); return; }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        const btns = Array.from(ctxEl.querySelectorAll('button'));
+        if (!btns.length) return;
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        const j = e.key === 'ArrowDown' ? (i + 1) % btns.length : (i - 1 + btns.length) % btns.length;
+        btns[j].focus();
+      });
+    }
+    window.addEventListener('resize', hideTreeCtx);
+    window.addEventListener('scroll', hideTreeCtx, true);
+    const listEl = $('fc-list');
+    if (listEl) {
+      listEl.addEventListener('contextmenu', (e) => {
+        const row = e.target.closest && e.target.closest('.fc-item');
+        if (!row) return;
+        e.preventDefault();
+        selectForCtx(row.dataset.key || '', e.ctrlKey || e.metaKey);
+        renderSidebar();
+        showTreeCtx(e.clientX, e.clientY);
+      });
+      listEl.addEventListener('keydown', (e) => {
+        const btn = e.target.closest && e.target.closest('.fc-item-main');
+        if (!btn) return;
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault();
+          const k = rowKeyOf(btn);
+          selectForCtx(k, false);
+          renderSidebar();
+          const b2 = Array.from(listEl.querySelectorAll('.fc-item-main')).find((x) => x.dataset.key === k) || btn;
+          focusTreeKey(k);
+          const r = b2.getBoundingClientRect();
+          showTreeCtx(Math.round(r.left + 24), Math.round(r.bottom + 2));
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+          const btns = Array.from(listEl.querySelectorAll('.fc-item-main'));
+          const i = btns.indexOf(btn);
+          if (i < 0) return;
+          e.preventDefault();
+          let j = i;
+          if (e.key === 'ArrowDown') j = Math.min(btns.length - 1, i + 1);
+          else if (e.key === 'ArrowUp') j = Math.max(0, i - 1);
+          else if (e.key === 'Home') j = 0;
+          else j = btns.length - 1;
+          const k = btns[j] && btns[j].dataset.key ? btns[j].dataset.key : '';
+          if (!k) return;
+          state.sel.clear(); state.sel.add(k); state.selAnchor = k;
+          renderSidebar();
+          focusTreeKey(k);
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          const li = btn.closest('.fc-item');
+          const twisty = li && li.querySelector('.fc-twisty[data-action="tree-toggle"]');
+          if (!twisty) return;
+          const open = (twisty.getAttribute('aria-label') || '').indexOf('Collapse') === 0;
+          if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) {
+            e.preventDefault();
+            const k = rowKeyOf(btn);
+            twisty.click();
+            focusTreeKey(k);
+          }
+          return;
+        }
+      });
+    }
+    const sideEl = document.querySelector('.fc-side');
+    if (sideEl) {
+      sideEl.addEventListener('contextmenu', (e) => {
+        if (e.target.closest && e.target.closest('.fc-item')) return;
+        e.preventDefault();
+        openDbMenu(e.clientX, e.clientY);
+      });
+    }
+    const panelEl = $('fc-panel');
+    if (panelEl) {
+      panelEl.addEventListener('contextmenu', (e) => {
+        const row = e.target.closest && e.target.closest('.fc-fold-row[data-key]');
+        if (!row) return;
+        e.preventDefault();
+        selectForCtx(row.dataset.key, e.ctrlKey || e.metaKey);
+        renderSidebar();
+        showTreeCtx(e.clientX, e.clientY);
+      });
+    }
+    window.addEventListener('beforeunload', (e) => {
+      const n = tempEntries().length;
+      if (!n) return;
+      const msg = n + ' temp case file' + (n === 1 ? ' is' : 's are') + ' not in a database. Leave anyway?';
+      e.preventDefault();
+      e.returnValue = msg;
+      return msg;
     });
     document.addEventListener('change', (e) => {
       const t = e.target;
@@ -2193,7 +2775,10 @@
     const tmodal = $('fc-types');
     if (tmodal) tmodal.addEventListener('mousedown', (e) => { if (e.target === tmodal) closeTypes(); });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { const m = $('fc-types'); if (m && !m.hidden) closeTypes(); }
+      if (e.key === 'Escape') {
+        hideTreeCtx();
+        const m = $('fc-types'); if (m && !m.hidden) closeTypes();
+      }
     });
     // drag and drop anywhere in the window
     let dragDepth = 0;

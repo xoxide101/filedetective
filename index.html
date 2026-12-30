@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=38">
+<link rel="stylesheet" href="./app.css?v=39">
 </head>
 <body>
 
@@ -37,14 +37,15 @@
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 38</span>
+    <span class="fc-build" id="fc-build">Build 39</span>
   </div>
 </header>
 
 <div class="fc-libbar" id="fc-libbar" hidden>
   <div class="fc-libbar-text" id="fc-libbar-text"></div>
   <div class="fc-libbar-acts">
-    <button class="btn sm primary" type="button" id="fc-db-add-folder" data-action="db-add-folder" title="Save every file in a folder into the current library database. The folder stays where it is.">Add folder to database…</button>
+    <button class="btn sm" type="button" id="fc-db-menu" data-action="db-menu" title="Show the active database, switch databases, or make a new one. Right-click the case files tree for the same menu.">Databases…</button>
+    <button class="btn sm primary" type="button" id="fc-db-add-folder" data-action="db-add-folder" title="Save every file in a folder into the active database. The folder stays where it is.">Add folder to database…</button>
     <button class="btn sm" type="button" data-action="library">Open library</button>
   </div>
 </div>
@@ -94,8 +95,9 @@
       <input type="search" id="fc-tree-q" placeholder="Search name or path…" aria-label="Search case files" autocomplete="off">
       <select id="fc-tree-type" aria-label="Filter by file type"><option value="">All types</option></select>
     </div>
-    <ul class="fc-list" id="fc-list"></ul>
-    <p class="fc-side-foot">Case files stay in this tab for inspection only. They are not in a database. Nothing is uploaded.</p>
+    <div class="fc-temp-note" id="fc-temp-note" hidden></div>
+    <ul class="fc-list" id="fc-list" role="tree" aria-label="Case files tree"></ul>
+    <p class="fc-side-foot">Temp case files stay in this tab until you put them in a database. Right-click an item to put it in a database. Saved files stay in the library. Nothing is uploaded.</p>
   </aside>
   <section class="fc-main" id="fc-main" aria-label="File report">
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
@@ -333,19 +335,20 @@
   </div>
 </div>
 
+<div class="fc-lib-ctx fc-ctx" id="fc-ctx" role="menu" aria-label="Case files actions" hidden></div>
 <div class="fc-drop" id="fc-drop" hidden><div class="fc-drop-box">Drop files or folders to inspect them</div></div>
 <div class="fc-toast" id="fc-toast" role="status" aria-live="polite"></div>
 
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=38"></script>
-<script src="./js/identify.js?v=38"></script>
-<script src="./js/hash.js?v=38"></script>
-<script src="./js/zip.js?v=38"></script>
-<script src="./js/tables.js?v=38"></script>
-<script src="./js/app.js?v=38"></script>
-<script src="./js/catalog-browser.js?v=38"></script>
-<script src="./js/catalog.js?v=38"></script>
+<script src="./js/types.js?v=39"></script>
+<script src="./js/identify.js?v=39"></script>
+<script src="./js/hash.js?v=39"></script>
+<script src="./js/zip.js?v=39"></script>
+<script src="./js/tables.js?v=39"></script>
+<script src="./js/app.js?v=39"></script>
+<script src="./js/catalog-browser.js?v=39"></script>
+<script src="./js/catalog.js?v=39"></script>
 </body>
 </html>

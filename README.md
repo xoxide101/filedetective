@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 38** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 39** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -575,6 +575,32 @@ Build 38 connects the file detective page to the library database.
   folder…** button is hidden; the primary **Add folder…** button covers both
   cases. The **Name** box is now above **Add folder…**.
 - Files added from either page go into the same current database.
+
+Build 39 makes **Case files** a standard tree with right-click menus for the
+databases and for temporary items.
+
+- Click a row to select it. Ctrl+click (or Cmd+click) adds or removes one row,
+  Shift+click selects a range, and the arrow keys move, expand and collapse.
+  Right-click a row, or press the Menu key or Shift+F10, for its menu. Selected
+  rows have a tinted background.
+- Right-click a folder, a file, or several selected items: **Put in
+  "<database>"** puts them in the active database, and **Put in "<other
+  database>"** puts them in another database without switching the active
+  database. Rows in the folder view have the same menu.
+- **New database and put here…** asks for a name, makes the database, makes
+  it active, and puts the selected items in it.
+- Right-click the empty part of the sidebar, or press **Databases…** in the
+  bar, to see the database in use (marked with a check) and all other
+  databases, switch the active database, make a new database, put all temp
+  items in the active database, or delete the temp items.
+- Loaded case files are **Temp** until you put them in a database. A row shows
+  a yellow **Temp** badge or a green **in "<database>"** badge, and the
+  sidebar note and the bar count the temp items. Saved folders show **In
+  "<database>"** in the folder view.
+- Closing or reloading the tab asks the browser to confirm before it leaves
+  while temp items are not in a database. **Delete temp items…** and **Clear
+  all** ask first while temp items are there.
+- The bar starts with `Active database: "<name>"` and shows the temp count.
 
 ### 2. Inspect it
 
@@ -1450,6 +1476,70 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   …`, bar `2 sources · 4 files · 22 bytes`, API showed both sources ready. No
   page errors.
 
+- Build 39 (case files tree, right-click databases and temp items): preview
+  browser checks, 1280 × 820, browser mode on a static host. Loaded the 8
+  sample files: all rows showed a yellow **Temp** badge, the sidebar note said
+  `8 temp items not in a database. Right-click to put them in a database (in
+  use: "C38 Target").` and the bar said `Active database: "C38 Target" · this
+  browser · 3 sources · 4 files · 19 bytes · Temp items: 8 — right-click a
+  case file to put it in a database.` A synthetic folder `TreeRoot` (a.txt,
+  sub/b.txt, sub/c.txt, sub/deep/d.txt) opened expanded with nested rows.
+  Clicked, Ctrl+clicked and right-clicked two sample rows: the menu said `2
+  selected items`, `Put into database · in use: "C38 Target"`, and listed
+  the other databases. **Put in "C38 Target"** gave toast `Put 2 items in
+  database "C38 Target" (2 files).`, green badges `in "C38 Target"`, temp
+  note down to 6 and bar counts `5 sources · 6 files · 24 KB`. Right-click
+  `sub` → **Put in "C38 Empty3"**: toast `Put 1 item in database "C38
+  Empty3" (3 files).`, badge on `sub` `in "C38 Empty3"`, active database
+  stayed `C38 Target`. Right-click `b.txt` → put in `C38 Target` (1 file) and
+  badge on the file row. Right-click `TreeRoot` → put in `C38 Target` (4
+  files), root badge `in "C38 Target"`, folder view pill `In "C38 Target"`,
+  temp note 8. Right-click on the empty sidebar area and **Databases…**:
+  menu `Databases`, `In use (active)`, `✓ "C38 Target" · this browser`,
+  other databases, `New database…`, `Put temp items in "C38 Target"`,
+  `Delete temp items…`. **New database…** (name `B39 Fresh DB`) gave toast
+  `Created and using database "B39 Fresh DB". It starts empty.`, bar
+  `Active database: "B39 Fresh DB" · this browser · 0 sources · 0 files · 0
+  bytes · Temp items: 8 …`, and the menu then showed `B39 Fresh DB` as
+  active. **Put temp items in "B39 Fresh DB"** gave toast `Put 8 items in
+  database "B39 Fresh DB" (8 files).`, all badges `in "B39 Fresh DB"`,
+  temp note `All case files are in a database. In use: "B39 Fresh DB".`,
+  bar `8 sources · 8 files · 33 KB · No temp items.`, and the beforeunload
+  event was not prevented. Switching the active database from **Databases…**
+  to `C38 Target` gave toast `Using database "C38 Target".`; badges stayed
+  `in "B39 Fresh DB"`. Opening the library showed `B39 Fresh DB` selected in
+  the database list, heading `Add a source to "B39 Fresh DB"`, totals `8
+  sources · 8 files · 32.5 KB`; closing the library put the bar back.
+  **Clear all** with confirm Cancel kept 8 rows; with confirm OK cleared the
+  tree, showed the empty state, kept the bar, hid the temp note, and the
+  beforeunload event was not prevented. **Delete temp items…** with confirm
+  Cancel kept 8 rows; with confirm OK cleared them. **New database and put
+  here…** (name `B39 Combined DB`) gave toast `Created and using database
+  "B39 Combined DB". Items put in it.`, bar `1 source · 1 file · 24 KB`,
+  badge `in "B39 Combined DB"`. Keyboard: a click left focus on the row
+  (key `r|1`), Shift+F10 and the Menu key opened the row menu, Esc closed it
+  and returned focus to the row, ArrowDown selected and focused
+  `garden-notes.txt`. Right-click on a folder view row opened `sub (folder)`
+  and highlighted the folder view row and the tree row; **Open folder** on
+  `sub` showed `sub` in the pane and selected its tree row. The beforeunload
+  event was prevented while temp items existed (the test browser does not
+  show the real leave-page dialog). No page errors. Screenshots viewed:
+  `shots/filecraft-54-build39-tree-ctx-menu-1280.png`,
+  `shots/filecraft-56-build39-tree-saved-badges-1280.png`,
+  `shots/filecraft-57-build39-db-menu-1280.png`,
+  `shots/filecraft-59-build39-all-saved-1280.png`,
+  `shots/filecraft-60-build39-folder-view-selected-1280.png`.
+- Build 39 (Local server mode): local Node server (`--port 3000 --data` to a
+  temporary folder) through the preview host. Bar showed `Active database:
+  "Default" · local server · 0 sources · 0 files · 0 bytes · No temp items.`;
+  **Databases…** showed `✓ "Default" · local server` and `New database…`;
+  created `B39 Server DB` (toast `Created and using database "B39 Server
+  DB". It starts empty.`, bar named it with 0 sources). Loaded the 8 sample
+  files, right-clicked `holiday-photo.png` (`Put into database · in use:
+  "B39 Server DB"`, `Put in "B39 Server DB" (active)`) and put it in: toast
+  `Put 1 item in database "B39 Server DB" (1 file).`, badge `in "B39 Server
+  DB"`, bar `1 source · 1 file · 24 KB · Temp items: 7 …`. No page errors.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1466,7 +1556,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet
