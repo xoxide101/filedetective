@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 26;
+  const BUILD = 27;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],

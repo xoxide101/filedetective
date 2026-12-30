@@ -43,8 +43,13 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => t.classList.remove('on'), 2600);
   }
+  function dbSlug() { return L.db || 'default'; }
+  function withDb(path, db) {
+    const sep = path.indexOf('?') >= 0 ? '&' : '?';
+    return path + sep + 'db=' + encodeURIComponent(db || dbSlug());
+  }
   async function api(path, opts) {
-    const res = await fetch(path, opts || {});
+    const res = await fetch(withDb(path), opts || {});
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text || res.statusText }; }
@@ -59,7 +64,9 @@
     rows: [], total: 0, tookMs: 0, searchFts: false,
     loading: false, loadToken: 0, pollTimer: 0, activeWasBusy: false, needLoad: false,
     uploading: false, upload: null, storage: null, textFile: null, textUrl: null, autoName: '',
+    db: 'default', dbs: [], dbBusy: false,
   };
+  try { const savedDb = window.localStorage && localStorage.getItem('fc-lib-db'); if (savedDb) L.db = savedDb; } catch (e) { /* browser memory off */ }
 
   function activeLib() { return L.libs.find((l) => l.id === L.activeId) || null; }
 
@@ -194,8 +201,9 @@
   function updateExportLinks() {
     const base = L.activeId > 0 ? '/api/libraries/' + L.activeId + '/export' : '/api/export';
     const j = $('fc-lib-export'), c = $('fc-lib-export-csv');
-    if (j) j.href = base + '?format=jsonl';
-    if (c) c.href = base + '?format=csv';
+    const dbQ = 'db=' + encodeURIComponent(dbSlug());
+    if (j) j.href = base + '?format=jsonl&' + dbQ;
+    if (c) c.href = base + '?format=csv&' + dbQ;
   }
   function renderSourceBar() {
     const bar = $('fc-lib-srcbar');
@@ -476,7 +484,7 @@
     try {
       toast('Opening in FileCraft…');
       const meta = await api('/api/files/' + id);
-      const res = await fetch('/api/files/' + id + '/raw');
+      const res = await fetch(withDb('/api/files/' + id + '/raw'));
       if (!res.ok) throw new Error('The file is no longer on disk. Scan the source again.');
       const buf = await res.arrayBuffer();
       window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes: new Uint8Array(buf), type: meta.mime, lastModified: meta.mtimeMs } }));
@@ -671,7 +679,7 @@
           if (i >= entries.files.length) return;
           const ent = entries.files[i];
           try {
-            const res = await fetch('/api/libraries/' + lib.id + '/files?path=' + encodeURIComponent(ent.rel), {
+            const res = await fetch(withDb('/api/libraries/' + lib.id + '/files?path=' + encodeURIComponent(ent.rel)), {
               method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'x-fc-mtime': String(ent.file.lastModified || Date.now()) }, body: ent.file,
             });
             if (!res.ok) {
@@ -722,18 +730,123 @@
     $('fc-lib-export').hidden = !on;
     $('fc-lib-export-csv').hidden = !on;
   }
+  function dbInfo(slug) { return L.dbs.find((d) => d.slug === slug) || null; }
+  function rememberDb(slug) {
+    L.db = slug || 'default';
+    try { if (window.localStorage) localStorage.setItem('fc-lib-db', L.db); } catch (e) { /* browser memory off */ }
+  }
+  function renderDatabases() {
+    const sel = $('fc-lib-db');
+    if (sel) {
+      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + '</option>').join('');
+      sel.value = dbInfo(L.db) ? L.db : 'default';
+    }
+    const rm = document.querySelector('[data-action="lib-db-remove"]');
+    if (rm) rm.disabled = L.db === 'default';
+    const hint = $('fc-lib-db-hint');
+    const cur = dbInfo(L.db);
+    if (hint) hint.textContent = cur ? ('Using "' + cur.name + '". This browser keeps using it until you change or remove it. Database file: ' + cur.path) : '';
+  }
+  async function loadDatabases() {
+    const data = await api('/api/databases');
+    L.dbs = data.databases || [];
+    if (!dbInfo(L.db)) rememberDb('default');
+    renderDatabases();
+  }
+  async function refreshAfterDbChange() {
+    L.health = await api('/api/health');
+    L.booted = true;
+    $('fc-lib-offline').hidden = true;
+    $('fc-lib-wrap').hidden = false;
+    showExports(true);
+    renderHealth(); setupKindFilter();
+    L.libs = []; L.activeId = null; L.path = ''; L.crumbs = [];
+    closeText();
+    await refreshLibraries();
+  }
+  function dbSwitchBlocked() {
+    if (L.uploading) return 'Wait for the folder copy to finish before you change the database.';
+    if (L.libs.some(isBusy)) return 'Wait for the scan or OCR job to finish before you change the database.';
+    return '';
+  }
+  async function switchDatabase(slug) {
+    if (L.dbBusy || !slug || slug === L.db) { renderDatabases(); return; }
+    const blocked = dbSwitchBlocked();
+    if (blocked) { toast(blocked); renderDatabases(); return; }
+    const old = L.db;
+    L.dbBusy = true;
+    rememberDb(slug);
+    try {
+      await refreshAfterDbChange();
+      await loadDatabases();
+      toast('Using database "' + ((dbInfo(slug) || {}).name || slug) + '".');
+    } catch (e) {
+      rememberDb(old);
+      try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
+      toast('Could not change database: ' + (e.message || e));
+    } finally { L.dbBusy = false; }
+  }
+  async function createDatabase() {
+    const inp = $('fc-lib-db-name');
+    const err = $('fc-lib-db-err');
+    const name = inp ? inp.value.trim() : '';
+    if (err) err.textContent = '';
+    if (!name) { if (err) err.textContent = 'Type a name for the new database.'; if (inp) inp.focus(); return; }
+    if (L.dbBusy) return;
+    const blocked = dbSwitchBlocked();
+    if (blocked) { if (err) err.textContent = blocked; return; }
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      rememberDb(out.database.slug);
+      if (inp) inp.value = '';
+      await refreshAfterDbChange();
+      await loadDatabases();
+      toast('Saved and using database "' + out.database.name + '".');
+    } catch (e) {
+      if (err) err.textContent = e.message || String(e);
+      toast('Could not make database: ' + (e.message || e));
+    } finally { L.dbBusy = false; }
+  }
+  async function removeDatabase() {
+    const err = $('fc-lib-db-err');
+    if (err) err.textContent = '';
+    const cur = dbInfo(L.db);
+    if (!cur || cur.slug === 'default') { if (err) err.textContent = 'The default database cannot be removed.'; return; }
+    if (L.dbBusy) return;
+    const blocked = dbSwitchBlocked();
+    if (blocked) { if (err) err.textContent = blocked; return; }
+    if (!window.confirm('Remove database "' + cur.name + '" and all its sources? Copied dropped folders in it are deleted. Files scanned on disk stay.')) return;
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/databases/' + encodeURIComponent(cur.slug), { method: 'DELETE' });
+      rememberDb(out.current.slug);
+      await refreshAfterDbChange();
+      await loadDatabases();
+      toast('Removed database "' + cur.name + '". Now using "' + out.current.name + '".');
+    } catch (e) {
+      if (err) err.textContent = e.message || String(e);
+      toast('Could not remove database: ' + (e.message || e));
+    } finally { L.dbBusy = false; }
+  }
   async function openLibrary() {
     L.open = true;
     if (L.booting) return;
-    if (L.booted && L.health) { try { await refreshLibraries(); } catch (e) { /* ignore */ } return; }
+    if (L.booted && L.health) { try { await loadDatabases(); await refreshLibraries(); } catch (e) { /* ignore */ } return; }
     L.booting = true;
     try {
-      const h = await api('/api/health');
+      let h;
+      try { h = await api('/api/health'); }
+      catch (e) {
+        if (L.db !== 'default') { rememberDb('default'); h = await api('/api/health'); }
+        else throw e;
+      }
       L.health = h;
       L.booted = true;
       $('fc-lib-offline').hidden = true;
       $('fc-lib-wrap').hidden = false;
       showExports(true);
+      await loadDatabases();
       renderHealth(); setupKindFilter();
       await refreshLibraries();
     } catch (e) {
@@ -782,11 +895,17 @@
     if (a === 'lib-remove') { removeActive(); return; }
     if (a === 'lib-retry') { loadActive(); return; }
     if (a === 'lib-close') { closeLibrary(); return; }
+    if (a === 'lib-db-new') { createDatabase(); return; }
+    if (a === 'lib-db-remove') { removeDatabase(); return; }
   }
 
   function initCatalog() {
     document.addEventListener('click', onActionClick);
     window.addEventListener('fc-library-open', openLibrary);
+    const dbSel = $('fc-lib-db');
+    if (dbSel) dbSel.addEventListener('change', () => switchDatabase(dbSel.value));
+    const dbName = $('fc-lib-db-name');
+    if (dbName) dbName.addEventListener('input', () => { const err = $('fc-lib-db-err'); if (err) err.textContent = ''; });
 
     const scanBtn = $('fc-lib-scan');
     if (scanBtn) scanBtn.addEventListener('click', addScanSource);

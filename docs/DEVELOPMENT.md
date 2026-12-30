@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 26** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 27** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -378,6 +378,17 @@ and **Location** shows the folder path. Browsers do not give the real disk
 path (for example `C:\Users\...`); **Full path** is the full path from the
 opened folder or dropped folder root. For one file opened on its own, it is
 only the file name. 682 extensions are listed and 610 are supported.
+
+Build 27 adds named databases to the **File library**. The File library page
+has a **Database** menu, a **New database** name box with **Save and use**,
+and **Remove current**. Each named database has its own SQLite file and its
+own copied dropped folders: Default uses `<data>/catalog.db`, and a named
+database uses `<data>/databases/<slug>/catalog.db`. The browser remembers the
+selected database name and keeps using it until you change or remove it. If
+that name is gone, the page falls back to Default. The Default database
+cannot be removed. You cannot change or remove the current database while a
+scan, OCR job or folder copy runs. 682 extensions are listed and 610 are
+supported.
 
 ### 2. Inspect it
 
@@ -967,6 +978,24 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-38-build26-epub-images-1280.png`,
   `shots/filecraft-38-build26-path-overview-1280.png` and
   `shots/filecraft-38-build26-pdf-path-1280.png` (viewed).
+
+- Build 27 (named File library databases): server API checks and browser
+  checks on the local server (`/tmp/fc-db-live-data`). API: created
+  `OneDrive Work` (`onedrive-work`) and `Rare Folder` (`rare-folder`), scanned
+  separate folders into each, saw separate library lists, blocked a duplicate
+  name (409), removed `Rare Folder` (switched to `onedrive-work`, directory
+  deleted), refused to remove `default` (400), and reopened the server with
+  `onedrive-work` data still present. Browser: created `OneDrive Work` from
+  the name box, added source `Docs A`, reloaded and saw the same database and
+  source; created `Rare Folder` (empty), added `Rare B`, switched back and
+  saw only `Docs A`; removed `Rare Folder` and the page switched to Default;
+  export links carried `db=onedrive-work`; Open on `alpha.txt` opened it in
+  FileCraft. A missing saved name (`gone-db`) fell back to Default. At
+  600 × 900 no sideways scroll (document width 585). Screenshots
+  `shots/filecraft-39-build27-db-created-1280.png`,
+  `shots/filecraft-39-build27-db-removed-1280.png`,
+  `shots/filecraft-39-build27-db-open-file-1280.png` and
+  `shots/filecraft-39-build27-db-600.png` viewed.
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other

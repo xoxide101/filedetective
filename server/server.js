@@ -114,7 +114,15 @@ async function startServer(opts = {}) {
   const appRoot = path.resolve(opts.appRoot || path.resolve(__dirname, '..'));
   const dataDir = path.resolve(opts.dataDir || process.env.FILECRAFT_DATA_DIR || defaultDataDir());
   fs.mkdirSync(dataDir, { recursive: true });
-  const store = new CatalogStore({ dataDir });
+  let store = new CatalogStore({ dataDir });
+  let currentDb = { slug: 'default', name: 'Default', dir: dataDir };
+  const dbsRoot = path.join(dataDir, 'databases');
+  const dbRegistryPath = path.join(dataDir, 'databases.json');
+  let dbRegistry = {};
+  try {
+    const rawDb = JSON.parse(fs.readFileSync(dbRegistryPath, 'utf8'));
+    if (rawDb && typeof rawDb === 'object' && !Array.isArray(rawDb)) dbRegistry = rawDb;
+  } catch (e) { /* no named databases yet */ }
   const ocr = opts.ocrEngine || await createOcrEngine({ dataDir, appRoot });
   const host = opts.host || '127.0.0.1';
   const port = opts.port == null ? DEFAULT_PORT : Number(opts.port);
@@ -122,6 +130,45 @@ async function startServer(opts = {}) {
   let active = null;
   const jobs = new Map();
   const queue = [];
+
+  const dbSlugRe = /^[a-z0-9][a-z0-9-]{0,39}$/;
+  const dbDirFor = (slug) => slug === 'default' ? dataDir : path.join(dbsRoot, slug);
+  function saveDbRegistry() {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(dbRegistryPath, JSON.stringify(dbRegistry, null, 2));
+  }
+  function listDatabases() {
+    const out = [{ slug: 'default', name: 'Default', path: path.join(dataDir, 'catalog.db') }];
+    const seen = new Set(['default']);
+    for (const slug of Object.keys(dbRegistry)) {
+      if (!dbSlugRe.test(slug) || seen.has(slug)) continue;
+      const dir = dbDirFor(slug);
+      if (!fs.existsSync(path.join(dir, 'catalog.db'))) continue;
+      const info = dbRegistry[slug] || {};
+      out.push({ slug, name: info.name ? String(info.name) : slug, path: path.join(dir, 'catalog.db') });
+      seen.add(slug);
+    }
+    return out;
+  }
+  const dbIsBusy = () => Boolean(active || jobs.size || queue.length);
+  function selectDb(slug) {
+    const s = String(slug || 'default');
+    if (!dbSlugRe.test(s)) throw httpError(400, 'Bad database name.');
+    if (s === currentDb.slug) return currentDb;
+    let info = null;
+    if (s !== 'default') {
+      info = listDatabases().find((d) => d.slug === s) || null;
+      if (!info) throw httpError(404, 'Database not found: ' + s);
+    }
+    if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you change the database.');
+    const dir = dbDirFor(s);
+    const next = new CatalogStore({ dataDir: dir });
+    const old = store;
+    store = next;
+    currentDb = { slug: s, name: s === 'default' ? 'Default' : (info && info.name) || s, dir };
+    try { old.close(); } catch (e) { /* ignore */ }
+    return currentDb;
+  }
 
   const withJob = (lib) => lib ? Object.assign({}, lib, { job: jobs.get(lib.id) || null }) : null;
   const requireLib = (id) => {
@@ -218,10 +265,69 @@ async function startServer(opts = {}) {
     const method = req.method || 'GET';
     const p = u.pathname;
 
+    if (p === '/api/databases') {
+      if (method === 'GET') {
+        return sendJson(res, 200, { current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases() });
+      }
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const name = String(body.name == null ? '' : body.name).trim();
+        if (!name) throw httpError(400, 'Type a name for the database.');
+        if (name.length > 60) throw httpError(400, 'Keep the database name to 60 characters or less.');
+        const dup = listDatabases().find((d) => d.name.toLowerCase() === name.toLowerCase());
+        if (dup) throw httpError(409, 'A database named "' + dup.name + '" already exists. Pick it from the list.');
+        if (dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you change the database.');
+        let base = slugify(name).slice(0, 32);
+        if (!base || base === 'source') base = 'db';
+        if (base === 'default') base = 'default-2';
+        let slug = base;
+        for (let i = 2; i < 10000 && (dbRegistry[slug] || fs.existsSync(path.join(dbsRoot, slug))); i++) slug = base + '-' + i;
+        const dir = dbDirFor(slug);
+        fs.mkdirSync(dir, { recursive: true });
+        const tmp = new CatalogStore({ dataDir: dir });
+        tmp.close();
+        dbRegistry[slug] = { name, createdAt: Date.now() };
+        saveDbRegistry();
+        selectDb(slug);
+        return sendJson(res, 201, { database: { slug, name, path: path.join(dir, 'catalog.db') }, current: { slug, name }, databases: listDatabases() });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+
+    const dbm = /^\/api\/databases\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
+    if (dbm) {
+      const slug = dbm[1];
+      if (method === 'DELETE') {
+        if (slug === 'default') throw httpError(400, 'The default database cannot be removed.');
+        const info = listDatabases().find((d) => d.slug === slug);
+        if (!info) throw httpError(404, 'Database not found.');
+        if (currentDb.slug === slug && dbIsBusy()) throw httpError(409, 'Wait for the current scan or OCR job to finish before you remove this database.');
+        let switched = false;
+        if (currentDb.slug === slug) {
+          const next = new CatalogStore({ dataDir });
+          const old = store;
+          store = next;
+          currentDb = { slug: 'default', name: 'Default', dir: dataDir };
+          try { old.close(); } catch (e) { /* ignore */ }
+          switched = true;
+        }
+        delete dbRegistry[slug];
+        saveDbRegistry();
+        await fsp.rm(path.join(dbsRoot, slug), { recursive: true, force: true });
+        return sendJson(res, 200, { ok: true, removed: info.name, current: { slug: currentDb.slug, name: currentDb.name }, databases: listDatabases(), switched });
+      }
+      throw httpError(405, 'Method not allowed.');
+    }
+
+    const dbParam = u.searchParams.get('db');
+    if (dbParam) selectDb(dbParam);
+
     if (p === '/api/health' && method === 'GET') {
       const st = ocr.status();
       return sendJson(res, 200, {
         ok: true, app: 'filecraft', build: BUILD, dataDir,
+        database: { slug: currentDb.slug, name: currentDb.name, path: store.dbPath },
+        databases: listDatabases(),
         backend: { engine: 'sqlite', label: 'SQLite + FTS5', sqlite: store.version(), path: store.dbPath, schema: 1 },
         ocr: st,
         text: { plain: true, documents: true, pdf: true },
@@ -242,7 +348,7 @@ async function startServer(opts = {}) {
         if (upload) {
           const kind = KINDS.has(body.kind) && body.kind !== 'folder' ? body.kind : 'drop';
           const slug = uniqueSlug(store, name);
-          const rootPath = path.join(dataDir, 'libraries', slug, 'files');
+          const rootPath = path.join(currentDb.dir, 'libraries', slug, 'files');
           fs.mkdirSync(rootPath, { recursive: true });
           const lib = store.createLibrary({ name, slug, kind, source: 'upload', rootPath, ocr: wantOcr, status: 'new' });
           return sendJson(res, 201, { library: withJob(lib) });
@@ -323,7 +429,7 @@ async function startServer(opts = {}) {
           assertIdle(id);
           const removed = store.deleteLibrary(id);
           if (removed && removed.source === 'upload') {
-            try { await fsp.rm(path.join(dataDir, 'libraries', removed.slug), { recursive: true, force: true }); } catch (e) { /* ignore */ }
+            try { await fsp.rm(path.join(currentDb.dir, 'libraries', removed.slug), { recursive: true, force: true }); } catch (e) { /* ignore */ }
           }
           return sendJson(res, 200, { ok: true, removed: lib.name, keptFiles: lib.source !== 'upload' });
         }
