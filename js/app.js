@@ -8,7 +8,7 @@
   const Zip = window.FileCraftZip;
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
-  const BUILD = 23;
+  const BUILD = 24;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -300,6 +300,47 @@
     if (dirs) bits.push(dirs + ' folder' + (dirs === 1 ? '' : 's'));
     if (files) bits.push(files + ' file' + (files === 1 ? '' : 's'));
     return 'Folder · ' + bits.join(' · ');
+  }
+  /* Build a folder entry tree from a folder picker file list (webkitRelativePath). */
+  function folderEntryFromFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return null;
+    const firstParts = String(files[0].webkitRelativePath || '').split('/').filter(Boolean);
+    const rootName = firstParts.length > 1 ? firstParts[0] : 'Folder';
+    const root = { name: rootName, isDirectory: true, isFile: false, children: new Map() };
+    const ensureDir = (dir, name) => {
+      if (!dir.children.has(name)) dir.children.set(name, { name, isDirectory: true, isFile: false, children: new Map() });
+      return dir.children.get(name);
+    };
+    for (const f of files) {
+      const rel = String(f.webkitRelativePath || (rootName + '/' + f.name));
+      const parts = rel.split('/').filter(Boolean);
+      if (parts.length && parts[0] === rootName) parts.shift();
+      if (!parts.length) continue;
+      let dir = root;
+      for (let i = 0; i < parts.length - 1; i++) dir = ensureDir(dir, parts[i]);
+      const leafName = parts[parts.length - 1];
+      dir.children.set(leafName, { name: leafName, isDirectory: false, isFile: true, dir, fileData: f });
+    }
+    const wrap = (d, fullPath) => {
+      d.fullPath = fullPath;
+      if (!d.isDirectory) {
+        const data = d.fileData;
+        delete d.fileData;
+        d.file = (ok) => { setTimeout(() => ok(data), 0); };
+        return;
+      }
+      d.createReader = () => {
+        let done = false;
+        const list = Array.from(d.children.values()).sort((a, b) =>
+          (a.isDirectory === b.isDirectory ? 0 : a.isDirectory ? -1 : 1) ||
+          String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' }));
+        return { readEntries(ok) { setTimeout(() => { if (done) ok([]); else { done = true; ok(list); } }, 0); } };
+      };
+      for (const ch of d.children.values()) wrap(ch, fullPath + '/' + ch.name);
+    };
+    wrap(root, '/' + rootName);
+    return root;
   }
   async function addDroppedRoots(roots) {
     const items = [];
@@ -1790,6 +1831,7 @@
       return;
     }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
+    if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') {
@@ -1894,6 +1936,14 @@
     $('fc-file').addEventListener('change', (e) => {
       const files = e.target.files;
       if (files && files.length) addFiles(files);
+      e.target.value = '';
+    });
+    $('fc-folder').addEventListener('change', (e) => {
+      const files = e.target.files;
+      if (files && files.length) {
+        const root = folderEntryFromFiles(files);
+        if (root) addDroppedRoots([root]);
+      }
       e.target.value = '';
     });
     document.addEventListener('click', (e) => {

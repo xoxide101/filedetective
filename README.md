@@ -169,6 +169,9 @@ list inside the app.
   below the preview. A made ZIP named `watercolor-set.brush` showed its PNG
   preview centred with the data below; a made EPUB opened in the reader. No
   sideways scroll at 600 × 900.
+- Build 24: separate Open file and Open folder buttons in the top bar, start
+  card and file tabs. Open folder uses the browser folder picker and adds the
+  folder to the Case files tree; pressing a file in it opens the file.
 - Not checked: other browsers than Chromium; very large files (over a few
   hundred MB); ZIP entries larger than 200 MB; encrypted ZIP and Office files; real files from every app or
   camera listed in the catalog. The test files are made by

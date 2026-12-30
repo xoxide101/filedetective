@@ -13,7 +13,7 @@ computer. An optional **File library** runs on a small local Node server to
 catalog, OCR and search folders on the same computer (see
 [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 23** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 24** · 46 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -353,6 +353,14 @@ preview, thumb, thumbnail, cover or brush is used first), with the file data
 below it and the entry list after it. Archive types FileCraft cannot unpack
 (RAR, 7z) show their type and file data. 682 extensions are listed and 610
 are supported.
+
+Build 24 adds separate **Open file** and **Open folder** choices. The top bar,
+the start card and the file tabs each have both buttons. **Open folder** uses
+the browser folder picker and adds the selected folder to the **Case files**
+tree. The folder opens in the report, its subfolders and files expand in the
+tree, and pressing a file opens it like a file from a dropped folder. The
+folder stays in the browser; nothing is uploaded. 682 extensions are listed
+and 610 are supported.
 
 ### 2. Inspect it
 
@@ -906,6 +914,18 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `shots/filecraft-35-build23-brush-1280.png` (all viewed) and
   `shots/filecraft-35-build23-pdf-600.png`,
   `shots/filecraft-35-build23-image-600.png`.
+
+- Build 24 (Open file and Open folder): the top bar, start card and file tabs
+  showed Open file and Open folder buttons. Pressing Open folder opened the
+  hidden folder input (`webkitdirectory`). A folder-picker FileList for
+  `ansel` with `2026/notes.txt`, `Contacts/ada.vcf` and `root.txt` made one
+  root `ansel` folder in Case files, opened it in the report, expanded `2026`
+  with its twisty, and pressing `notes.txt` opened it on Preview with the
+  footer `ansel/2026/notes.txt` and location `ansel/2026`. At 600 × 900 no
+  sideways scroll on the start card or after loading sample files.
+  Screenshots `shots/filecraft-36-build24-folder-picker-1280.png`,
+  `shots/filecraft-36-build24-open-file-preview-1280.png` and
+  `shots/filecraft-36-build24-empty-600.png` (viewed).
 
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
