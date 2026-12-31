@@ -573,6 +573,22 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-found-check small { display: block; color: var(--dim); font-size: 11.5px; font-weight: 400; margin-top: 1px; line-height: 1.4; }
 .fc-lib-found-check input:disabled + span { opacity: .55; }
 .fc-lib-foundbox .fc-clean-err { padding: 0 18px; }
+.fc-lib-usebox { width: min(640px, 100%); }
+.fc-lib-usebody { padding: 4px 18px 0; overflow: auto; max-height: 62vh; }
+.fc-lib-use-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; margin: 6px 0 2px; font-size: 13px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+.fc-lib-use-opt input { margin: 0; }
+.fc-lib-use-opt small { color: var(--dim); font-weight: 400; font-size: 11.5px; flex-basis: 100%; padding-left: 22px; }
+.fc-lib-uselist { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.fc-lib-userow { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; background: #fffdf7; }
+.fc-lib-userow.on { border-color: var(--amber); background: #fdf6e6; }
+.fc-lib-usemain { min-width: 0; }
+.fc-lib-usemain b { font-size: 13.5px; }
+.fc-lib-usemain small { display: block; color: var(--dim); font-size: 11.5px; margin-top: 2px; }
+.fc-lib-useacts { display: flex; gap: 6px; flex: none; }
+.fc-lib-usetag { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: #efe6d4; color: #6b5a3a; margin-left: 4px; vertical-align: 1px; }
+.fc-lib-usetag.on { background: #f6e2b8; color: #6b4a12; }
+.fc-lib-usebody .fc-lib-hint { margin: 4px 0 2px; }
+.fc-lib-usebox .fc-clean-err { padding: 0 18px; }
 .fc-ctx { z-index: 95; }
 .fc-ctx-note { font-size: 11.5px; color: var(--dim); padding: 4px 7px; line-height: 1.35; }
 .fc-item.sel { background: #f3e6ca; }

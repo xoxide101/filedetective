@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 54** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 55** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -418,6 +418,16 @@ database that is not the default. Use **Local server** in the Storage row
 when the Node server runs on the same address; switching modes keeps each
 side separate. Browser storage is IndexedDB, not MySQL.
 
+**Use…** (next to the Database list) lists every database with its source and
+file counts and size. Each other database has **Make primary** (make it the
+primary / Master DB without switching) and **Use** (switch to it and show its
+files). A checkbox **Make the database primary (Master DB)** (checked by
+default) gives **Use** the extra step of making the chosen database primary; if
+it is cleared, **Use** only switches. A database that is in use but not primary
+shows **Make primary** on its row. The database in use opens again after a page
+refresh, and it becomes primary at once when you use it (unless the box is
+cleared).
+
 **Link folder…** links a folder on disk and writes a database file inside it:
 `FileCraft-<database>-<Browser-TAG>.filedb.json`. The file holds the folder
 index for that browser database, including the size of every file and the
@@ -806,6 +816,23 @@ Build 53 makes every folder loadable in browser mode.
   (`AbortError`) does nothing.
 - Sources added with **Add folder…** or **Add files…** show `In this browser · files kept
   in browser storage` in the source bar.
+
+Build 55 makes the database in use stay after a refresh, and adds **Use…**.
+- The File library **DATABASES** row has a new **Use…** button. It opens the **Use database**
+  dialog: every database is listed with its source count, file count and size, with
+  `primary` (the Master DB) and `in use` tags. Each other database has **Make primary**
+  (make it primary without switching) and **Use** (switch to it and open its files in the
+  folder tree). The database in use but not primary shows **Make primary** on its row.
+- The dialog has a checkbox **Make the database primary (Master DB)** (checked by default).
+  With it, **Use** also makes the chosen database primary; clear it to switch without
+  changing the primary database. **Cancel**, Esc or a click outside closes the dialog.
+- Using, creating or switching to a database in browser mode now makes it the primary
+  (Master) database at once, and the database in use is saved as the database that opens
+  after a page refresh (it still becomes primary when the page closes). A refresh no longer
+  falls back to an older Master DB when the page-close event does not run.
+- The **Use this database** dialog for a folder database file has the same checkbox
+  **Make "<database>" the primary (Master) database** (checked by default) on its options
+  step, so the loaded source is still there after a refresh.
 
 Build 54 finds folder databases and stores folder sizes.
 - **Add folder…** and **Link folder…** look in the root of the chosen folder for a FileCraft
@@ -2153,6 +2180,26 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   the toast `Opened notes.txt in FileCraft`. Screenshot viewed:
   `shots/filecraft-101-build53-add-folder-all-files-1280.png`.
 
+- Build 55 (Use database dialog with Make primary, refresh keeps the database in use):
+  `npm test` 94 pass (no new unit tests); `check-types` 682 / 610 / 72 / 0. Preview browser,
+  static host: **Use…** opened the dialog with `In use: b54-repro · primary (Master DB):
+  b54-repro` and rows with counts, tags, **Make primary** and **Use**; **Use** on B51
+  FilesTest with the primary box cleared switched to it (`sel` b51-filestest, saved active
+  b51-filestest, primary stayed b54-repro, toast `Using database "B51 FilesTest". Its files
+  are in the file tree.`); after a page reload the library opened B51 FilesTest; **Use** on
+  B51 Empty with the box checked gave toast `Using database "B51 Empty". Its files are in
+  the file tree. It is now the primary (Master) database.`, primary b51-empty, and a reload
+  opened B51 Empty with its 5 files · 124 B. **Make primary** on Temp kept the current
+  database and made Temp primary (`"Temp — this browser (Chrome-LUXU)" is now the primary
+  (Master) database.`). With B51 FilesTest in use but not primary, its row button said
+  **Make primary** and made it primary. The folder-database dialog showed the box `Make "B51
+  FilesTest" the primary (Master) database` (checked); **Use database** loaded `FoundFolder`
+  (2 files · 15 B) and a reload opened B51 FilesTest with `FoundFolder`. Test database and
+  source removed after the checks. Screenshots viewed:
+  `shots/filecraft-105-build55-use-dialog-1280.png`,
+  `shots/filecraft-106-build55-found-primary-1280.png`. Not checked (Build 55): other
+  browsers (Firefox/Safari), a full browser restart, a browser where site storage is off or
+  cleared on close, Local server mode **Use…** dialog, and the user's own browser data.
 - Build 54 (database found in a folder root, add new files, refresh scan, folder sizes):
   `npm test` 94 pass (no new unit tests). Preview browser, static host, made database file
   `FileCraft-testfolder-Chrome-TEST.filedb.json` in the root of made folder files on the

@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=54">
+<link rel="stylesheet" href="./app.css?v=55">
 </head>
 <body>
 
@@ -40,7 +40,7 @@
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 54</span>
+    <span class="fc-build" id="fc-build">Build 55</span>
   </div>
 </header>
 
@@ -156,6 +156,7 @@
       </div>
       <div class="fc-lib-dbs-row">
         <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
+        <button class="btn sm" type="button" data-action="lib-db-use-open" title="Pick a database to use and choose if it becomes the primary (Master) database.">Use…</button>
         <button class="btn sm" type="button" data-action="lib-db-rename">Rename current</button>
         <label>New database <input id="fc-lib-db-name" type="text" maxlength="60" placeholder="New database name" autocomplete="off"></label>
         <button class="btn sm" type="button" data-action="lib-db-new" title="Makes a new empty database and switches to it. Loaded files stay in the database you added them to. Use Save now to save the current database.">Create and use</button>
@@ -351,6 +352,27 @@
   </div>
 </div>
 
+<div class="fc-modal" id="fc-lib-usemodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-use-title">
+  <div class="fc-modal-box fc-lib-usebox">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-lib-use-title">Use database</h2>
+        <p id="fc-lib-use-sub"></p>
+      </div>
+      <button class="btn sm" type="button" data-action="lib-use-close">Cancel</button>
+    </div>
+    <div class="fc-lib-usebody">
+      <label class="fc-lib-use-opt"><input type="checkbox" id="fc-lib-use-primary" checked> Make the database primary (Master DB) <small>Use makes the chosen database primary (Master DB) unless you clear this box. A used database opens again after a page refresh.</small></label>
+      <div class="fc-lib-uselist" id="fc-lib-uselist"></div>
+      <p class="fc-lib-hint">Use switches to a database and opens its files in the folder tree. Every database stays saved in this browser.</p>
+    </div>
+    <p class="fc-clean-err" id="fc-lib-use-err" role="alert"></p>
+    <div class="fc-lib-cleanacts">
+      <button class="btn sm" type="button" data-action="lib-use-close">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div class="fc-modal" id="fc-lib-foundmodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-lib-found-title">
   <div class="fc-modal-box fc-lib-foundbox">
     <div class="fc-modal-head">
@@ -448,17 +470,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=54"></script>
-<script src="./js/identify.js?v=54"></script>
-<script src="./js/hash.js?v=54"></script>
-<script src="./js/zip-legacy.js?v=54"></script>
-<script src="./js/zip.js?v=54"></script>
-<script src="./js/names-han.js?v=54"></script>
-<script src="./js/names.js?v=54"></script>
-<script src="./js/ai.js?v=54"></script>
-<script src="./js/tables.js?v=54"></script>
-<script src="./js/app.js?v=54"></script>
-<script src="./js/catalog-browser.js?v=54"></script>
-<script src="./js/catalog.js?v=54"></script>
+<script src="./js/types.js?v=55"></script>
+<script src="./js/identify.js?v=55"></script>
+<script src="./js/hash.js?v=55"></script>
+<script src="./js/zip-legacy.js?v=55"></script>
+<script src="./js/zip.js?v=55"></script>
+<script src="./js/names-han.js?v=55"></script>
+<script src="./js/names.js?v=55"></script>
+<script src="./js/ai.js?v=55"></script>
+<script src="./js/tables.js?v=55"></script>
+<script src="./js/app.js?v=55"></script>
+<script src="./js/catalog-browser.js?v=55"></script>
+<script src="./js/catalog.js?v=55"></script>
 </body>
 </html>

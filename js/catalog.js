@@ -83,8 +83,8 @@
     L.storeMode = savedMode === 'server' ? 'server' : 'browser';
     const savedDb = window.localStorage && localStorage.getItem(modeDbKey());
     L.db = savedDb || (L.storeMode === 'browser' ? '' : 'default');
-    /* Browser open: the Master DB becomes the active database. */
-    if (L.storeMode === 'browser' && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
+    /* Browser open: the database in use last time (saved), else the Master DB. */
+    if (L.storeMode === 'browser' && !L.db && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
       const master = window.FileCraftBrowser.defaultSlug();
       if (master) L.db = master;
     }
@@ -2882,23 +2882,32 @@
       return { slug: out.database.slug, name: out.database.name, note: dbNoteText() };
     } finally { L.dbBusy = false; }
   }
-  async function switchDatabaseBySlug(slug) {
+  async function switchDatabaseBySlug(slug, opts) {
+    const makePrimary = !(opts && opts.makePrimary === false);
     if (!slug) throw new Error('Pick a database.');
     if (L.dbBusy) throw new Error('Wait for the current database action to finish.');
-    if (slug === (L.db || '')) return { slug, name: dbNameForSlug(slug, slug) };
+    if (slug === (L.db || '')) {
+      if (L.storeMode === 'browser' && makePrimary && window.FileCraftBrowser && L.dbs.some((d) => d.slug === slug && !d.isDefault)) {
+        await window.FileCraftBrowser.setDefault(slug);
+        await loadDatabases();
+      }
+      return { slug, name: dbNameForSlug(slug, slug) };
+    }
     if (L.booted && L.bootedMode === L.storeMode) {
       const blocked = dbSwitchBlocked();
       if (blocked) throw new Error(blocked);
       const old = L.db;
+      const oldMaster = (L.dbs.find((d) => d.isDefault) || {}).slug || '';
       L.dbNote = null;
       L.dbBusy = true;
       try {
-        rememberDb(slug);
+        rememberDb(slug, makePrimary);
         L.landDb = true;
         await refreshAfterDbChange();
         await loadDatabases();
       } catch (e) {
-        rememberDb(old);
+        rememberDb(old, false);
+        if (L.storeMode === 'browser' && oldMaster && window.FileCraftBrowser) { try { window.FileCraftBrowser.setDefaultSync(oldMaster); } catch (e2) { /* ignore */ } }
         L.landDb = true;
         try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
         throw e;
@@ -2910,7 +2919,7 @@
       try { up = await checkServerAvailable(); } catch (e) { up = false; }
       if (!up) throw new Error('The local server is not running. Start it, then try again.');
     }
-    rememberDb(slug);
+    rememberDb(slug, makePrimary);
     L.dbNote = null;
     L.dbs = [];
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
@@ -2946,9 +2955,14 @@
     if (!n || n.slug === L.db) return '';
     return '"' + n.name + '" ' + (n.files ? 'keeps its files; pick it in the Database list to see them.' : 'is still in the Database list.');
   }
-  function rememberDb(slug) {
+  function rememberDb(slug, makePrimary) {
     L.db = slug || (L.storeMode === 'browser' ? '' : 'default');
     try { if (window.localStorage) localStorage.setItem(modeDbKey(), L.db); } catch (e) { /* browser memory off */ }
+    /* Browser mode: the database in use becomes the primary (Master) database at once, so a page refresh opens it again. Pass false to use a database without making it primary. */
+    if (L.storeMode === 'browser' && L.db && makePrimary !== false && window.FileCraftBrowser && typeof window.FileCraftBrowser.setDefaultSync === 'function') {
+      try { window.FileCraftBrowser.setDefaultSync(L.db); } catch (e) { /* ignore */ }
+      for (const d of L.dbs) d.isDefault = d.slug === L.db;
+    }
   }
   function saveMasterOnClose() {
     /* Browser close: the database in use becomes the Master DB for the next open. */
@@ -3017,21 +3031,94 @@
     if (L.libs.some(isBusy)) return 'Wait for the scan or OCR job to finish before you change the database.';
     return '';
   }
-  async function switchDatabase(slug) {
-    if (L.dbBusy || !slug || slug === L.db) { renderDatabases(); return; }
+  /* ---------- Use database dialog: pick a database to use, with the primary (Master DB) option ---------- */
+  async function openUseDialog() {
+    if (L.dbBusy || L.uploading) { toast('Wait for the current database action to finish.'); return; }
+    try {
+      const data = await api('/api/databases');
+      L.dbs = data.databases || L.dbs;
+      renderDatabases();
+      renderUseDialog();
+      const m = $('fc-lib-usemodal'); if (m) m.hidden = false;
+      const first = m && m.querySelector('[data-action="lib-use-row"]:not([disabled])'); if (first) first.focus();
+    } catch (e) { toast('Could not list the databases: ' + (e.message || e)); }
+  }
+  function closeUseDialog() { const m = $('fc-lib-usemodal'); if (m) m.hidden = true; }
+  function renderUseDialog() {
+    const list = $('fc-lib-uselist'); if (!list) return;
+    const isBrowser = L.storeMode === 'browser';
+    const nn = (v) => Number(v || 0).toLocaleString('en-US');
+    const primDb = L.dbs.find((d) => (isBrowser ? d.isDefault : d.slug === 'default'));
+    const sub = $('fc-lib-use-sub');
+    if (sub) sub.textContent = 'In use: ' + (currentDbName() || 'this database') + (isBrowser ? ' · primary (Master DB): ' + ((primDb && primDb.name) || '—') : '');
+    const pBox = $('fc-lib-use-primary');
+    const pWrap = pBox && pBox.closest ? pBox.closest('label') : null;
+    if (pWrap) pWrap.hidden = !isBrowser;
+    const err = $('fc-lib-use-err'); if (err) err.textContent = '';
+    const rows = L.dbs.slice().sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    list.innerHTML = rows.map((d) => {
+      const inUse = d.slug === L.db;
+      const isPrim = isBrowser ? Boolean(d.isDefault) : d.slug === 'default';
+      const meta = typeof d.files === 'number'
+        ? nn(d.sources) + ' source' + (Number(d.sources) === 1 ? '' : 's') + ' · ' + nn(d.files) + ' file' + (Number(d.files) === 1 ? '' : 's') + ' · ' + fmtBytes(d.bytes || 0)
+        : (Array.isArray(d.sources) ? nn(d.sources.length) + ' source' + (d.sources.length === 1 ? '' : 's') : 'Database on the local server');
+      const rowLabel = !inUse ? 'Use' : (isPrim ? 'In use' : 'Make primary');
+      return '<div class="fc-lib-userow' + (inUse ? ' on' : '') + '">' +
+        '<div class="fc-lib-usemain"><b>' + esc(d.name) + '</b>' +
+        (isPrim ? ' <span class="fc-lib-usetag">primary</span>' : '') +
+        (inUse ? ' <span class="fc-lib-usetag on">in use</span>' : '') +
+        '<small>' + esc(meta) + '</small></div>' +
+        '<div class="fc-lib-useacts">' +
+        (isBrowser && !isPrim && !inUse ? '<button class="btn sm" type="button" data-action="lib-use-primary" data-slug="' + esc(d.slug) + '" title="Make this database the primary (Master DB) and keep the current database in use.">Make primary</button>' : '') +
+        '<button class="btn sm' + (inUse ? '' : ' primary') + '" type="button" data-action="lib-use-row" data-slug="' + esc(d.slug) + '"' + (inUse && (!isBrowser || isPrim) ? ' disabled' : '') + '>' + rowLabel + '</button>' +
+        '</div></div>';
+    }).join('') || '<p class="fc-lib-hint">No databases yet.</p>';
+  }
+  async function useDialogPick(slug) {
+    if (!slug || L.dbBusy) return;
+    const pBox = $('fc-lib-use-primary');
+    /* The button on the database in use says Make primary: it always makes that database primary. */
+    const makePrimary = slug === L.db ? true : !(L.storeMode === 'browser' && pBox && !pBox.checked);
+    closeUseDialog();
+    await switchDatabase(slug, { makePrimary });
+  }
+  async function useDialogMakePrimary(slug) {
+    if (!slug || L.dbBusy || L.storeMode !== 'browser' || !window.FileCraftBrowser) return;
+    L.dbBusy = true;
+    try {
+      await window.FileCraftBrowser.setDefault(slug);
+      await loadDatabases();
+      renderUseDialog();
+      toast('"' + ((dbInfo(slug) || {}).name || slug) + '" is now the primary (Master) database.');
+    } catch (e) { const err = $('fc-lib-use-err'); if (err) err.textContent = (e && e.message) || String(e); }
+    finally { L.dbBusy = false; }
+  }
+  async function switchDatabase(slug, opts) {
+    const makePrimary = !(opts && opts.makePrimary === false);
+    if (L.dbBusy || !slug) { renderDatabases(); return; }
+    if (slug === L.db) {
+      if (L.storeMode === 'browser' && makePrimary && window.FileCraftBrowser && L.dbs.some((d) => d.slug === slug && !d.isDefault)) {
+        try { await window.FileCraftBrowser.setDefault(slug); await loadDatabases(); toast('"' + ((dbInfo(slug) || {}).name || slug) + '" is now the primary (Master) database.'); }
+        catch (e) { toast('Could not make it primary: ' + (e.message || e)); }
+      } else renderDatabases();
+      return;
+    }
     const blocked = dbSwitchBlocked();
     if (blocked) { toast(blocked); renderDatabases(); return; }
     const old = L.db;
+    const oldMaster = (L.dbs.find((d) => d.isDefault) || {}).slug || '';
     L.dbNote = null;
     L.dbBusy = true;
-    rememberDb(slug);
+    rememberDb(slug, makePrimary);
     L.landDb = true;
     try {
       await refreshAfterDbChange();
       await loadDatabases();
-      toast('Using database "' + ((dbInfo(slug) || {}).name || slug) + '". Its files are in the file tree.');
+      const nm = (dbInfo(slug) || {}).name || slug;
+      toast('Using database "' + nm + '". Its files are in the file tree.' + (L.storeMode === 'browser' && makePrimary ? ' It is now the primary (Master) database.' : ''));
     } catch (e) {
-      rememberDb(old);
+      rememberDb(old, false);
+      if (L.storeMode === 'browser' && oldMaster && window.FileCraftBrowser) { try { window.FileCraftBrowser.setDefaultSync(oldMaster); } catch (e2) { /* ignore */ } }
       L.landDb = true;
       try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
       toast('Could not change database: ' + (e.message || e));
@@ -3158,7 +3245,7 @@
     let saved = '';
     try { saved = localStorage.getItem(modeDbKey()) || ''; } catch (e) { saved = ''; }
     L.db = saved || (mode === 'browser' ? '' : 'default');
-    if (mode === 'browser' && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
+    if (mode === 'browser' && !L.db && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
       const master = window.FileCraftBrowser.defaultSlug();
       if (master) L.db = master;
     }
@@ -3275,6 +3362,7 @@
       '<p>New files: <b>' + n(c.newCount) + '</b> (' + fmtBytes(c.newBytes) + ') · Changed: <b>' + n(c.changedCount) + '</b> (' + fmtBytes(c.changedBytes) + ') · Not in the folder now: <b>' + n(c.missingCount) + '</b> (' + fmtBytes(c.missingBytes) + ').</p>' +
       '<label class="fc-lib-found-check"><input type="checkbox" id="fc-lib-found-add"' + (canAdd ? ' checked' : ' disabled') + '> <span><b>Add new files to this database (' + n(c.newCount) + ' new)</b><small>Keeps the saved list, names and sizes. Only files that are not in the database are read and added.</small></span></label>' +
       '<label class="fc-lib-found-check"><input type="checkbox" id="fc-lib-found-rescan"> <span><b>Refresh scan for changes</b><small>Reads the whole folder again: adds new files, updates changed sizes and dates, and drops the ' + n(c.missingCount) + ' file' + (c.missingCount === 1 ? '' : 's') + ' not in the folder now. The scan includes the new files, so the box above is turned off.</small></span></label>' +
+      (L.storeMode === 'browser' ? '<label class="fc-lib-found-check"><input type="checkbox" id="fc-lib-found-primary" checked> <span><b>Make "' + esc(dbName) + '" the primary (Master) database</b><small>It opens first on the next page load. The database in use also becomes primary when the page closes.</small></span></label>' : '') +
       '<p class="fc-lib-hint">' + (f.handle
         ? 'The database file ' + esc(f.fileName) + ' in the folder is updated when you press <b>Use database</b>.'
         : 'This browser folder is not linked to disk, so the database file in the folder is not changed. File sizes and files are saved in this browser instead.') + '</p>';
@@ -3308,9 +3396,15 @@
         : await b.useFolderDatabaseFromFiles((f.entries && f.entries.files) || [], (f.entries && f.entries.dirs) || [], f.rootName, f.text, dbSlug(), { addNew, rescan });
       const loaded = (lib && lib.loaded) || {};
       const fileName = f.fileName, hadHandle = Boolean(f.handle);
+      const pBox = $('fc-lib-found-primary');
+      const makePrimary = L.storeMode === 'browser' && !(pBox && !pBox.checked);
+      const wasDefault = Boolean((dbInfo(L.db) || {}).isDefault);
+      const targetName = (dbInfo(L.db) || {}).name || 'This database';
       closeFoundDialog();
       L.activeId = lib.id; L.needLoad = false;
+      if (makePrimary) rememberDb(dbSlug());
       await refreshLibraries();
+      if (makePrimary) await loadDatabases();
       await selectLibrary(lib.id);
       const label = (v) => Number(v || 0).toLocaleString('en-US');
       let msg;
@@ -3318,6 +3412,7 @@
       else if (addNew && loaded.added) msg = 'Loaded "' + lib.name + '" from ' + fileName + ': ' + label(loaded.kept) + ' saved files plus ' + label(loaded.added) + ' new ' + (loaded.added === 1 ? 'file' : 'files') + '.';
       else msg = 'Loaded "' + lib.name + '" from ' + fileName + ' (' + label(lib.fileCount) + ' files).';
       if (hadHandle) msg += ' The database file in the folder is updated.';
+      if (makePrimary && !wasDefault) msg += ' "' + targetName + '" is now the primary (Master) database.';
       toast(msg);
     } catch (e) {
       if (err) err.textContent = (e && e.message) || String(e);
@@ -3563,6 +3658,10 @@
     if (a === 'lib-mode') { switchMode(btn.dataset.mode); return; }
     if (a === 'lib-browser-add') { addBrowserFolderPick(); return; }
     if (a === 'lib-browser-link') { addBrowserFolder(); return; }
+    if (a === 'lib-db-use-open') { openUseDialog(); return; }
+    if (a === 'lib-use-close') { closeUseDialog(); return; }
+    if (a === 'lib-use-row') { useDialogPick(btn.dataset.slug); return; }
+    if (a === 'lib-use-primary') { useDialogMakePrimary(btn.dataset.slug); return; }
     if (a === 'lib-db-save') { saveBrowserDb(); return; }
     if (a === 'lib-db-clear') { clearBrowserDb(); return; }
     if (a === 'lib-db-default') { setDefaultDb(); return; }
@@ -3713,6 +3812,8 @@
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
       const libOpen = Boolean(L.open && $('fc-library') && !$('fc-library').hidden);
       if (e.key === 'Escape') {
+        const useEl = $('fc-lib-usemodal');
+        if (useEl && !useEl.hidden) { closeUseDialog(); return; }
         const foundEl = $('fc-lib-foundmodal');
         if (foundEl && !foundEl.hidden) { closeFoundDialog(); return; }
         const rmEl = $('fc-lib-rmmodal');
@@ -3829,6 +3930,7 @@
     const cmpModal = $('fc-lib-cmpmodal'); if (cmpModal) cmpModal.addEventListener('mousedown', (e) => { if (e.target === cmpModal) closeCompareModal(); });
     const cleanModal = $('fc-lib-cleanmodal'); if (cleanModal) cleanModal.addEventListener('mousedown', (e) => { if (e.target === cleanModal) closeLibClean(); });
     const rmModal = $('fc-lib-rmmodal'); if (rmModal) rmModal.addEventListener('mousedown', (e) => { if (e.target === rmModal) closeRemoveModal(); });
+    const useModal = $('fc-lib-usemodal'); if (useModal) useModal.addEventListener('mousedown', (e) => { if (e.target === useModal) closeUseDialog(); });
     const foundModal = $('fc-lib-foundmodal');
     if (foundModal) {
       foundModal.addEventListener('mousedown', (e) => { if (e.target === foundModal) closeFoundDialog(); });
