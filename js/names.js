@@ -4,7 +4,7 @@
    (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI,
    Hugging Face) or Transformers.js in this browser. Browser and Node.
    API: window.FileCraftNames = { MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean,
-     planPaths, countChanges, scriptOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath } */
+     planPaths, countChanges, scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath } */
 (function (root) {
   'use strict';
 
@@ -373,6 +373,8 @@
     zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ru: 'Russian', uk: 'Ukrainian', el: 'Greek', he: 'Hebrew', ar: 'Arabic',
     hi: 'Hindi', bn: 'Bengali', pa: 'Punjabi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam',
     th: 'Thai', hy: 'Armenian', ka: 'Georgian',
+    fr: 'French', de: 'German', es: 'Spanish', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', sv: 'Swedish',
+    da: 'Danish', cs: 'Czech', hu: 'Hungarian', ro: 'Romanian', tr: 'Turkish', vi: 'Vietnamese', id: 'Indonesian', fi: 'Finnish',
   };
   function langName(code) { return LANG_NAMES[code] || code || 'Unknown'; }
   function scriptOf(text) {
@@ -397,6 +399,53 @@
     if (/[\u10a0-\u10ff]/.test(s)) return 'ka';
     return '';
   }
+  /* Latin-script names (French, German, Spanish, Italian and others): guess the language from
+     special letters and common words. Returns '' for English or unclear names. */
+  const EN_WORDS = 'the an and or but of to in on at for with from by about into over after before under between out up down off again then once here there when where why how all any both each few more most other some such no nor not only own same so than too very can will just dont should now is are was were be been being have has had do does did would could you he she it we they them his her its our your their this that these those what which who whom my me him us';
+  const LATIN_LANGS = [
+    { lang: 'fr', chars: 'èêëàâçùûîïôÿœæ', weak: 'é', words: 'le la les de du des un une et au aux ce cette ces mon ma mes ton ta tes son sa ses notre votre leur leurs pour avec dans sur par sans sous entre vers chez tres loin pres toi moi lui elle nous vous ils elles qui que quoi dont ou plus moins tout tous toute toutes jour nuit vie mort amour guerre monde homme femme fille garcon enfant roi reine prince princesse ville maison route mer ciel terre feu eau vent soleil lune etoile temps histoire film francais francaise bien mal grand grande petit petite beau belle nouveau nouvelle vieux vieille premier premiere dernier derniere' },
+    { lang: 'de', chars: 'äöüß', words: 'der die das den dem des ein eine einen einem einer eines und oder aber mit von zu zum zur im in am an auf aus bei fur uber unter nach vor nicht kein keine ich du er sie es wir ihr mein meine dein deine sein seine ist sind war waren wie was wer wo wann warum auch noch nur sehr mehr alle alles welt mann frau kind konig konigin stadt haus nacht tag leben liebe krieg zeit geschichte film deutsch deutsche' },
+    { lang: 'es', chars: 'ñ¿¡', words: 'el la los las un una unos unas de del al y o pero con sin por para en sobre entre hasta desde que quien cual como cuando donde muy mas menos todo toda todos todas este esta ese esa mi mis tu tus su sus nuestro nuestra es son era fue ser estar no si vida amor muerte guerra mundo hombre mujer nina nino rey reina ciudad casa noche dia tiempo historia pelicula espanol espanola' },
+    { lang: 'it', chars: 'ìò', words: 'il lo la gli le un uno una di del della dei delle dello al alla dal nel nella con sul per tra fra che chi cui non sono era mio mia tuo tua suo sua questo questa quello quella molto piu meno tutto tutti vita amore morte guerra mondo uomo donna bambino bambina re regina citta casa notte giorno tempo storia film italiano italiana' },
+    { lang: 'pt', chars: 'ãõ', words: 'os as um uma uns umas de do da dos das em no na nos nas por pelo pela para com sem sobre entre que quem qual como quando onde muito mais menos todo toda todos todas este esta esse essa meu minha teu tua seu sua nao sim sao era foi vida amor morte guerra mundo homem mulher menino menina rei rainha cidade casa noite dia tempo historia filme portugues portuguesa' },
+    { lang: 'nl', chars: '', words: 'de het een en of maar met van tot op aan bij uit voor over onder naar niet geen ik jij hij zij wij jullie mijn jouw zijn haar ons onze is waren wie wat waar wanneer waarom ook nog alleen zeer meer alle alles wereld man vrouw kind koning koningin stad huis nacht dag leven liefde oorlog tijd verhaal film nederlands nederlandse' },
+    { lang: 'fi', chars: 'äö', words: 'ja on ei se etta kun niin kuin mutta tai myos vain kaikki mies nainen lapsi kuningas kuningatar kaupunki talo yo paiva elama rakkaus sota aika tarina elokuva suomi suomalainen minun sinun han me te he ovat oli mika kuka missa milloin miksi' },
+    { lang: 'hu', chars: 'őű', weak: 'áéíóöúü', words: 'az egy es de hogy nem is van volt lesz mint mi ez ezek azok nagy kis jo rossz uj regi ember no ferfi gyerek kiraly kiralyno varos haz ejszaka nappal nap elet halal szerelem szeret vagyok vagy nincs igen haboru vilag ido tortenet film magyar' },
+    { lang: 'pl', chars: 'ąćęłńóśźż', words: 'na do nie sie jest jak co to ze za od po przez dla ale lub czy ten ta te moj moja twoja jego jej ich nasz nowy nowa stary stara swiat czlowiek kobieta dziecko krol krolowa miasto dom noc dzien zycie milosc wojna czas historia film polski polska' },
+    { lang: 'sv', chars: 'åäö', words: 'och att det den en ett som pa av for med till fran inte jag du han hon vi ni de min mitt din ditt hans hennes var ar vara vad vem nar varfor ocksa bara mycket mer alla allt varld man kvinna barn kung drottning stad hus natt dag liv karlek krig tid historia film svensk svenska' },
+    { lang: 'da', chars: 'æø', words: 'og at det den et som pa af for med til fra ikke jeg du han hun vi de min mit din dit hans hendes var er hvad hvem nar hvorfor ogsa kun meget mere alle alt verden mand kvinde barn konge dronning by hus nat dag liv kaerlighed krig tid historie film dansk danske' },
+    { lang: 'cs', chars: 'čďěňřšťůž', words: 'se na do ze je jako co to za od po pro ale nebo ci ten ta ty muj moje tvoje jeho jeji jejich nas novy stary svet clovek zena dite kral kralovna mesto dum noc den zivot laska valka cas historie film cesky ceska' },
+    { lang: 'ro', chars: 'ăâîșțşţ', words: 'si in de la cu pe din ce care nu este sunt era un o unui unei mei mea tau ta lui ei lor nostru noastra tot toata viata iubire moarte razboi lume barbat femeie copil rege regina oras casa noapte zi timp istorie film roman romana' },
+    { lang: 'tr', chars: 'ğış', words: 've bir bu icin ile ne nasil neden nerede cok daha az butun her sey dunya adam kadin cocuk kral kralice sehir ev gece gun hayat ask savas zaman hikaye film turk turkce' },
+    { lang: 'vi', chars: 'ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹđ', words: 'va cua la co khong mot nhung nguoi con duoc trong cho voi da nay kia gi nha nuoc troi dat song nui ngay dem tinh yeu phim' },
+    { lang: 'id', chars: '', words: 'dan yang di ke dari untuk dengan pada dalam tidak ada ini itu atau tetapi juga sudah belum akan bisa harus saya kamu dia kami kita mereka apa siapa mana kapan mengapa bagaimana semua dunia pria wanita anak raja ratu kota rumah malam hari hidup cinta perang waktu cerita film indonesia' },
+  ];
+  function stripMarks(s) {
+    return String(s || '').toLowerCase().replace(/đ/g, 'd').replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/æ/g, 'ae').replace(/œ/g, 'oe')
+      .normalize('NFD').replace(/[\u0300-\u036f\u0326\u0327]/g, '');
+  }
+  function latinLangOf(text) {
+    const raw = String(text == null ? '' : text).toLowerCase();
+    if (!raw || scriptOf(raw)) return '';
+    const toks = stripMarks(raw).split(/[^a-z0-9]+/).filter((t) => t.length > 1);
+    if (!toks.length) return '';
+    const set = new Set(toks);
+    let en = 0;
+    for (const w of EN_WORDS.split(' ')) if (set.has(w)) en++;
+    let best = '', bestScore = 0;
+    for (const L of LATIN_LANGS) {
+      let score = 0;
+      for (const ch of L.chars) if (raw.indexOf(ch) >= 0) score += 2;
+      if (L.weak) for (const ch of L.weak) if (raw.indexOf(ch) >= 0) score += 1;
+      let wc = 0;
+      for (const w of L.words.split(' ')) if (set.has(w)) wc++;
+      score += Math.min(wc, 3);
+      if (score > bestScore) { bestScore = score; best = L.lang; }
+    }
+    if (!best || bestScore <= en) return '';
+    return best;
+  }
+  function langOf(text) { return scriptOf(text) || latinLangOf(text); }
   function aiApi() {
     const AI = root.FileCraftAI;
     return AI && typeof AI.currentEngine === 'function' && typeof AI.translate === 'function' ? AI : null;
@@ -455,7 +504,8 @@
   }
   async function translateText(text, onStatus) {
     const src = String(text == null ? '' : text);
-    const lang = scriptOf(src);
+    const nonLatin = scriptOf(src);
+    const lang = nonLatin || latinLangOf(src);
     if (!lang) return romanize(src);
     const engine = engineId();
     const cacheKey = engine + '\n' + lang + '\n' + src.toLowerCase();
@@ -464,10 +514,16 @@
     let res;
     if (engine !== 'browser') {
       const AI = aiApi();
-      if (!AI || !canTranslate()) throw new Error('The English engine is not set up. Open Language AI… and check it, or use English letters.');
+      if (!AI || !canTranslate()) {
+        if (!nonLatin) return romanize(src);
+        throw new Error('The English engine is not set up. Open Language AI… and check it, or use English letters.');
+      }
       res = await AI.translate(src, { lang: lang, onStatus: status });
     } else {
-      if (!canTranslate()) throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
+      if (!canTranslate()) {
+        if (!nonLatin) return romanize(src);
+        throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
+      }
       const tr = await translatorFor(lang, status);
       status('Translating the name…');
       res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
@@ -480,7 +536,7 @@
   async function englishName(name, onStatus) {
     const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
     const sp = splitExtOf(s);
-    if (!scriptOf(sp.stem)) return cleanName(s);
+    if (!langOf(sp.stem)) return cleanName(s);
     const tr = await translateText(sp.stem, onStatus);
     return cleanName(s, { stem: tr });
   }
@@ -493,7 +549,7 @@
 
   const api = {
     MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean, planPaths, countChanges,
-    scriptOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath,
+    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftNames = api;

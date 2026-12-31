@@ -41,16 +41,20 @@
   const LOCAL_IDS = ['ollama', 'lmstudio', 'llamacpp'];
   const LOCAL_NAME = { ollama: 'Ollama', lmstudio: 'LM Studio', llamacpp: 'llama.cpp server' };
   const API_NAME = { gemini: 'Google Gemini', cloudflare: 'Cloudflare Workers AI', huggingface: 'Hugging Face' };
-  const SYSTEM_PROMPT = 'You translate short file names and text to natural English. Reply with the English translation only. No quotes, no notes, no extra words.';
+  const SYSTEM_PROMPT = 'You translate short file names and text to natural English. Keep years, numbers, release tags (for example 1080p, 10bits, BluRay, x265, EAC3, DUB, MULTi, WEB-DLRip) and words that are already English unchanged. Reply with the English translation only. No quotes, no notes, no extra words.';
   const LANG_LABEL = {
     zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ru: 'Russian', uk: 'Ukrainian', el: 'Greek', he: 'Hebrew', ar: 'Arabic',
     hi: 'Hindi', bn: 'Bengali', pa: 'Punjabi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam',
     th: 'Thai', hy: 'Armenian', ka: 'Georgian',
+    fr: 'French', de: 'German', es: 'Spanish', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', sv: 'Swedish',
+    da: 'Danish', cs: 'Czech', hu: 'Hungarian', ro: 'Romanian', tr: 'Turkish', vi: 'Vietnamese', id: 'Indonesian', fi: 'Finnish',
   };
   const NLLB_CODES = {
     zh: 'zho_Hans', ja: 'jpn_Jpan', ko: 'kor_Hang', ru: 'rus_Cyrl', uk: 'ukr_Cyrl', el: 'ell_Grek', he: 'heb_Hebr', ar: 'arb_Arab',
     hi: 'hin_Deva', bn: 'ben_Beng', pa: 'pan_Guru', gu: 'guj_Gujr', ta: 'tam_Taml', te: 'tel_Telu', kn: 'kan_Knda',
     ml: 'mal_Mal', th: 'tha_Thai', hy: 'hye_Armn', ka: 'kat_Geor',
+    fr: 'fra_Latn', de: 'deu_Latn', es: 'spa_Latn', it: 'ita_Latn', pt: 'por_Latn', nl: 'nld_Latn', pl: 'pol_Latn',
+    sv: 'swe_Latn', da: 'dan_Latn', cs: 'ces_Latn', hu: 'hun_Latn', ro: 'ron_Latn', tr: 'tur_Latn', vi: 'vie_Latn', id: 'ind_Latn', fi: 'fin_Latn',
   };
 
   /* ---------- small helpers ---------- */

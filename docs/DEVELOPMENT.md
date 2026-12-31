@@ -842,6 +842,29 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 63 turns Latin-script names (French, German, Spanish and more) into English words too.
+- **Try an English name works for French and other Latin-script names.** Before Build 63 it
+  ran only for names in another script (Russian, Japanese and so on), so a French name
+  such as `Loin de moi, près de toi (2020) MULTi 1080p 10bits BluRay x265 EAC3 AAC 5.1
+  -Punisher694.mkv` only lost its accents. Now FileCraft guesses the language of a
+  Latin-script name from its special letters and common words (`Names.latinLangOf`:
+  French, German, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Finnish,
+  Hungarian, Polish, Czech, Romanian, Turkish, Vietnamese, Indonesian). A name with a
+  detected language has the **Try an English name** button. An English or unclear name
+  shows `already English words` (or `already English letters`) with no button, and it
+  is not sent to the engine.
+- **Engines.** The browser built-in translator uses the guessed language as the source
+  (`fr` → `en`). A local LLM or an API engine gets the language name in the prompt
+  ("Translate this French file name …") and a system prompt that keeps years, numbers,
+  release tags (1080p, 10bits, BluRay, x265, EAC3, DUB, MULTi, WEB-DLRip) and English
+  words unchanged. Transformers.js `auto` uses m2m100_418M with the guessed language
+  code, and NLLB uses its own language code. With no engine, a Latin-script name still
+  falls back to English letters only.
+- **Convert and Clean names.** **Save a copy with an English name** and **New ZIP with
+  English file names** now also show for Latin-script names with a detected language.
+- Build 62 English name row, Try an English name and Full path stay the same. 682
+  extensions are listed and 610 are supported. Tests: 95 pass.
+
 Build 62 shows the English (converted) name and the full folder path in the report.
 - **English name.** The Overview Identity card has an **English name** row under
   **File name**. It always shows the English-letters name (`Names.cleanName`), for

@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 62;
+  const BUILD = 63;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1604,9 +1604,11 @@
     const nm = baseFileName(entry.name);
     const clean = Names.cleanName(nm);
     const same = clean === nm;
+    const lang = Names.langOf ? Names.langOf(nm) : (Names.scriptOf ? Names.scriptOf(nm) : '');
     const st = state.enName && state.enName[entry.id];
-    let html = '<b class="fc-en-letters">' + esc(clean) + '</b>' + (same ? ' <span class="fc-dim">— already English letters</span>' : copyBtn(clean));
-    if (same || typeof Names.englishName !== 'function') return html;
+    let html = '<b class="fc-en-letters">' + esc(clean) + '</b>' + (same ? '' : copyBtn(clean));
+    if (!lang) return html + ' <span class="fc-dim">— ' + (same ? 'already English letters' : 'already English words') + '</span>';
+    if (typeof Names.englishName !== 'function') return html;
     const ready = typeof Names.canTranslate === 'function' && Names.canTranslate();
     const eng = (ready && Names.engineLabel) ? Names.engineLabel() : '';
     if (st && st.busy) return html + '<div class="fc-en-row"><span class="fc-dim">' + esc(st.status || ('Trying an English name with ' + (st.engine || 'the English engine') + '…')) + '</span></div>';
@@ -1813,7 +1815,7 @@
       const cleanNm = Names.cleanName(entry.name);
       if (cleanNm !== entry.name) {
         add('Name', 'clean-copy', 'Save a copy with a clean name (' + cleanNm + ')', 'English letters and no unsafe characters. The copy is saved as "' + cleanNm + '"; the original stays as it is.');
-        if (Names.canTranslate() && Names.scriptOf(entry.name)) add('Name', 'clean-en-copy', 'Save a copy with an English name', 'The English engine (' + Names.engineLabel() + ') turns the file name into English words, then the copy is saved with a safe name. Only the name goes to the engine; the file stays on this device.');
+        if (Names.canTranslate() && Names.langOf(entry.name)) add('Name', 'clean-en-copy', 'Save a copy with an English name', 'The English engine (' + Names.engineLabel() + ') turns the file name into English words, then the copy is saved with a safe name. Only the name goes to the engine; the file stays on this device.');
       }
     }
     if (v.kind === 'image' && IMG_DECODABLE.includes(v.ext)) {
@@ -1849,7 +1851,7 @@
         const zn = Names.countChanges(entry.zip.entries.map((e) => e.name));
         if (zn) {
           add('Archive', 'zip-clean', 'New ZIP with clean file names', zn + ' of ' + entry.zip.entries.length + ' names inside change to English letters and safe characters. The files inside stay the same.');
-          if (Names.canTranslate() && entry.zip.entries.some((e) => Names.scriptOf(e.name))) add('Archive', 'zip-clean-en', 'New ZIP with English file names (translated on this device)', 'Translates the file names inside the archive, then saves a fresh ZIP. Only the names are translated; the files stay on this device.');
+          if (Names.canTranslate() && entry.zip.entries.some((e) => Names.langOf(e.name))) add('Archive', 'zip-clean-en', 'New ZIP with English file names (translated on this device)', 'Translates the file names inside the archive, then saves a fresh ZIP. Only the names are translated; the files stay on this device.');
         }
       }
     }
