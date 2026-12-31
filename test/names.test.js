@@ -65,6 +65,27 @@ test('fullwidth names, reserved names, hidden files and limits', () => {
   assert.ok(!/[ .]$/.test(long.slice(0, -4)));
 });
 
+test('long names stop at a word boundary when one is near the limit', () => {
+  const words = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega';
+  const full = words + ' ' + words + ' ' + words + '.pdf';
+  const out = Names.cleanName(full);
+  assert.ok(out.length <= Names.MAX_LEN);
+  assert.ok(out.endsWith('.pdf'));
+  const stem = out.slice(0, -4);
+  const all = full.slice(0, -4).split(' ');
+  assert.equal(stem.split(' ').every((w) => all.indexOf(w) >= 0), true);
+  assert.ok(stem.length > 50);
+  /* A hyphen also marks a word break. */
+  const hy = Names.cleanName('report-' + 'part-'.repeat(40) + 'end.txt');
+  assert.ok(hy.length <= Names.MAX_LEN);
+  assert.ok(hy.endsWith('.txt'));
+  assert.equal(/-$/.test(hy.slice(0, -4)), false);
+  /* One long word with no breaks still stops at the limit. */
+  const one = Names.cleanName('x'.repeat(200) + '.txt');
+  assert.equal(one.length, Names.MAX_LEN);
+  assert.ok(one.endsWith('.txt'));
+});
+
 test('already clean names do not change; names that need work are found', () => {
   assert.equal(Names.needsClean('report-2024_final.pdf'), false);
   assert.equal(Names.needsClean('café.pdf'), true);
@@ -151,6 +172,33 @@ test('englishName can translate a name that looks English with auto-detect when 
     assert.equal(await Names.englishName('Intouchables 2011 copy.mkv', null, { force: true }), 'The Intouchables 2011.mkv');
     assert.ok(urls.some((u) => u.indexOf('langpair=Autodetect%7Cen') >= 0));
     assert.equal(Names.lastEngine(), 'the free web translator (MyMemory)');
+  } finally {
+    if (hadWin) globalThis.window = oldWin; else delete globalThis.window;
+    if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
+  }
+});
+
+test('fresh skips the translation cache and asks the translator again', async () => {
+  const hadWin = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const oldWin = globalThis.window;
+  const oldFetch = globalThis.fetch;
+  try {
+    globalThis.window = globalThis;
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      const text = n === 1 ? 'First English 2024' : 'Second English 2024';
+      return { ok: true, json: async () => [[[text, 'Erste 2024']]] };
+    };
+    assert.equal(await Names.englishName('Erste 2024.mkv', null, { force: true }), 'First English 2024.mkv');
+    /* The next call uses the cached answer. */
+    assert.equal(await Names.englishName('Erste 2024.mkv', null, { force: true }), 'First English 2024.mkv');
+    assert.equal(n, 1);
+    /* fresh asks again and replaces the cached answer. */
+    assert.equal(await Names.englishName('Erste 2024.mkv', null, { force: true, fresh: true }), 'Second English 2024.mkv');
+    assert.equal(n, 2);
+    assert.equal(await Names.englishName('Erste 2024.mkv', null, { force: true }), 'Second English 2024.mkv');
+    assert.equal(n, 2);
   } finally {
     if (hadWin) globalThis.window = oldWin; else delete globalThis.window;
     if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;

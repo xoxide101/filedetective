@@ -665,7 +665,8 @@ Build 41 adds **Clean names**: English letters, safe characters and names inside
   zero-width marks, emoji and other symbols are removed. Spaces collapse,
   trailing dots and spaces go, fullwidth letters become plain letters, and
   Windows reserved names (`CON`, `NUL`, `COM1`…) get a `_` in front. Long
-  names stop at 120 characters (extension kept); duplicate names get ` (2)`,
+  names stop at 120 characters (extension kept), at the last space or hyphen when
+  one is near the limit so no word is cut in two; duplicate names get ` (2)`,
   ` (3)`.
 - **Rename in Case files** renames the rows in the list and their Temp
   records, so the new names come back after reload. Files and folders on disk
@@ -841,6 +842,26 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 67 adds tick boxes to the File library Clean names dialog, a per-row **Try again** for names that gave no English change, and a word-safe long-name limit.
+- **Tick boxes in the File library Clean names dialog.** In the File library (This browser, linked folder), the
+  **Clean names…** dialog now has a tick box on each name and a tick-all box in the table header (a dash shows
+  when only some names are ticked). Rows are ticked at first. The count line and **Rename files** follow the
+  ticks only: the button shows `Rename N files` for the ticked rows, unticked rows keep their old names and
+  stay out of the folder rename and out of ZIP archive entry changes (their inner rows are hidden). With no
+  ticked rows the count line asks you to tick a name and the button is disabled. The note under the table
+  says so too.
+- **Per-row Try again.** In Clean names with **English words**, a row that gave `no English change` or an
+  error now has a **Try again** button. It asks the translator again for that one name and does not use the
+  saved answer (`Names.englishName(name, onStatus, {force:true, fresh:true})` skips the translation cache
+  and stores the new answer). After a result, **Try again** in the Overview English name row also asks the
+  engine again instead of showing the cached answer.
+- **Word-safe long-name limit.** When a name is longer than the 120-character limit (extension kept), the
+  cut now falls at the last space or hyphen when that break is in the second half of the room, so no word is
+  cut in two; a trailing space, dot or hyphen is removed. A single long word with no breaks still stops at
+  the limit. The limit applies to cleaned and translated names alike.
+- Build 66 tick boxes in Case files, English words for any name and rename without size limits stay the same.
+  682 extensions are listed and 610 are supported. Tests: 98 pass.
 
 Build 66 lets you tick the names to rename in Clean names, keeps all file facts when a name changes, and turns any name into English words, also names that look English.
 - **Tick the names to rename.** In Clean names (the **Clean names…** button), each name in Case files now has

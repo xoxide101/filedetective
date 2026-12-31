@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 66;
+  const BUILD = 67;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1668,7 +1668,7 @@
       (ready ? ' <span class="fc-dim">' + hint + '</span>' : ' <span class="fc-dim">Needs an engine: press the button to open Language AI….</span>') + '</div>';
     return html;
   }
-  async function tryEnglishName(entry) {
+  async function tryEnglishName(entry, fresh) {
     if (!entry) return;
     if (!Names || typeof Names.englishName !== 'function') { toast('Name tools are not loaded. Reload the page and try again.'); return; }
     if (typeof Names.canTranslate === 'function' && !Names.canTranslate()) {
@@ -1690,7 +1690,7 @@
         st.status = String(t || '');
         const now = Date.now();
         if (now - last > 250) { last = now; const a = activeEntry(); if (a && a.id === entry.id) renderMain(); }
-      }, { force: force });
+      }, { force: force, fresh: !!fresh });
       const used = (typeof Names.lastEngine === 'function' && Names.lastEngine()) || eng;
       state.enName[entry.id] = { text: res, engine: used };
       toast('English name: ' + res);
@@ -2730,8 +2730,9 @@
     const rootRowHTML = (x, i) => {
       const canTick = !busy && (x.changed || mode === 'words');
       const tip = !x.changed && mode !== 'words' ? 'This name is already clean.' : (!x.changed ? 'Tick to try an English translation of this name too.' : 'Tick to rename this item.');
+      const retry = (mode === 'words' && !x.changed && x.note && !x.rowBusy && !busy) ? ' <button class="fc-mini" type="button" data-clean-retry="' + i + '" title="Ask the translator again for this name, without the saved answer.">Try again</button>' : '';
       const cell = x.rowBusy ? '<span class="fc-dim">Translating…</span>'
-        : (x.changed ? esc(x.newName) : '<span class="fc-dim">' + (x.note ? esc(x.note) : 'no change') + '</span>');
+        : (x.changed ? esc(x.newName) : '<span class="fc-dim">' + (x.note ? esc(x.note) : 'no change') + '</span>' + retry);
       return '<tr class="fc-clean-row' + (x.checked ? '' : ' fc-off') + (x.changed ? '' : ' fc-same') + '">' +
         '<td class="fc-clean-pick"><input type="checkbox" data-clean-tick="' + i + '"' + (x.checked ? ' checked' : '') + (canTick ? '' : ' disabled') + ' title="' + esc(tip) + '" aria-label="Select ' + esc(x.oldName) + '"></td>' +
         '<td>' + esc(x.oldName) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + cell + '</td></tr>';
@@ -2844,6 +2845,14 @@
           paintSelection();
         });
       });
+      body.querySelectorAll('[data-clean-retry]').forEach((b) => {
+        b.addEventListener('click', () => {
+          if (busy || !plan) return;
+          const x = plan.roots[Number(b.dataset.cleanRetry)];
+          if (!x || x.rowBusy) return;
+          forceRoot(x, true);
+        });
+      });
       const all = $('fc-clean-all');
       if (all) all.addEventListener('change', () => {
         if (busy || !plan) return;
@@ -2899,7 +2908,7 @@
         r.changed = r.newName !== r.oldName;
       }
     };
-    const forceRoot = async (x) => {
+    const forceRoot = async (x, fresh) => {
       if (!x || x.rowBusy) return;
       x.tried = true; x.rowBusy = true;
       const idx = plan.roots.indexOf(x);
@@ -2908,7 +2917,7 @@
       if (tr && tr.lastElementChild) tr.lastElementChild.innerHTML = '<span class="fc-dim">Translating…</span>';
       setStatus('Translating "' + x.oldName + '" with auto-detect…');
       try {
-        const res = await Names.englishName(x.oldName, (t) => setStatus(t), { force: true });
+        const res = await Names.englishName(x.oldName, (t) => setStatus(t), { force: true, fresh: !!fresh });
         x.forced = res;
       } catch (e) {
         x.note = 'Could not translate: ' + ((e && e.message) || String(e));
@@ -4021,7 +4030,10 @@
     if (a === 'base-path') { openBasePathDialog(); return; }
     if (a === 'en-name-try') {
       const eid = Number(btn.dataset.id) || 0;
-      tryEnglishName(state.entries.find((x) => x.id === eid) || activeEntry());
+      const target = state.entries.find((x) => x.id === eid) || activeEntry();
+      const prev = target && state.enName ? state.enName[target.id] : null;
+      /* Try again after a result asks the engine again instead of showing the cached answer. */
+      tryEnglishName(target, !!(prev && prev.text));
       return;
     }
     if (a === 'en-name-rename') {

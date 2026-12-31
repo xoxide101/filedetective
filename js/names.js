@@ -315,7 +315,11 @@
     const max = opts.maxLen || MAX_LEN;
     const room = Math.max(8, max - ext.length);
     if (stem.length > room) {
-      stem = stem.slice(0, room).replace(/[ .\-]+$/, '');
+      /* Stop at a word boundary when one is in the second half of the room, so no word is cut in two. */
+      let cut = stem.slice(0, room);
+      const soft = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('-'));
+      if (soft >= Math.floor(room / 2)) cut = cut.slice(0, soft);
+      stem = cut.replace(/[ .\-]+$/, '');
       if (!stem || /^\.+$/.test(stem)) stem = 'file';
       if (RESERVED.test(stem)) stem = '_' + stem;
     }
@@ -575,12 +579,14 @@
   async function translateText(text, onStatus, opts) {
     const src = String(text == null ? '' : text);
     const force = !!(opts && opts.force);
+    const fresh = !!(opts && opts.fresh);
     const nonLatin = scriptOf(src);
     const lang = nonLatin || latinLangOf(src);
     if (!lang && !force) return romanize(src);
     const engine = engineId();
     const cacheKey = engine + '\n' + (lang || 'auto') + '\n' + src.toLowerCase();
-    if (textCache.has(cacheKey)) {
+    /* fresh: ask the engine again and replace the cached answer (for a per-row Try again). */
+    if (!fresh && textCache.has(cacheKey)) {
       const hit = textCache.get(cacheKey);
       lastEngineUsed = (hit && hit.engine) || '';
       return (hit && hit.out !== undefined) ? hit.out : hit;
@@ -666,8 +672,9 @@
     const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
     const sp = splitExtOf(s);
     const force = !!(opts && opts.force);
+    const fresh = !!(opts && opts.fresh);
     if (!langOf(sp.stem) && !force) return cleanName(s);
-    const tr = await translateText(sp.stem, onStatus, { force: force });
+    const tr = await translateText(sp.stem, onStatus, { force: force, fresh: fresh });
     return cleanName(s, { stem: tr });
   }
   async function englishPath(path, onStatus, opts) {

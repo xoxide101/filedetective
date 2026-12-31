@@ -1583,7 +1583,7 @@
         }
         taken.add(newName.toLowerCase());
         if (newName === f.name) continue;
-        rows.push({ id: f.id, oldRel: f.relPath, newRel: folder ? folder + '/' + newName : newName });
+        rows.push({ id: f.id, oldRel: f.relPath, newRel: folder ? folder + '/' + newName : newName, checked: true });
       }
     }
     /* ZIP archives in this folder: new entry names inside each archive. */
@@ -1620,7 +1620,7 @@
         c.zipEntries += changes.length; c.zipCount++;
         const have = rowByOld.get(f.relPath);
         if (have) have.entries = changes;
-        else rows.push({ id: f.id, oldRel: f.relPath, newRel: f.relPath, entries: changes });
+        else rows.push({ id: f.id, oldRel: f.relPath, newRel: f.relPath, entries: changes, checked: true });
       }
       if (token !== c.token) return;
       if (lockedN) c.notes.push(lockedN + ' password-protected ZIP archive' + (lockedN === 1 ? ' keeps its' : 's keep their') + ' entry names.');
@@ -1637,37 +1637,52 @@
     const body = $('fc-lib-clean-body'); if (!body) return;
     const rows = c.plan || [];
     const total = (c.files || []).length;
-    const nameRows = rows.filter((r) => r.newRel !== r.oldRel);
-    const zipRows = rows.filter((r) => r.entries && r.entries.length);
+    const picked = rows.filter((r) => r.checked !== false);
+    const nameRows = picked.filter((r) => r.newRel !== r.oldRel);
+    const zipRows = picked.filter((r) => r.entries && r.entries.length);
+    const zipEntries = zipRows.reduce((s, r) => s + r.entries.length, 0);
     const sum = $('fc-lib-clean-sum');
     if (sum) {
       const bits = [];
       if (nameRows.length) bits.push(nameRows.length + ' file name' + (nameRows.length === 1 ? '' : 's') + ' will change in the folder on disk');
-      if (zipRows.length) bits.push((c.zipEntries || 0) + ' name' + (c.zipEntries === 1 ? '' : 's') + ' inside ' + zipRows.length + ' ZIP archive' + (zipRows.length === 1 ? '' : 's') + ' will change');
-      let txt = bits.length ? bits.join(', and ') + '.' : (total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.');
+      if (zipRows.length) bits.push(zipEntries + ' name' + (zipEntries === 1 ? '' : 's') + ' inside ' + zipRows.length + ' ZIP archive' + (zipRows.length === 1 ? '' : 's') + ' will change');
+      let txt;
+      if (!rows.length) txt = total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.';
+      else if (!picked.length) txt = 'No ticked names change. Tick a name in the table above to rename it.';
+      else txt = (bits.length ? bits.join(', and ') + '.' : 'No ticked names change.') + ' ' + picked.length + ' of ' + rows.length + ' name' + (rows.length === 1 ? '' : 's') + ' ' + (picked.length === 1 ? 'is' : 'are') + ' ticked.';
       if (c.notes && c.notes.length) txt += ' ' + c.notes.join(' ');
       sum.textContent = txt;
     }
     const btn = document.querySelector('[data-action="lib-clean-run"]');
-    if (btn) { btn.disabled = !rows.length || c.busy; btn.textContent = rows.length ? 'Rename ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') : 'Rename files'; }
+    if (btn) {
+      const n = picked.length;
+      btn.disabled = !n || c.busy;
+      btn.textContent = n ? 'Rename ' + n + ' file' + (n === 1 ? '' : 's') : 'Rename files';
+    }
     if (!rows.length) { body.innerHTML = '<div class="fc-lib-empty">' + (total ? 'All file names in this source are already clean: English letters and no unsafe characters.' : 'This source has no files to rename.') + '</div>'; return; }
     const shown = rows.slice(0, 200);
-    let html = '<table class="fc-clean-table"><thead><tr><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>';
-    for (const r of shown) {
-      html += '<tr><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + '</td></tr>';
-      if (r.entries && r.entries.length) {
+    const dis = c.busy ? ' disabled' : '';
+    const ticked = rows.filter((r) => r.checked !== false).length;
+    let html = '<table class="fc-clean-table fc-clean-root"><thead><tr><th class="fc-clean-pick"><input type="checkbox" id="fc-lib-clean-all"' + (ticked > 0 && ticked === rows.length ? ' checked' : '') + dis + ' title="Tick or untick all names" aria-label="Select all names"></th><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>';
+    for (let i = 0; i < shown.length; i++) {
+      const r = shown[i];
+      const on = r.checked !== false;
+      html += '<tr class="fc-clean-row' + (on ? '' : ' fc-off') + '"><td class="fc-clean-pick"><input type="checkbox" data-lib-tick="' + i + '"' + (on ? ' checked' : '') + dis + ' title="Tick to rename this item." aria-label="Select ' + esc(r.oldRel) + '"></td><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + '</td></tr>';
+      if (on && r.entries && r.entries.length) {
         const es = r.entries.slice(0, 12);
-        for (const en of es) html += '<tr class="fc-clean-sub"><td></td><td class="fc-clean-arrow" aria-hidden="true">›</td><td>' + esc(en.oldName) + ' → ' + esc(en.newName) + '</td></tr>';
-        if (r.entries.length > es.length) html += '<tr class="fc-clean-sub"><td></td><td></td><td>…and ' + (r.entries.length - es.length) + ' more inside this archive</td></tr>';
+        for (const en of es) html += '<tr class="fc-clean-sub"><td></td><td></td><td class="fc-clean-arrow" aria-hidden="true">›</td><td>' + esc(en.oldName) + ' → ' + esc(en.newName) + '</td></tr>';
+        if (r.entries.length > es.length) html += '<tr class="fc-clean-sub"><td></td><td></td><td></td><td>…and ' + (r.entries.length - es.length) + ' more inside this archive</td></tr>';
       }
     }
     html += '</tbody></table>';
-    if (rows.length > shown.length) html += '<p class="fc-lib-hint">Showing the first ' + shown.length + ' of ' + rows.length + ' names.</p>';
+    if (rows.length > shown.length) html += '<p class="fc-lib-hint">Showing the first ' + shown.length + ' of ' + rows.length + ' names. The tick-all box covers all of them.</p>';
     body.innerHTML = html;
+    const all = $('fc-lib-clean-all');
+    if (all) { all.checked = ticked > 0 && ticked === rows.length; all.indeterminate = ticked > 0 && ticked < rows.length; }
   }
   async function runLibClean() {
     const c = L.clean; if (!c || c.busy) return;
-    const rows = c.plan || []; if (!rows.length) return;
+    const rows = (c.plan || []).filter((r) => r.checked !== false); if (!rows.length) return;
     const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
     c.busy = true;
     const btn = document.querySelector('[data-action="lib-clean-run"]');
@@ -4000,6 +4015,23 @@
     }
     document.querySelectorAll('input[name="fc-lib-clean-mode"]').forEach((r) => r.addEventListener('change', () => { if (L.clean && r.checked) { L.clean.mode = r.value === 'words' ? 'words' : 'letters'; L.clean.plan = []; planLibClean(); } }));
     const libForceBox = $('fc-lib-clean-force'); if (libForceBox) libForceBox.addEventListener('change', () => { if (L.clean && L.clean.mode === 'words' && L.clean.canWords) { L.clean.force = !!libForceBox.checked; L.clean.plan = []; planLibClean(); } });
+    const libCleanBody = $('fc-lib-clean-body');
+    if (libCleanBody) libCleanBody.addEventListener('change', (e) => {
+      const c = L.clean, t = e.target;
+      if (!c || c.busy || !t) return;
+      if (t.id === 'fc-lib-clean-all') {
+        const on = !!t.checked;
+        for (const r of c.plan || []) r.checked = on;
+        renderLibClean();
+        return;
+      }
+      if (t.dataset && t.dataset.libTick !== undefined) {
+        const r = (c.plan || [])[Number(t.dataset.libTick)];
+        if (!r) return;
+        r.checked = !!t.checked;
+        renderLibClean();
+      }
+    });
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;
       const shortcut = (e.altKey && (e.code === 'Space' || e.key === ' ')) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key || '').toLowerCase() === 'k');
