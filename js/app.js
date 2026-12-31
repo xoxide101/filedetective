@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 74;
+  const BUILD = 75;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1899,7 +1899,10 @@
   }
   function albumCandidateHTML(A, hints, c, best) {
     const cmp = A.compare(hints, c);
-    const name = A.formatRelease({ artist: c.artist, album: c.title, year: c.year });
+    const g = hints || {};
+    const albumName = A.formatAlbumName({ label: c.label, album: c.title, artist: c.artist, catno: c.catno, year: c.year });
+    const hasTrack = Boolean(g.track || g.title);
+    const trackName = hasTrack ? A.formatTrackName({ track: g.track, tracks: c.tracks, album: c.title, albumArtist: c.artist, catno: c.catno, year: c.year, title: g.title, version: g.version }) : '';
     const pillCls = cmp.state === 'match' ? 'ok' : (cmp.state === 'differ' ? 'bad' : 'dim');
     const pillTxt = (best && cmp.state === 'match' && cmp.label === 'Matches') ? 'Best match' : cmp.label;
     const meta = [];
@@ -1907,14 +1910,17 @@
     if (c.tracks) meta.push(c.tracks + ' track' + (c.tracks === 1 ? '' : 's'));
     if (c.formats) meta.push(c.formats);
     if (c.label) meta.push(c.label);
+    if (c.catno) meta.push('Cat ' + c.catno);
     if (c.country) meta.push(c.country);
     if (c.score) meta.push('score ' + c.score);
     const diffs = cmp.diffs.map((f) => f.label.toLowerCase() + ': ' + f.local + ' → ' + f.remote).join('; ');
     return '<div class="fc-album-cand' + (cmp.state === 'match' ? ' ok' : '') + '">' +
-      '<div class="fc-album-cand-head"><strong>' + esc(name) + '</strong> <span class="fc-pill ' + pillCls + '">' + esc(pillTxt) + '</span>' +
+      '<div class="fc-album-cand-head"><strong>' + esc(albumName) + '</strong> <span class="fc-pill ' + pillCls + '">' + esc(pillTxt) + '</span>' +
       (diffs ? ' <span class="fc-dim">— ' + esc(diffs) + '</span>' : '') + '</div>' +
+      (trackName ? '<div class="fc-album-track"><span class="fc-dim">Track name:</span> <strong>' + esc(trackName) + '</strong></div>' : '') +
       '<div class="fc-album-meta">' + esc(meta.join(' · ') || c.source) + '</div>' +
-      '<div class="fc-album-cand-acts"><button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(name) + '">Copy name</button>' +
+      '<div class="fc-album-cand-acts"><button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(albumName) + '">Copy album name</button>' +
+      (trackName ? ' <button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(trackName) + '">Copy track name</button>' : '') +
       (c.url ? ' <a class="fc-mini fc-album-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">Open on ' + esc(c.source) + '</a>' : '') + '</div></div>';
   }
   function albumResultsHTML(A, hints, st) {
@@ -1939,7 +1945,7 @@
     const tags = albumTagsOf(entry), hints = albumLocalHints(entry);
     const st = state.albums[entry.id] || null;
     const qDefault = st && st.query ? st.query : albumQueryText(hints);
-    const tagKeys = [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumArtist', 'Album artist'], ['year', 'Year'], ['track', 'Track'], ['disc', 'Disc'], ['genre', 'Genre']];
+    const tagKeys = [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumArtist', 'Album artist'], ['year', 'Year'], ['track', 'Track'], ['disc', 'Disc'], ['label', 'Label'], ['catno', 'Record number'], ['copyright', 'Copyright'], ['genre', 'Genre']];
     let out = '<section class="fc-card fc-album" id="fc-album-card"><h3>Album check</h3><dl class="fc-facts">';
     let anyTag = false;
     for (const kv of tagKeys) { if (tags[kv[0]]) { anyTag = true; out += dlRow(kv[1] + ' tag', esc(tags[kv[0]])); } }
@@ -1947,11 +1953,16 @@
     const src = (k) => (hints.sources && hints.sources[k] ? ' <span class="fc-dim">— from the ' + esc(hints.sources[k]) + '</span>' : '');
     if (hints.artist) out += dlRow('Artist used', esc(hints.artist) + src('artist') + (hints.altArtist && hints.altArtist !== hints.artist ? ' <span class="fc-dim">(' + esc(hints.altArtist) + ')</span>' : ''));
     if (hints.album) out += dlRow('Album used', esc(hints.album) + src('album'));
-    if (hints.title) out += dlRow('Title used', esc(hints.title) + src('title'));
+    if (hints.label) out += dlRow('Label used', esc(hints.label) + src('label'));
+    if (hints.catno) out += dlRow('Record number used', esc(hints.catno) + src('catno'));
+    if (hints.title) out += dlRow('Title used', esc(hints.title) + (hints.version ? ' <span class="fc-dim">· ' + esc(hints.version) + '</span>' : '') + src('title'));
     if (hints.year) out += dlRow('Year used', esc(hints.year) + src('year'));
     if (hints.track) out += dlRow('Track', esc(hints.track) + (hints.disc ? ' <span class="fc-dim">· disc ' + esc(hints.disc) + '</span>' : ''));
-    const guessName = A.formatRelease({ artist: hints.artist, album: hints.album, year: hints.year });
-    if (guessName) out += dlRow('Formatted name', '<strong>' + esc(guessName) + '</strong>' + copyBtn(guessName));
+    const albumArtist = hints.albumArtist || hints.artist;
+    const albumName = A.formatAlbumName({ label: hints.label, album: hints.album, artist: albumArtist, catno: hints.catno, year: hints.year });
+    if (albumName) out += dlRow('Album name', '<strong>' + esc(albumName) + '</strong>' + copyBtn(albumName));
+    const trackName = A.formatTrackName({ track: hints.track, album: hints.album, albumArtist: albumArtist, catno: hints.catno, year: hints.year, title: hints.title, version: hints.version });
+    if (trackName) out += dlRow('Track name', '<strong>' + esc(trackName) + '</strong>' + copyBtn(trackName));
     out += '</dl>';
     out += '<p class="fc-note">Only the search text goes to the album database (MusicBrainz, then the iTunes Search API). The file itself is not uploaded.</p>';
     out += '<div class="fc-album-bar"><label for="fc-album-q">Search</label><input type="text" id="fc-album-q" value="' + esc(qDefault) + '" placeholder="Artist and album" autocomplete="off">' +
@@ -1996,11 +2007,14 @@
     let out = '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
-      const name = A.formatRelease({ artist: g.artist, album: g.album, year: g.year });
+      const gArtist = g.albumArtist || g.artist;
+      const albumName = A.formatAlbumName({ label: g.label, album: g.album, artist: gArtist, catno: g.catno, year: g.year });
+      const trackName = it.kind === 'file' ? A.formatTrackName({ track: g.track, album: g.album, albumArtist: gArtist, catno: g.catno, year: g.year, title: g.title, version: g.version }) : '';
       const chip = it.kind === 'folder' ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
-      const extra = it.kind === 'file' ? [g.title, g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ') : '';
+      const extra = it.kind === 'file' ? [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ') : '';
       out += '<div class="fc-album-item"><div class="fc-album-item-head"><span class="fc-chip sm" style="--k:' + (it.kind === 'folder' ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + '</div>';
-      out += '<div class="fc-album-item-guess">' + (name ? 'From the name: <strong>' + esc(name) + '</strong>' : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') + '</div>';
+      out += '<div class="fc-album-item-guess">' + (albumName ? 'Album name: <strong>' + esc(albumName) + '</strong>' : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
+        (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' : '') + '</div>';
       out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button></div>';
       if (it.error) out += '<div class="fc-album-err">' + esc(it.error) + '</div>';
       if (it.res) {

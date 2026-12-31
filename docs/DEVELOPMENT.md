@@ -849,6 +849,32 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 75 adds record-style **album and track name formats** and the fields they need (label, record number, version mix).
+- **Album (record) name:** `Label - Album - Artist - (Record Number) - (Year)`. Missing parts are left out, for
+  example `Sacra Music - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)` or `Albums - Sangatsu no Phantasia - (2020)`.
+- **Track name:** `01 - Album - Artist - (Record Number) (Year) - Track Name (Version Mix)`. The track number has 2 digits
+  (`01 - 99`), or 3 digits (`001 - 999`) when the release has 100 or more tracks (or the track number itself is 100+).
+  A trailing version or mix such as `(Extended Mix)`, `(Radio Edit)` or `(Club Mix)` is read from the title and written
+  after the track name as `(Version Mix)`. Example:
+  `01 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)`.
+- **New fields from tags and names.** Label and record number come from tags (ID3 `TPUB`/`TCOP`, Vorbis `LABEL`,
+  `ORGANIZATION`, `PUBLISHER`, `CATALOGNUMBER`, `CATALOGID`, MP4 `©cpy`, WAV/AIFF `ICOP` copyright) and from names in
+  the record format: folders `Label - Album - Artist - (CatNo) - (Year)` or `Album - Artist - (CatNo) - (Year)` and files
+  `001 - Album - Artist - (CatNo) (Year) - Track Name (Mix)` or `01 - Album - Artist - Track Name`. A plain folder name
+  (for example `Folder`) no longer overrides the album from the track file name. Old names such as
+  `Artist - Album (Year)` and `01 - Artist - Title` still work.
+- **Album check card.** Shows Label tag, Record number tag, Copyright tag, Label used, Record number used, Title used
+  with its version mix, and the formatted **Album name** and **Track name**, each with a Copy button.
+- **Lookup results.** Each result shows its album name in the record format (`Label - Album - Artist - (Record Number)
+  - (Year)`, `Label - Album - Artist - (Year)` when the service has no record number) and, for a track file, a track
+  name built from this file's track number, title and version mix with the result's album, artist, record number, year
+  and track count. Buttons: **Copy album name**, **Copy track name**, **Open on MusicBrainz/iTunes**. Matching now
+  checks label and record number too (`Label differs`, `Record number differs`); MusicBrainz gives the record number,
+  the iTunes Search API gives the label from the copyright line. The folder **Album names…** dialog shows Album name
+  and Track name for each row.
+- `js/albums.js` adds `formatAlbumName`, `formatTrackName`, `splitVersion` and `trackPad` (`formatRelease` stays);
+  `test/albums.test.js` has 11 tests. 682 extensions are listed and 610 are supported. Tests: 114 pass.
+
 Build 74 makes **Empty temp** release Temp. Before, Empty temp cleared the data but Temp stayed the database in use and the primary (Master DB), and Temp cannot be removed, so new folders kept going into Temp; the only way out was to make a new database and use it.
 - **Empty temp releases Temp.** In the Empty temp dialog, when Temp is the database in use or the primary (Master DB),
   the dialog says what happens next: FileCraft uses a named database and makes it the primary (Master DB). If named

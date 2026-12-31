@@ -6,7 +6,7 @@
   'use strict';
 
   const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download)$/i;
-  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre'];
+  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright'];
   const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
 
   function str(v) { return v == null ? '' : String(v); }
@@ -37,6 +37,10 @@
     if (!s) return '';
     if (key === 'year') { const m = s.match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
     if (key === 'track' || key === 'disc') { const m = s.match(/\d+/); return m ? String(Number(m[0])) : ''; }
+    if (key === 'label' || key === 'copyright') {
+      return s.replace(/^[\u2117\u00A9]\s*/g, '').replace(/^(?:19|20)\d{2}\s*/, '').replace(/\s*\.\s*$/, '').trim().slice(0, 120);
+    }
+    if (key === 'catno') return s.slice(0, 60);
     return s;
   }
 
@@ -72,7 +76,7 @@
       if (ver === 4) p += syncSafe(b, p);
       else if (p + 4 <= end) p += 4 + (((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0);
     }
-    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre' };
+    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre', TPUB: 'label', TCOP: 'copyright' };
     const idLen = ver === 2 ? 3 : 4, hdrLen = ver === 2 ? 6 : 10;
     let guard = 0;
     while (p + hdrLen <= end && guard++ < 4000) {
@@ -110,6 +114,9 @@
     else if (key === 'TRACKNUMBER') put('track', v);
     else if (key === 'DISCNUMBER') put('disc', v);
     else if (key === 'GENRE') put('genre', v);
+    else if (key === 'LABEL' || key === 'ORGANIZATION' || key === 'PUBLISHER') put('label', v);
+    else if (key === 'CATALOGNUMBER' || key === 'CATALOGID' || key === 'CATALOGNO') put('catno', v);
+    else if (key === 'COPYRIGHT') put('copyright', v);
   }
   function vorbisComments(b, start, end, put) {
     let p = start;
@@ -157,7 +164,7 @@
       }
     }
   }
-  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc' };
+  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc', '\u00A9cpy': 'copyright' };
   function mp4Ilst(b, start, end, put) {
     let p = start, guard = 0;
     while (p + 8 <= end && guard++ < 300) {
@@ -229,6 +236,7 @@
             else if (sid === 'ICRD') put('year', val);
             else if (sid === 'IGNR') put('genre', val);
             else if (sid === 'ITRK' || sid === 'IPRT') put('track', val);
+            else if (sid === 'ICOP') put('copyright', val);
             q = ds + ssz + (ssz & 1);
           }
         }
@@ -282,13 +290,30 @@
     }
     return t.replace(/^[\s._\-–—]+|[\s._\-–—]+$/g, '').replace(/\s+/g, ' ').trim();
   }
+  function splitVersion(title) {
+    const t = collapse(title || '');
+    const m = t.match(/^(.*\S)\s*[\(\[]([^\)\]]{1,60})[\)\]]\s*$/);
+    if (m && /\b(?:mix|remix|edit|version|instrumental|acoustic|live|demo|dub|mono|stereo|extended|radio|club|original|cover|karaoke|remaster|remastered|unplugged|reprise|short|long|vip|bootleg|rework|re-?edit)\b/i.test(m[2])) return { name: m[1].trim(), version: m[2].trim() };
+    return { name: t, version: '' };
+  }
+  function parenPart(t) { const m = str(t).match(/^\(([^()]{1,60})\)$/); return m ? m[1].trim() : ''; }
+  function isYearStr(x) { return /^(?:19|20)\d{2}$/.test(x); }
+  function looksCatNo(x) { return !!x && x.length <= 24 && /\d/.test(x) && /^[A-Za-z0-9][A-Za-z0-9 ._\/-]*$/.test(x); }
+  function trackPad(track, total) {
+    const raw = collapse(track || '');
+    const m = raw.match(/\d+/);
+    const n = m ? String(Number(m[0]) || 0) : '';
+    if (!n || n === '0') return '';
+    const width = Math.max(2, Number(total) >= 100 ? 3 : 2, n.length);
+    return n.padStart(width, '0');
+  }
   function parseName(name, opts) {
     const o = opts || {};
     let raw = baseOf(name);
     if (!o.folder && !o.keepExt) raw = stripExt(raw);
     let s = raw.normalize ? raw.normalize('NFKC') : raw;
     s = s.replace(/[–—−]/g, '-').replace(/\u3000/g, ' ');
-    const out = { artist: '', album: '', title: '', year: yearOf(s), track: '', disc: '', raw: raw, discography: false, altArtist: '' };
+    const out = { artist: '', albumArtist: '', album: '', label: '', catno: '', title: '', version: '', year: yearOf(s), track: '', disc: '', raw: raw, discography: false, altArtist: '' };
     const isDisc = /\bdiscography\b/i.test(s);
     if (isDisc) {
       out.discography = true;
@@ -314,6 +339,24 @@
       const un = s.split('-').map((x) => x.trim()).filter(Boolean);
       if (un.length === 2 && un[0].length > 1 && un[1].length > 1) parts = un;
     }
+    /* Record format: pull out parenthesised "(Record Number)" and "(Year)" parts, also combined "(CatNo) (Year)". */
+    let metaPulled = false;
+    const keep = [];
+    for (const p of parts) {
+      const gs = p.match(/\([^()]+\)/g);
+      if (gs && p.replace(/\([^()]+\)/g, '').trim() === '') {
+        let allMeta = true;
+        for (const g of gs) {
+          const inner = parenPart(g);
+          if (isYearStr(inner)) { if (!out.year) out.year = inner; }
+          else if (looksCatNo(inner)) { if (!out.catno) out.catno = inner; }
+          else { allMeta = false; break; }
+        }
+        if (allMeta) { metaPulled = true; continue; }
+      }
+      keep.push(p);
+    }
+    parts = keep;
     const isNum = (t) => /^\d{1,3}$/.test(t);
     if (!o.folder && parts.length >= 4 && isNum(parts[parts.length - 2])) {
       out.artist = parts[0]; out.album = parts.slice(1, -2).join(' - '); out.track = String(Number(parts[parts.length - 2])); out.title = parts[parts.length - 1];
@@ -322,18 +365,28 @@
     } else if (!o.folder && parts.length === 3) {
       const q = parts[2].match(/^(\d{1,3})\s*[._-]?\s+(.+)$/);
       if (q) { out.artist = parts[0]; out.album = parts[1]; out.track = String(Number(q[1])); out.title = q[2]; }
+      else if (metaPulled || lead) { out.album = parts[0]; out.artist = parts[1]; out.albumArtist = parts[1]; out.title = parts[2]; }
+    } else if (!o.folder && (metaPulled || lead) && parts.length === 4) {
+      out.label = parts[0]; out.album = parts[1]; out.artist = parts[2]; out.albumArtist = parts[2]; out.title = parts[3];
+    } else if (!o.folder && metaPulled && parts.length === 2) {
+      out.album = parts[0]; out.artist = parts[1]; out.albumArtist = parts[1];
     }
-    if (!out.title && !out.album && parts.length === 2) {
-      if (o.folder) { out.artist = parts[0]; out.album = parts[1]; }
+    if (o.folder && metaPulled && !out.album && parts.length >= 1 && parts.length <= 3) {
+      if (parts.length === 3) { out.label = parts[0]; out.album = parts[1]; out.artist = parts[2]; out.albumArtist = parts[2]; }
+      else if (parts.length === 2) { out.album = parts[0]; out.artist = parts[1]; out.albumArtist = parts[1]; }
+      else out.album = parts[0];
+    } else if (!out.title && !out.album && parts.length === 2) {
+      if (o.folder) { out.artist = parts[0]; out.album = parts[1]; out.albumArtist = parts[0]; }
       else { out.artist = parts[0]; out.title = parts[1]; }
     } else if (!out.title && !out.album && parts.length === 1) {
       if (o.folder) out.album = parts[0]; else out.title = parts[0];
     } else if (parts.length > 2 && !out.title && !out.album) {
       out.artist = parts[0];
-      if (o.folder) out.album = parts.slice(1).join(' - '); else out.title = parts.slice(1).join(' - ');
+      if (o.folder) { out.album = parts.slice(1).join(' - '); out.albumArtist = parts[0]; } else out.title = parts.slice(1).join(' - ');
     }
     if (lead && !out.track) out.track = lead;
     if (parArtist && !out.artist) out.artist = parArtist;
+    if (out.title && !o.folder) { const sv = splitVersion(out.title); if (sv.version) { out.title = sv.name; out.version = sv.version; } }
     return out;
   }
   function folderHint(path) {
@@ -350,24 +403,37 @@
     const folderName = o.folder ? baseOf(o.folder) : '';
     const folderGuess = folderName ? parseName(folderName, { folder: true }) : {};
     const tagYear = cleanTagValue('year', tags.year || ''), tagTrack = cleanTagValue('track', tags.track || ''), tagDisc = cleanTagValue('disc', tags.disc || '');
+    const tagTitle = collapse(tags.title || '');
+    const tv = splitVersion(tagTitle || collapse(fileGuess.title || ''));
+    const tagLabel = collapse(tags.label || ''), tagCopy = collapse(tags.copyright || '');
+    /* A folder name only gives the album when it also names the artist, record number, label or year; a plain folder name does not. */
+    const folderStrong = Boolean(folderGuess.album && (folderGuess.artist || folderGuess.catno || folderGuess.label || folderGuess.year || folderGuess.discography));
     const out = {
       artist: collapse(tags.artist || '') || collapse(fileGuess.artist || '') || collapse(folderGuess.artist || '') || '',
-      album: collapse(tags.album || '') || collapse(folderGuess.album || '') || collapse(fileGuess.album || '') || '',
-      title: collapse(tags.title || '') || collapse(fileGuess.title || '') || '',
+      albumArtist: collapse(tags.albumArtist || '') || collapse(fileGuess.albumArtist || '') || (folderStrong ? collapse(folderGuess.albumArtist || '') : '') || '',
+      album: collapse(tags.album || '') || (folderStrong ? collapse(folderGuess.album || '') : '') || collapse(fileGuess.album || '') || collapse(folderGuess.album || '') || '',
+      title: tv.name,
+      version: tv.version || collapse(fileGuess.version || ''),
       year: tagYear || collapse(fileGuess.year || '') || collapse(folderGuess.year || '') || '',
       track: tagTrack || collapse(fileGuess.track || '') || '',
       disc: tagDisc || collapse(fileGuess.disc || '') || '',
-      albumArtist: collapse(tags.albumArtist || '') || '',
       genre: collapse(tags.genre || '') || '',
+      label: tagLabel || tagCopy || collapse(folderGuess.label || '') || collapse(fileGuess.label || '') || '',
+      catno: collapse(tags.catno || '') || collapse(folderGuess.catno || '') || collapse(fileGuess.catno || '') || '',
       altArtist: collapse(folderGuess.altArtist || ''),
       sources: {},
     };
     out.sources.artist = tags.artist ? 'tag' : (fileGuess.artist ? 'file name' : (folderGuess.artist ? 'folder name' : ''));
-    out.sources.album = tags.album ? 'tag' : (folderGuess.album ? 'folder name' : (fileGuess.album ? 'file name' : ''));
+    out.sources.album = tags.album ? 'tag' : (folderStrong ? 'folder name' : (fileGuess.album ? 'file name' : (folderGuess.album ? 'folder name' : '')));
     out.sources.year = tagYear ? 'tag' : (fileGuess.year ? 'file name' : (folderGuess.year ? 'folder name' : ''));
     out.sources.title = tags.title ? 'tag' : (fileGuess.title ? 'file name' : '');
+    out.sources.label = (tagLabel || tagCopy) ? 'tag' : (folderGuess.label ? 'folder name' : (fileGuess.label ? 'file name' : ''));
+    out.sources.catno = tags.catno ? 'tag' : (folderGuess.catno ? 'folder name' : (fileGuess.catno ? 'file name' : ''));
     return out;
   }
+  function cleanName(s) { return collapse(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function year4(v) { const m = collapse(v || '').match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
+  function cleanCatNo(v) { return cleanName(v).replace(/^\((.*)\)$/, '$1'); }
   function formatRelease(r) {
     const x = r || {};
     const artist = collapse(x.artist || ''), album = collapse(x.album || x.title || '');
@@ -378,6 +444,40 @@
     else name = album || artist || '';
     if (year) name += (name ? ' (' + year + ')' : year);
     return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  /* Album (record) name: Label - Album - Artist - (Record Number) - (Year). Missing parts are left out. */
+  function formatAlbumName(r) {
+    const x = r || {};
+    const label = cleanName(x.label || ''), album = cleanName(x.album || x.title || ''), artist = cleanName(x.artist || '');
+    const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
+    const parts = [];
+    if (label) parts.push(label);
+    if (album) parts.push(album);
+    if (artist) parts.push(artist);
+    if (catno) parts.push('(' + catno + ')');
+    if (year) parts.push('(' + year + ')');
+    return parts.join(' - ');
+  }
+  /* Track name: 01 - Album - Album Artist - (Record Number) (Year) - Track Name (Version Mix).
+     The track number has 2 digits (01 - 99), or 3 digits (001 - 999) when the release has 100 or more tracks. */
+  function formatTrackName(r, opts) {
+    const x = r || {}, o = opts || {};
+    const total = Number(x.tracks || o.tracks || 0);
+    const num = trackPad(x.track, total);
+    const album = cleanName(x.album || ''), artist = cleanName(x.albumArtist || x.artist || '');
+    const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
+    const tv = collapse(x.title || '');
+    let main = tv, ver = collapse(x.version || '');
+    if (tv) { const sv = splitVersion(tv); if (sv.version) { main = sv.name; ver = sv.version; } }
+    const titlePart = cleanName(main) + (ver ? ' (' + cleanName(ver) + ')' : '');
+    const block = [catno ? '(' + catno + ')' : '', year ? '(' + year + ')' : ''].filter(Boolean).join(' ');
+    const parts = [];
+    if (num) parts.push(num);
+    if (album) parts.push(album);
+    if (artist) parts.push(artist);
+    if (block) parts.push(block);
+    if (titlePart) parts.push(titlePart);
+    return parts.join(' - ');
   }
 
   /* ---------- compare a local guess with an online release ---------- */
@@ -413,12 +513,16 @@
     add('artist', 'Artist');
     add('album', 'Album');
     add('year', 'Year');
-    const fa = fields[0], fl = fields[1], fy = fields[2];
+    add('label', 'Label');
+    add('catno', 'Record number');
+    const fa = fields[0], fl = fields[1], fy = fields[2], flb = fields[3], fc = fields[4];
     let st = 'new', label = 'Not in this file';
     if (fl.local || fa.local) {
       if (fl.same === false) { st = 'differ'; label = 'Album differs'; }
       else if (fa.same === false) { st = 'differ'; label = 'Artist differs'; }
       else if (fl.same === true && fy.same === false) { st = 'differ'; label = 'Year differs'; }
+      else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && flb.same === false) { st = 'differ'; label = 'Label differs'; }
+      else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && fc.same === false) { st = 'differ'; label = 'Record number differs'; }
       else if (fl.same === true && (fa.same === true || fa.same === null)) { st = 'match'; label = 'Matches'; }
       else if (fl.same === null && fa.same === true) { st = 'match'; label = 'Artist matches'; }
       else { st = 'match'; label = 'Likely match'; }
@@ -444,23 +548,29 @@
     const artist = (r['artist-credit'] || []).map((a) => (a.name || (a.artist && a.artist.name) || '') + (a.joinphrase || '')).join('').replace(/\s+/g, ' ').trim();
     const rg = r['release-group'] || {};
     const types = [rg['primary-type']].concat(rg['secondary-types'] || []).filter(Boolean);
-    const labels = [], formats = [];
-    for (const li of r['label-info'] || []) { const n = li && li.label && li.label.name; if (n && labels.indexOf(n) < 0) labels.push(n); }
+    const labels = [], catnos = [], formats = [];
+    for (const li of r['label-info'] || []) {
+      const n = li && li.label && li.label.name; if (n && labels.indexOf(n) < 0) labels.push(n);
+      const cn = li && li['catalog-number']; if (cn && catnos.indexOf(cn) < 0) catnos.push(cn);
+    }
     for (const md of r.media || []) { if (md && md.format && formats.indexOf(md.format) < 0) formats.push(md.format); }
     return {
       id: str(r.id), title: collapse(r.title), artist: artist,
       year: (str(r.date).match(/(?:19|20)\d{2}/) || [''])[0], date: str(r.date),
       country: str(r.country), status: str(r.status), type: types.join(' + '),
-      tracks: Number(r['track-count']) || 0, formats: formats.join(', '), label: labels.join(', '),
+      tracks: Number(r['track-count']) || 0, formats: formats.join(', '), label: labels.join(', '), catno: catnos.join(' / '),
       score: Number(r.score) || 0, source: 'MusicBrainz', url: r.id ? 'https://musicbrainz.org/release/' + r.id : '',
     };
+  }
+  function itLabel(s) {
+    return cleanTagValue('label', str(s || '').replace(/^[\u2117\u00A9]\s*/g, '').replace(/^(?:19|20)\d{2}\s*/, ''));
   }
   function itCandidate(r) {
     return {
       id: r.collectionId ? 'itunes-' + r.collectionId : '', title: collapse(r.collectionName), artist: collapse(r.artistName),
       year: (str(r.releaseDate).match(/(?:19|20)\d{2}/) || [''])[0], date: str(r.releaseDate).slice(0, 10),
       country: str(r.country), status: '', type: collapse(r.collectionType || 'Album'),
-      tracks: Number(r.trackCount) || 0, formats: '', label: collapse(r.copyright || ''), score: 0,
+      tracks: Number(r.trackCount) || 0, formats: '', label: itLabel(r.copyright || ''), catno: '', score: 0,
       source: 'iTunes', url: str(r.collectionViewUrl),
     };
   }
@@ -506,8 +616,8 @@
   }
 
   const api = {
-    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, compare, sameText, normKey,
-    musicbrainzQuery, lookup,
+    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
+    compare, sameText, normKey, musicbrainzQuery, lookup,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftAlbums = api;

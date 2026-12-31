@@ -130,7 +130,7 @@ test('lookup uses MusicBrainz first and falls back to the iTunes Search API', as
       id: 'mb-1', title: 'Albums', score: 100, date: '2020-04-01', country: 'JP', status: 'Official',
       'artist-credit': [{ name: 'Sangatsu no Phantasia', joinphrase: '' }],
       'release-group': { 'primary-type': 'Album', 'secondary-types': [] },
-      'label-info': [{ label: { name: 'Sacra Music' } }],
+      'label-info': [{ label: { name: 'Sacra Music' }, 'catalog-number': 'VVCL-1234' }],
       media: [{ format: 'CD' }, { format: 'CD' }], 'track-count': 12,
     }],
   };
@@ -150,6 +150,7 @@ test('lookup uses MusicBrainz first and falls back to the iTunes Search API', as
   assert.equal(c.tracks, 12);
   assert.equal(c.formats, 'CD');
   assert.equal(c.label, 'Sacra Music');
+  assert.equal(c.catno, 'VVCL-1234');
   assert.equal(c.url, 'https://musicbrainz.org/release/mb-1');
   assert.equal(Albums.musicbrainzQuery({ artist: 'A', album: 'B' }), 'release:"B" AND artist:"A"');
   assert.equal(Albums.musicbrainzQuery({ artist: 'A' }), 'artist:"A"');
@@ -166,9 +167,76 @@ test('lookup uses MusicBrainz first and falls back to the iTunes Search API', as
   assert.equal(res2.candidates[0].title, '方寸');
   assert.equal(res2.candidates[0].year, '2018');
   assert.equal(res2.candidates[0].tracks, 10);
+  assert.equal(res2.candidates[0].label, 'Sacra Music');
+  assert.equal(res2.candidates[0].catno, '');
   assert.equal(res2.candidates[0].url, 'https://music.apple.com/album/42');
   const fail = async () => { throw new Error('offline'); };
   const res3 = await Albums.lookup({ artist: 'X' }, { fetch: fail });
   assert.equal(res3.candidates.length, 0);
   assert.equal(res3.note, 'offline');
+});
+
+test('record format: album name with label, record number and year', () => {
+  assert.equal(
+    Albums.formatAlbumName({ label: 'Sacra Music', album: '四角運命', artist: 'Sangatsu no Phantasia', catno: 'VVCL-1234', year: '2020' }),
+    'Sacra Music - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)'
+  );
+  assert.equal(Albums.formatAlbumName({ album: 'Albums', artist: 'Sangatsu no Phantasia', year: '2020' }), 'Albums - Sangatsu no Phantasia - (2020)');
+  assert.equal(Albums.formatAlbumName({ album: 'Bad: Album?', label: 'L', catno: '(X-1)' }), 'L - Bad Album - (X-1)');
+  assert.equal(Albums.formatAlbumName({}), '');
+});
+
+test('track names: two-digit or three-digit number, record block and version mix', () => {
+  const base = { track: '3', album: '四角運命', albumArtist: 'Sangatsu no Phantasia', catno: 'VVCL-1234', year: '2020', title: 'Koi wa Kirai', version: 'Extended Mix' };
+  assert.equal(Albums.formatTrackName(base), '03 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)');
+  assert.equal(Albums.formatTrackName(Object.assign({}, base, { track: '105', tracks: 120 })), '105 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)');
+  assert.equal(Albums.formatTrackName(Object.assign({}, base, { track: '7', tracks: 120, title: 'Song (Radio Edit)', version: '' })), '007 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Song (Radio Edit)');
+  assert.equal(Albums.formatTrackName({ track: '1', album: 'Albums', artist: 'A', year: '2020', title: 'Track One' }), '01 - Albums - A - (2020) - Track One');
+  assert.equal(Albums.trackPad('5', 0), '05');
+  assert.equal(Albums.trackPad('5', 99), '05');
+  assert.equal(Albums.trackPad('5', 100), '005');
+  assert.equal(Albums.formatTrackName({}), '');
+  assert.deepEqual(Albums.splitVersion('Song (Club Mix)'), { name: 'Song', version: 'Club Mix' });
+  assert.deepEqual(Albums.splitVersion('Song'), { name: 'Song', version: '' });
+});
+
+test('guess record fields from folder and file names in the record format', () => {
+  const f = Albums.parseName('Sacra Music - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)', { folder: true });
+  assert.equal(f.label, 'Sacra Music'); assert.equal(f.album, '四角運命'); assert.equal(f.artist, 'Sangatsu no Phantasia');
+  assert.equal(f.catno, 'VVCL-1234'); assert.equal(f.year, '2020');
+  const f2 = Albums.parseName('四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)', { folder: true });
+  assert.equal(f2.album, '四角運命'); assert.equal(f2.artist, 'Sangatsu no Phantasia'); assert.equal(f2.catno, 'VVCL-1234'); assert.equal(f2.year, '2020');
+  const tr = Albums.parseName('001 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix).mp3');
+  assert.equal(tr.track, '1'); assert.equal(tr.album, '四角運命'); assert.equal(tr.albumArtist, 'Sangatsu no Phantasia');
+  assert.equal(tr.catno, 'VVCL-1234'); assert.equal(tr.year, '2020'); assert.equal(tr.title, 'Koi wa Kirai'); assert.equal(tr.version, 'Extended Mix');
+  const tr2 = Albums.parseName('01 - Album Name - Album Artist - Track Name.mp3');
+  assert.equal(tr2.track, '1'); assert.equal(tr2.album, 'Album Name'); assert.equal(tr2.albumArtist, 'Album Artist'); assert.equal(tr2.title, 'Track Name');
+  const h = Albums.guessHints({ name: '03 - Koi wa Kirai.mp3', folder: 'Sacra Music - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)', tags: {} });
+  assert.equal(h.label, 'Sacra Music'); assert.equal(h.catno, 'VVCL-1234'); assert.equal(h.year, '2020'); assert.equal(h.album, '四角運命');
+  assert.equal(h.albumArtist, 'Sangatsu no Phantasia'); assert.equal(h.sources.catno, 'folder name'); assert.equal(h.sources.label, 'folder name');
+});
+
+test('read label and record number tags and compare label and record number', () => {
+  const tags = Albums.parseTags(id3v23([['TIT2', 'Song'], ['TPUB', 'Sacra Music'], ['TCOP', '℗ 2020 Sacra Music']]));
+  assert.equal(tags.label, 'Sacra Music');
+  assert.equal(tags.copyright, 'Sacra Music');
+  const f = Albums.parseTags(flacBytes(['TITLE=Song', 'LABEL=Sacra Music', 'CATALOGNUMBER=VVCL-1234']));
+  assert.equal(f.label, 'Sacra Music'); assert.equal(f.catno, 'VVCL-1234');
+  const ok = Albums.compare({ artist: 'A', album: 'B', year: '2020', label: 'Sacra Music', catno: 'VVCL-1234' }, { artist: 'A', title: 'B', year: '2020', label: 'Sacra Music', catno: 'VVCL-1234' });
+  assert.equal(ok.label, 'Matches'); assert.equal(ok.diffs.length, 0);
+  const lb = Albums.compare({ artist: 'A', album: 'B', year: '2020', label: 'Old Label' }, { artist: 'A', title: 'B', year: '2020', label: 'Sacra Music' });
+  assert.equal(lb.label, 'Label differs'); assert.equal(lb.state, 'differ');
+  const cn = Albums.compare({ artist: 'A', album: 'B', year: '2020', catno: 'X-1' }, { artist: 'A', title: 'B', year: '2020', catno: 'X-2' });
+  assert.equal(cn.label, 'Record number differs');
+});
+
+test('a plain folder name does not override the album from the track file name', () => {
+  const h = Albums.guessHints({ name: '001 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix).mp3', folder: 'Folder', tags: {} });
+  assert.equal(h.album, '四角運命');
+  assert.equal(h.albumArtist, 'Sangatsu no Phantasia');
+  assert.equal(h.catno, 'VVCL-1234');
+  assert.equal(h.title, 'Koi wa Kirai');
+  assert.equal(h.version, 'Extended Mix');
+  assert.equal(h.sources.album, 'file name');
+  assert.equal(Albums.formatTrackName(h), '01 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)');
 });
