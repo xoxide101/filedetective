@@ -2150,33 +2150,42 @@
   }
 
   /* ---------- file actions ---------- */
+  /* Full path of a library file: the library root path (for example \\\\192.168.43.8\\folder\\folder) plus the file path inside it. */
+  function joinFullPath(root, rel) {
+    const b = String(root || '').replace(/[\\/]+$/, '');
+    const r = String(rel || '').replace(/^[\\/]+/, '');
+    if (!b) return r;
+    const win = /^[A-Za-z]:[\\/]/.test(b) || b.indexOf('\\') >= 0;
+    return b + (win ? '\\' : '/') + (win ? r.replace(/\//g, '\\') : r.replace(/\\/g, '/'));
+  }
   async function openRow(id) {
     try {
       qpClose(); closeCompareModal();
       toast('Opening in FileCraft…');
       const meta = await api('/api/files/' + id);
       const size = Number(meta.size) || 0;
+      const fullPath = joinFullPath(meta.rootPath || meta.libraryPath || '', meta.relPath || meta.name || '');
       if (L.storeMode === 'browser') {
         if (size > BIG_OPEN_BYTES && window.FileCraftBrowser && typeof window.FileCraftBrowser.openBlob === 'function') {
           const f = await window.FileCraftBrowser.openBlob(id, dbSlug());
-          window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, file: f, type: meta.mime, lastModified: meta.mtimeMs } }));
+          window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, file: f, type: meta.mime, lastModified: meta.mtimeMs, fullPath } }));
           return;
         }
         const bytes = await window.FileCraftBrowser.readFile(id, dbSlug());
-        window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes, type: meta.mime, lastModified: meta.mtimeMs } }));
+        window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes, type: meta.mime, lastModified: meta.mtimeMs, fullPath } }));
         return;
       }
       const rawUrl = withDb('/api/files/' + id + '/raw');
       if (size > BIG_OPEN_BYTES) {
         /* Large file on the local server: FileCraft fetches only the start; media plays from the stream. */
-        window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, type: meta.mime, lastModified: meta.mtimeMs,
+        window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, type: meta.mime, lastModified: meta.mtimeMs, fullPath,
           remote: { url: rawUrl, headUrl: rawUrl + '&head=' + BIG_HEAD_BYTES, size: size, sha256: meta.sha256 || '' } } }));
         return;
       }
       const res = await fetch(rawUrl);
       if (!res.ok) throw new Error('The file is no longer on disk. Scan the source again.');
       const bytes = new Uint8Array(await res.arrayBuffer());
-      window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes, type: meta.mime, lastModified: meta.mtimeMs } }));
+      window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes, type: meta.mime, lastModified: meta.mtimeMs, fullPath } }));
     } catch (e) { toast('Could not open the file: ' + (e.message || e)); }
   }
   async function openText(id) {

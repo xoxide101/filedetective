@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 61;
+  const BUILD = 62;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -34,6 +34,29 @@
   }
   function folderOf(rel) { const r = String(rel || ''); const i = r.lastIndexOf('/'); return i >= 0 ? r.slice(0, i) : ''; }
   function baseFileName(name) { return String(name || '').replace(/^.*[\\/]/, ''); }
+  /* ---------- full path and English (converted) name shown in the report ---------- */
+  const BASE_PATH_KEY = 'fc-base-path';
+  function baseFolderPath() { try { return String(localStorage.getItem(BASE_PATH_KEY) || '').trim(); } catch (e) { return ''; } }
+  function joinFullPath(base, rel) {
+    const b = String(base || '').replace(/[\\/]+$/, '');
+    const r = String(rel || '').replace(/^[\\/]+/, '');
+    if (!b) return r;
+    const win = /^[A-Za-z]:[\\/]/.test(b) || b.indexOf('\\') >= 0;
+    return b + (win ? '\\' : '/') + (win ? r.replace(/\//g, '\\') : r.replace(/\\/g, '/'));
+  }
+  function folderOfPath(full) { const s = String(full || ''); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i > 0 ? s.slice(0, i) : ''; }
+  /* Full path of a case file: the library path when known, else the folder path set in this browser plus the file name. */
+  function fullPathOf(entry) {
+    if (!entry) return '';
+    const name = String(entry.name || '');
+    if (entry.fullPath) return entry.fullPath;
+    const base = baseFolderPath();
+    if (!base) return name;
+    const segs = name.replace(/\\/g, '/').split('/').filter(Boolean);
+    const bsegs = base.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (segs.length > 1 && bsegs.length && segs[0].toLowerCase() === bsegs[bsegs.length - 1].toLowerCase()) return joinFullPath(base, segs.slice(1).join('/'));
+    return joinFullPath(base, name);
+  }
   const ENC_NAMES = { 'utf-8': 'UTF-8', 'windows-1252': 'Windows-1252', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', iso88591: 'ISO-8859-1' };
   const encName = (e) => ENC_NAMES[e] || e;
 
@@ -57,7 +80,7 @@
     busy: false,
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
     lib: null, dbAdding: null, dbs: [],
-    sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '', pendingSelFocus: '', archiving: false,
+    sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '', pendingSelFocus: '', archiving: false, enName: {},
     dialog: null, tempWarned: false,
     types: { q: '', state: 'all', group: 'all' },
   };
@@ -123,7 +146,7 @@
     const entry = {
       id: ++state.seq, file, name: displayName || file.name || 'untitled', size: file.size || 0, mtime: file.lastModified || Date.now(),
       bytes: null, verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null,
-      big: false, head: null, remoteUrl: '',
+      big: false, head: null, remoteUrl: '', fullPath: (file && file.fullPath) || '',
     };
     try {
       if ((typeof file.remoteHeadUrl === 'string' && file.remoteHeadUrl) || (file.size || 0) > BIG_FILE_BYTES) {
@@ -579,7 +602,7 @@
     if (entry.tempSkip) return;
     (async () => {
       try {
-        const rec = { kind: entry.type === 'folder' ? 'folder' : 'file', name: entry.name, mtime: entry.mtime || Date.now(), seq: entry.id };
+        const rec = { kind: entry.type === 'folder' ? 'folder' : 'file', name: entry.name, mtime: entry.mtime || Date.now(), seq: entry.id, fullPath: entry.fullPath || '' };
         if (entry.type === 'folder') {
           const budget = { files: 0, bytes: 0, over: false };
           const tree = await serializeStoredNode(entry.node, budget);
@@ -692,6 +715,7 @@
         }
       } catch (e) { continue; }
       entry.tempKey = rec.key;
+      entry.fullPath = rec.fullPath || '';
       if (Array.isArray(rec.savedIn)) entry.savedIn = cleanSavedRecs(rec.savedIn);
       else if (rec.savedTo || rec.savedSlug) entry.savedIn = [{ slug: rec.savedSlug || '', name: rec.savedTo || rec.savedSlug || '', libId: 0 }];
       else entry.savedIn = [];
@@ -1574,14 +1598,99 @@
   function copyBtn(text) {
     return ' <button class="fc-mini" data-action="copy" data-copy="' + esc(text) + '" title="Copy">Copy</button>';
   }
+  /* English name of a file: the English-letters name always, and "Try an English name" for English words with the chosen engine. */
+  function englishNameHTML(entry) {
+    if (!Names || typeof Names.cleanName !== 'function') return '';
+    const nm = baseFileName(entry.name);
+    const clean = Names.cleanName(nm);
+    const same = clean === nm;
+    const st = state.enName && state.enName[entry.id];
+    let html = '<b class="fc-en-letters">' + esc(clean) + '</b>' + (same ? ' <span class="fc-dim">— already English letters</span>' : copyBtn(clean));
+    if (same || typeof Names.englishName !== 'function') return html;
+    const ready = typeof Names.canTranslate === 'function' && Names.canTranslate();
+    const eng = (ready && Names.engineLabel) ? Names.engineLabel() : '';
+    if (st && st.busy) return html + '<div class="fc-en-row"><span class="fc-dim">' + esc(st.status || ('Trying an English name with ' + (st.engine || 'the English engine') + '…')) + '</span></div>';
+    if (st && st.text) return html + '<div class="fc-en-row"><b>' + esc(st.text) + '</b>' + copyBtn(st.text) + ' <span class="fc-dim">— English words from ' + esc(st.engine || 'the engine') + '</span> <button class="fc-mini" type="button" data-action="en-name-try" data-id="' + entry.id + '">Try again</button></div>';
+    html += '<div class="fc-en-row">' + (st && st.err ? '<span class="fc-mis">' + esc(st.err) + '</span> ' : '') +
+      '<button class="fc-mini" type="button" data-action="en-name-try" data-id="' + entry.id + '" title="' + esc(ready ? 'Turn the name into English words with ' + eng + '. Only the name goes to the engine.' : 'No English engine yet. Opens Language AI… to pick one.') + '">Try an English name</button>' +
+      (ready ? ' <span class="fc-dim">English words with ' + esc(eng) + '.</span>' : ' <span class="fc-dim">Needs an engine: press the button to open Language AI….</span>') + '</div>';
+    return html;
+  }
+  async function tryEnglishName(entry) {
+    if (!entry) return;
+    if (!Names || typeof Names.englishName !== 'function') { toast('Name tools are not loaded. Reload the page and try again.'); return; }
+    if (typeof Names.canTranslate === 'function' && !Names.canTranslate()) {
+      toast('No English engine yet. Pick one in Language AI…, then press Try an English name again.');
+      const ab = $('fc-ai-btn');
+      if (ab) ab.click();
+      return;
+    }
+    const nm = baseFileName(entry.name);
+    const eng = Names.engineLabel ? Names.engineLabel() : '';
+    state.enName[entry.id] = { busy: true, engine: eng, status: '' };
+    renderMain();
+    let last = 0;
+    try {
+      const res = await Names.englishName(nm, (t) => {
+        const st = state.enName && state.enName[entry.id];
+        if (!st) return;
+        st.status = String(t || '');
+        const now = Date.now();
+        if (now - last > 250) { last = now; const a = activeEntry(); if (a && a.id === entry.id) renderMain(); }
+      });
+      state.enName[entry.id] = { text: res, engine: eng };
+      toast('English name: ' + res);
+    } catch (e) {
+      state.enName[entry.id] = { err: (e && e.message) || String(e) };
+      toast('Could not get an English name: ' + state.enName[entry.id].err);
+    }
+    const cur = activeEntry();
+    if (cur && cur.id === entry.id) renderMain();
+  }
+  /* Folder path on this computer: lets Full path show the real folder of files added by name only. */
+  function openBasePathDialog() {
+    const cur = baseFolderPath();
+    const save = (val) => {
+      const v = String(val || '').trim().replace(/[\\/]+$/, '');
+      try { if (v) localStorage.setItem(BASE_PATH_KEY, v); else localStorage.removeItem(BASE_PATH_KEY); } catch (e) { /* ignore */ }
+      closeDialog();
+      toast(v ? 'Folder path saved. Full path now starts with ' + v + '.' : 'Folder path cleared. Full path shows the file name only.');
+      const a = activeEntry();
+      if (a) renderMain();
+    };
+    const cfg = {
+      title: 'Folder path on this computer',
+      sub: 'The browser does not tell FileCraft the folder of files you add by name. Type the folder here and Full path shows it, for example \\\\192.168.43.8\\folder\\folder or C:\\Users\\You\\Downloads.',
+      html: '<label class="fc-base-lab">Folder path<input type="text" id="fc-base-input" maxlength="400" placeholder="\\\\192.168.43.8\\folder\\folder" autocomplete="off" spellcheck="false" value="' + esc(cur) + '"></label>' +
+        '<p class="fc-lib-hint">Saved in this browser only. Files opened from the File library show their own full path. Leave the box empty to clear it.</p>',
+      msg: '',
+      buttons: [
+        { label: 'Cancel', act: closeDialog },
+        { label: 'Clear', act: () => save('') },
+        { label: 'Save', primary: true, act: () => { const el = $('fc-base-input'); save(el ? el.value : ''); } },
+      ],
+    };
+    openDialog(cfg);
+    setTimeout(() => {
+      const el = $('fc-base-input');
+      if (!el) return;
+      try { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* ignore */ }
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(el.value); } });
+    }, 40);
+  }
   function overviewHTML(entry) {
     const v = entry.verdict, h = entry.hashes || {};
     const ent = Hash.entropy(entry.bytes || entry.head || EMPTY_BYTES);
     const headLen = (entry.head || EMPTY_BYTES).length;
     const nameCheck = nameCheckText(v);
     let out = '<section class="fc-card"><h3>Identity</h3><dl class="fc-facts">';
-    out += dlRow('File name', esc(baseFileName(entry.name)));
-    out += dlRow('Full path', '<span class="fc-fullpath">' + esc(entry.name) + '</span>' + copyBtn(entry.name));
+    const nmBase = baseFileName(entry.name);
+    const enHtml = englishNameHTML(entry);
+    out += dlRow('File name', esc(nmBase));
+    if (enHtml) out += dlRow('English name', enHtml);
+    const fullNow = fullPathOf(entry);
+    out += dlRow('Full path', '<span class="fc-fullpath">' + esc(fullNow) + '</span>' + copyBtn(fullNow) +
+      (entry.fullPath ? '' : ' <button class="fc-mini" type="button" data-action="base-path" title="The browser does not tell FileCraft the folder of files you add by name. Set the folder path here, for example \\\\192.168.43.8\\folder\\folder.">' + (baseFolderPath() ? 'Change folder…' : 'Set folder…') + '</button>'));
     out += dlRow('Size', Hash.size(entry.size) + ' <span class="fc-dim">(' + entry.size.toLocaleString('en-US') + ' bytes)</span>');
     out += dlRow('Detected type', '<strong>' + esc(v.family) + '</strong>');
     out += dlRow('MIME type', '<code>' + esc(v.mime) + '</code>');
@@ -1866,8 +1975,8 @@
   }
   function previewFooterHTML(entry) {
     const v = entry.verdict || {};
-    const full = entry.name || '';
-    const loc = folderOf(full) || 'Case files';
+    const full = fullPathOf(entry) || entry.name || '';
+    const loc = folderOfPath(full) || 'Case files';
     return '<div class="fc-pv-foot">' +
       '<div class="fc-pv-path"><span>Full path</span><b>' + esc(full) + '</b>' + copyBtn(full) + '</div>' +
       '<div><span>File</span><b>' + esc(baseFileName(full)) + '</b></div>' +
@@ -3595,6 +3704,12 @@
     if (a === 'tree-check') { const key = btn.dataset.key || ''; state.pendingSelFocus = key; treeToggleCheck(key); renderSidebar(); return; }
     if (a === 'tree-sel-all') { treeSelectAll(!!btn.checked); return; }
     if (a === 'archive-add') { addSelectionToArchive(); return; }
+    if (a === 'base-path') { openBasePathDialog(); return; }
+    if (a === 'en-name-try') {
+      const eid = Number(btn.dataset.id) || 0;
+      tryEnglishName(state.entries.find((x) => x.id === eid) || activeEntry());
+      return;
+    }
     if (a === 'select') {
       state.home = false;
       treeClickSelect(btn, ev);
@@ -3940,6 +4055,7 @@
         } else {
           f = new File([d.bytes], d.name || 'file', { type: d.type || '', lastModified: d.lastModified || Date.now() });
         }
+        if (d.fullPath) f.fullPath = d.fullPath;
         await addFiles([f]);
         toast('Opened ' + (f.name || 'file') + ' in FileCraft');
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }

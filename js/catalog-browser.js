@@ -894,6 +894,7 @@
       id: f.id, libraryId: f.libraryId, folderId: f.folderId, name: f.name, relPath: f.relPath, ext: f.ext, kind: f.kind, mime: f.mime,
       size: f.size, mtimeMs: f.mtimeMs, sha256: f.sha256 || null, textSource: f.textSource || 'none', textState: f.textState || 'none',
       textChars: f.textChars || (f.text || '').length, ocr: false, note: f.textNote || f.note || '', libraryName: lib ? lib.name : '',
+      rootPath: lib ? (lib.rootPath || '') : '',
     };
   }
   function foldStats(db, libId, rel) {

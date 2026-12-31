@@ -149,6 +149,12 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-exp-empty .fc-empty-actions { justify-content: flex-start; margin: 12px 0 0; }
 .fc-exp-empty .btn.ghost { color: var(--ink); border-color: var(--line); background: var(--card); }
 .fc-exp-empty .btn.ghost:hover { background: var(--paper-2); }
+/* Report: English name row and the folder path dialog */
+.fc-en-row { margin-top: 4px; font-size: 12px; line-height: 1.45; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.fc-en-letters { font-weight: 600; overflow-wrap: anywhere; }
+.fc-base-lab { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; margin: 6px 0 8px; }
+.fc-base-lab input { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: 13px var(--sans); }
+.fc-base-lab input:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
 /* Case files selection: checkboxes, click + Ctrl range, and Add to archive */
 .fc-selbar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 2px 8px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 11.5px; }
 .fc-selbar[hidden] { display: none; }

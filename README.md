@@ -842,6 +842,35 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 62 shows the English (converted) name and the full folder path in the report.
+- **English name.** The Overview Identity card has an **English name** row under
+  **File name**. It always shows the English-letters name (`Names.cleanName`), for
+  example `DrimKvil. Korporatsiya grez.2026.DUB.WEB-DLRip.x264.seleZen.mkv`, with
+  **Copy**, or `— already English letters` when the name needs no change. When the
+  name has a non-Latin script, the row also has **Try an English name**: it sends
+  only the name to the English engine from **Language AI…** (for example the browser
+  built-in translator or a local LLM) and shows the English-words name below, with
+  **Copy** and **Try again**; the engine name is printed next to it. With no engine
+  set up, the button opens the Language AI… window. While the engine works the row
+  shows its status (for example the model download percent).
+- **Full path.** The **Full path** row (Overview and the Preview footer, with
+  **Location** = its folder) shows the full path of the file. Files opened from the
+  File library carry their real path: the library folder path plus the file path
+  inside it, for example `\\192.168.43.8\folder\folder\sub\file.mkv` (backslashes
+  for Windows paths, slashes for others). Browsers do not tell FileCraft the folder
+  of files added by name (Add file…, Add folder…, drag and drop), so the row has
+  **Set folder…**: type the folder once, for example `\\192.168.43.8\folder\folder`
+  or `C:\Users\You\Downloads`, and FileCraft shows `<folder>\<file name>`. The
+  setting is saved in this browser (localStorage `fc-base-path`), applies to every
+  case file added by name, and a picked folder name is not repeated when it equals
+  the last folder in the setting. **Clear** removes it. A file that came from the
+  File library keeps its own full path and has no Set folder button. The full path
+  is stored with Temp items, so it stays after a reload. The English-words try
+  result is not saved.
+- Build 61 Explorer link, Add file… / Add folder… and the clearer Case files
+  sidebar stay the same. 682 extensions are listed and 610 are supported.
+  Tests: 95 pass.
+
 Build 61 adds an Explorer link, renames the add buttons and makes the Case files sidebar clearer.
 - **Explorer** is in the top bar between **Home** and **Add file…**. It opens the Case
   files explorer: the file list on the left and the report on the right. It also opens
