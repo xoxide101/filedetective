@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 55** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 56** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -694,8 +694,11 @@ Build 42 adds **Clean names in linked library folders** and reads **old ZIP entr
   folder source): the dialog lists the files in that source whose names will
   change, with English letters or English words (the browser's built-in
   translator on this device). Press **Rename N files**: the browser asks for
-  permission to change files in the folder, then each file is copied to its
-  new name and the old name is removed, so the names change on disk. Subfolder
+  permission to change files in the folder, then each file is moved to its new
+  name (or, when the browser has no `move()`, copied as a whole and the old
+  name removed) without reading the file into memory, so files over 4 GB rename
+  on disk. ZIP archives whose entries change are still read, rebuilt and
+  written. Subfolder
   names stay as they are; a new name that would match a subfolder gets
   ` (2)`. File contents stay the same, the database file in the folder is
   written again with the new paths, and the library rows show the new names.
@@ -833,6 +836,30 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 56 opens and renames files larger than 4 GB.
+- Files over 256 MB are not loaded into memory as a whole. The main viewer (**Open file…**,
+  **Open folder**, drag and drop, File library **Open**) reads only the first 1 MB, names the
+  type from that start, and shows the size from the file. **Overview** shows
+  `Read: First 1.0 MB of 4.50 GB` and marks CRC32, MD5 and SHA-1 `not calculated`;
+  **Hex & text** shows the first 1 MB (1,024 hex pages); **Convert** shows a note in place of
+  copies. Large audio and video play from the file itself (in-tab file, linked folder) or
+  from the local server stream, not from a copy in memory.
+- In **Local server** mode, **Open** of a large file fetches only
+  `/api/files/:id/raw?head=1048576` (the new `head=N` option returns the first N bytes, at
+  most 64 MB). The server scan reads the first 1 MB of large files for the type and streams
+  the SHA-256 of files up to 16 GB (`FILECRAFT_HASH_MAX`, default 16 GB), so Overview shows
+  that SHA-256 with the note `The SHA-256 comes from the local server scan.`
+- **Clean names…** in the File library (linked folder) moves each renamed file with
+  `move()` when the browser has it, or writes the old `File`/`Blob` under the new name and
+  then removes the old name. The file bytes are not read into memory, so files over 4 GB
+  rename on disk.
+- **Add folder…** and **Link folder…** no longer copy files over 256 MB into browser
+  storage; such files stay available in the tab, or from the linked folder. After a page
+  reload, File library **Open** tells you to link the folder again or use Local server mode.
+- Large files are not kept in Temp. **Clean names → Save clean copies (ZIP)** stops with a
+  clear message when a file over 256 MB would be inside the ZIP, and **Rename in Case
+  files** still renames a large file in the list.
 
 Build 54 finds folder databases and stores folder sizes.
 - **Add folder…** and **Link folder…** look in the root of the chosen folder for a FileCraft
@@ -1066,6 +1093,12 @@ are in [docs/CATALOG.md](docs/CATALOG.md).
   `127.0.0.1` by default, stores its data in `server/data`, has no login and
   must not be exposed to the internet.
 - Hex pages are 1,024 bytes. Strings scan the first 2 MB and list up to 160.
+- Files over 256 MB open in a partial-read mode: only the first 1 MB is read in the
+  browser, media plays from the file or the server stream, and CRC32, MD5 and SHA-1
+  are not calculated (Local server mode adds the streamed SHA-256 from the scan).
+  Convert copies and clean ZIP copies are not made for these files. In the local
+  server, `/api/files/:id/raw?head=N` returns at most 64 MB, and scans hash files up
+  to 16 GB (`FILECRAFT_HASH_MAX`).
 - Text preview stops at 5,000 lines and 200 KB per ZIP entry; the Convert tab
   always works on the whole file.
 - ZIP extraction caps: 200 MB per entry, 512 MB per run, 400 files for
@@ -2180,6 +2213,40 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   the toast `Opened notes.txt in FileCraft`. Screenshot viewed:
   `shots/filecraft-101-build53-add-folder-all-files-1280.png`.
 
+- Build 56 (large files over 4 GB open and rename): `npm test` 94 pass (no new unit
+  tests); `check-types` 682 / 610 / 72 / 0. Local server in Node with a made sparse
+  4,831,838,208-byte file named `En nombre de otro.2026.DUB.NF.WEB-DLRip-AVC.x264.seleZen.mkv`
+  (Matroska header at byte 0): scan finished ready with 2 files; the MKV row was
+  `video/x-matroska`, kind `video`, size 4,831,838,208 and SHA-256
+  `4ee14a5d…52d477c0`; `/api/files/:id` returned that size and SHA-256;
+  `/api/files/:id/raw?head=1048576` returned 1,048,576 bytes with magic `1a 45 df a3`,
+  `?head=16` returned 16 bytes, and a small text file still came back whole. Preview
+  browser, static host, made `File` objects whose `size` reports 4,831,838,208 with a
+  1 MB body: opening one in the viewer gave verdict `Matroska video · video/x-matroska ·
+  4.50 GB`, default **Preview** with a `blob:` media source, Overview
+  `Entropy 0.00 bits per byte · first 1.0 MB only`, `First bytes (of the first 1.0 MB)`,
+  SHA-256/SHA-1/MD5/CRC32 `not calculated`, type fact `Read: First 1.0 MB of 4.50 GB`,
+  Convert `No copies for this large file.`, and Hex `Page 1 of 1024` with the first-part
+  note. The server-stream shape (made head URL and SHA-256 `abab…`) played from the
+  remote URL and showed `The SHA-256 comes from the local server scan.` **Clean names…**
+  listed the 4.50 GB file; **Save clean copies (ZIP)** stopped with `Could not save the
+  ZIP: "En: nombre de*otro.2026.mkv" is 4.50 GB, larger than 256 MB…`; **Rename in Case
+  files** renamed 2 items including the 4.50 GB MKV (sidebar `En nombre de otro.2026.mkv
+  Matroska video · 4.50 GB`). File library **Open** on a 4.50 GB row in browser mode
+  opened with 4.50 GB and a `blob:` media source; after a reload the same row said
+  `Could not open the file: This large file is kept in this browser only while its folder
+  is linked or the page stays open…`; **Add folder** of a 4.50 GB file made 0 full
+  `arrayBuffer()` reads. Linked folder (made directory handle, session only): **Clean
+  names** renamed the 4.50 GB file through `move()` with 0 byte-read calls and the row
+  kept size 4,831,838,208; a file whose handle has no `move()` was written as a whole
+  5-byte `Blob` under the new name; `openBlob` returned a 4.50 GB `File`. Test databases,
+  temp items and handles were removed after the checks and the profile was put back on its
+  master database `browser-chrome-luxu`. Screenshot viewed:
+  `shots/filecraft-107-build56-big-mkv-1280.png`. Not checked (Build 56): a real >4 GB
+  video played to the end in a browser (made files carry only 1 MB and do not play), the
+  user's local server and own >4 GB file, Windows, other browsers (Firefox/Safari),
+  `move()` on a real disk folder (a made handle stood in), a real browser folder chooser
+  with a >4 GB file, and entry renames inside a >4 GB ZIP archive (not supported).
 - Build 55 (Use database dialog with Make primary, refresh keeps the database in use):
   `npm test` 94 pass (no new unit tests); `check-types` 682 / 610 / 72 / 0. Preview browser,
   static host: **Use…** opened the dialog with `In use: b54-repro · primary (Master DB):

@@ -14,6 +14,8 @@
   const TAG_KEY = 'fc-browser-tag';
   const TEXT_EXT = new Set('txt text md markdown csv tsv json jsonl xml html htm css scss js mjs cjs ts tsx jsx py rb php java c h cpp hpp cs go rs swift kt sh bash bat ps1 sql log ini cfg conf yaml yml toml env rst tex'.split(' '));
   const TEXT_LIMIT = 2 * 1024 * 1024;
+  /* Files over this size are never read whole into browser storage (they can be over 4 GB). */
+  const PERSIST_FILE_MAX = 256 * 1024 * 1024;
 
   const handles = new Map();
   let memoryFiles = new Map();
@@ -99,6 +101,9 @@
   async function persistLibraryBytes(db, lib, files) {
     for (const x of files || []) {
       try {
+        /* Very large files are not copied into browser storage: they stay in memory for this
+           session or are read from the linked folder when opened. */
+        if ((x.file.size || 0) > PERSIST_FILE_MAX) continue;
         const buf = await x.file.arrayBuffer();
         await putBytesRec(bytesKey(db.slug, lib.id, x.rel), buf);
       } catch (e) { /* file stays in memory for this session */ }
@@ -646,6 +651,30 @@
           if (exists) { errors.push(oldRel + ': a file named "' + newBase + '" already exists there.'); continue; }
         }
         const fh = await dir.getFileHandle(oldBase);
+        if (!wantZip) {
+          /* Plain rename: move or copy the File as a whole and never read it into memory,
+             so files larger than 4 GB rename fine. */
+          if (newBase === oldBase) continue;
+          let moved = false;
+          if (typeof fh.move === 'function') {
+            try { await fh.move(newBase); moved = true; } catch (e) { moved = false; }
+          }
+          if (!moved) {
+            const oldFile = await fh.getFile();
+            const out = await dir.getFileHandle(newBase, { create: true });
+            const w = await out.createWritable();
+            try { await w.write(oldFile); await w.close(); }
+            catch (e) { try { await out.remove(); } catch (e2) { /* ignore */ } throw e; }
+            await dir.removeEntry(oldBase);
+          }
+          rec.relPath = newRel; rec.name = newBase;
+          rec.ext = newBase.indexOf('.') > 0 ? newBase.slice(newBase.lastIndexOf('.') + 1).toLowerCase() : '';
+          rec.mtimeMs = Date.now();
+          used.add(newRel);
+          nameChanged++;
+          done.push({ oldRel, newRel, id: rec.id });
+          continue;
+        }
         const oldBytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
         if (wantZip) {
           /* Rewrite the archive with the new entry names, then write it under its new name. */
@@ -682,17 +711,7 @@
           done.push({ oldRel, newRel, id: rec.id, entries: n });
           continue;
         }
-        const out = await dir.getFileHandle(newBase, { create: true });
-        const w = await out.createWritable();
-        try { await w.write(oldBytes); await w.close(); }
-        catch (e) { try { await out.remove(); } catch (e2) { /* ignore */ } throw e; }
-        await dir.removeEntry(oldBase);
-        rec.relPath = newRel; rec.name = newBase;
-        rec.ext = newBase.indexOf('.') > 0 ? newBase.slice(newBase.lastIndexOf('.') + 1).toLowerCase() : '';
-        rec.mtimeMs = Date.now();
-        used.add(newRel);
-        nameChanged++;
-        done.push({ oldRel, newRel, id: rec.id });
+        throw new Error('nothing to rename.');
       } catch (e) {
         errors.push(oldRel + ': ' + (e && e.message ? e.message : String(e)));
       }
@@ -746,6 +765,46 @@
     const lib = db.libraries.find((l) => l.id === f.libraryId);
     if (!lib) throw err(404, 'Source not found.');
     return readBytesDeep(db, lib, f.relPath, 0);
+  }
+  /* Open a file without reading all of it: a linked folder gives a disk-backed File
+     that the browser streams. Used for files over 256 MB. */
+  async function openBlobDeep(db, lib, relPath, depth, name, type, mtime) {
+    const link = db.pulls && db.pulls[lib.id];
+    if (lib.source === 'pull' && link && depth < 8) {
+      const odb = await getDb(link.originDb);
+      if (!odb) throw err(404, 'The database "' + (link.originDbName || '') + '" is not in this browser now. Add its folder again.');
+      const olib = odb.libraries.find((l) => l.slug === link.originLibrarySlug);
+      if (!olib) throw err(404, 'The source "' + (link.originLibraryName || '') + '" is not in "' + (link.originDbName || '') + '" now. Add its folder again.');
+      return openBlobDeep(odb, olib, relPath, depth + 1, name, type, mtime);
+    }
+    const handle = await handleForLib(db, lib);
+    if (handle) {
+      if (!(await ensurePerm(handle, 'read'))) throw err(409, 'Allow access to the folder again, then open the file.');
+      const parts = String(relPath).split('/');
+      try {
+        let dir = handle;
+        for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
+        const fh = await dir.getFileHandle(parts[parts.length - 1]);
+        return await fh.getFile();
+      } catch (e) { throw err(404, 'The file is no longer in that folder. Press Rescan.'); }
+    }
+    const mem = memoryFiles.get(db.slug + ':' + lib.id);
+    if (mem) {
+      const hit = mem.find((x) => x.rel === relPath);
+      if (hit) return hit.file;
+    }
+    let saved = null;
+    try { saved = await getBytesRec(bytesKey(db.slug, lib.id, relPath)); } catch (e) { saved = null; }
+    if (saved != null) return new File([saved instanceof Uint8Array ? saved : new Uint8Array(saved)], name || 'file', { type: type || '', lastModified: mtime || Date.now() });
+    throw err(404, 'This large file is kept in this browser only while its folder is linked or the page stays open. Link its folder again, or use Local server mode, to open it.');
+  }
+  async function openBlob(id, dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const f = db.files.find((x) => x.id === Number(id));
+    if (!f) throw err(404, 'File not found in the catalog.');
+    const lib = db.libraries.find((l) => l.id === f.libraryId);
+    if (!lib) throw err(404, 'Source not found.');
+    return openBlobDeep(db, lib, f.relPath, 0, f.name, f.mime, f.mtimeMs);
   }
 
   /* ---------- list, browse, search, storage ---------- */
@@ -1714,7 +1773,7 @@
   async function tempClear() { await tempReq('readwrite', (s) => s.clear()); }
 
   window.FileCraftBrowser = {
-    api, readFile, addFolderFromHandle, addFolderFromFiles, exportFile,
+    api, readFile, openBlob, addFolderFromHandle, addFolderFromFiles, exportFile,
     parseDbFile, readFolderDbFile, folderFileList, useFolderDatabase, useFolderDatabaseFromFiles,
     saveAll, clearData, setDefault, exportDatabase, importDatabase,
     saveFolderFile, renameFolderFile, deleteFolderFile, loadFolderFile,

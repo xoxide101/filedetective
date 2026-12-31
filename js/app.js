@@ -9,7 +9,12 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 55;
+  const BUILD = 56;
+  /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
+     the first part, and plays or saves large media from the File or the server stream. */
+  const BIG_FILE_BYTES = 256 * 1024 * 1024;
+  const BIG_SAMPLE_BYTES = 1024 * 1024;
+  const EMPTY_BYTES = new Uint8Array(0);
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -110,12 +115,36 @@
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
   }
 
+  function bigHashes(preSha256) {
+    return { crc32: '', md5: '', sha1: '', sha256: preSha256 || '', big: true };
+  }
   async function analyzeFile(file, displayName) {
     const entry = {
       id: ++state.seq, file, name: displayName || file.name || 'untitled', size: file.size || 0, mtime: file.lastModified || Date.now(),
       bytes: null, verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null,
+      big: false, head: null, remoteUrl: '',
     };
     try {
+      if ((typeof file.remoteHeadUrl === 'string' && file.remoteHeadUrl) || (file.size || 0) > BIG_FILE_BYTES) {
+        /* Large file: read only the first part. Never load all bytes into memory. */
+        entry.big = true;
+        let head;
+        if (file.remoteHeadUrl) {
+          entry.remoteUrl = file.remoteUrl || '';
+          const res = await fetch(file.remoteHeadUrl);
+          if (!res.ok) throw new Error('The file is no longer on disk. Scan the source again.');
+          head = new Uint8Array(await res.arrayBuffer());
+          entry.size = Number(file.size) || head.length;
+        } else {
+          head = new Uint8Array(await file.slice(0, Math.min(BIG_SAMPLE_BYTES, file.size)).arrayBuffer());
+          entry.size = file.size;
+        }
+        entry.head = head;
+        entry.verdict = Identify.identify(head, entry.name);
+        entry.hashes = bigHashes(file.preSha256 || '');
+        entry.facts = await collectFacts(entry);
+        return entry;
+      }
       const buf = await file.arrayBuffer();
       entry.bytes = new Uint8Array(buf);
       entry.size = entry.bytes.length;
@@ -164,11 +193,14 @@
         facts.push([label, typeof val === 'boolean' ? (val ? 'yes' : 'no') : String(val)]);
       }
     }
-    if (v.kind === 'image') {
+    if (entry.big) {
+      facts.push(['Read', 'First ' + Hash.size((entry.head || EMPTY_BYTES).length) + ' of ' + Hash.size(entry.size) + ' — the file is larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft does not load all of it into the browser.']);
+    }
+    if (v.kind === 'image' && !entry.big) {
       const dim = await probeImage(b, v.mime);
       if (dim) facts.push(['Pixels', dim.w + ' × ' + dim.h]);
     }
-    if (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail') {
+    if (!entry.big && (v.kind === 'text' || v.kind === 'code' || v.kind === 'mail')) {
       const d = decodeText(entry, 'auto');
       const text = d.text;
       const lines = text.split(/\r\n|\r|\n/).length;
@@ -513,7 +545,7 @@
             return;
           }
           rec.tree = tree; rec.size = budget.bytes;
-        } else { rec.blob = entry.file || null; rec.size = entry.size || 0; }
+        } else { rec.blob = !entry.big && entry.file instanceof Blob ? entry.file : null; rec.size = entry.size || 0; if (entry.big) rec.big = true; }
         const sl0 = savedList(entry);
         rec.savedIn = sl0;
         rec.savedTo = sl0.length ? sl0[sl0.length - 1].name : ''; rec.savedSlug = sl0.length ? sl0[sl0.length - 1].slug : '';
@@ -594,7 +626,7 @@
     try { list = await cat.tempList(); } catch (e) { return; }
     if (!Array.isArray(list) || !list.length) return;
     list.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-    let added = 0;
+    let added = 0, bigSkipped = 0;
     for (const rec of list) {
       if (!rec || !rec.name) continue;
       let entry = null;
@@ -605,6 +637,7 @@
           entry = { id: ++state.seq, type: 'folder', name: rec.name, node, openPath: '', file: null, size: rec.size || 0, mtime: rec.mtime || Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null };
         } else {
           const blob = rec.blob || null;
+          if (rec.big && !blob) { bigSkipped++; continue; }
           const file = new File([blob || new Blob([])], rec.name, { type: (blob && blob.type) || '', lastModified: rec.mtime || Date.now() });
           entry = await analyzeFile(file, rec.name);
           entry.size = Number(rec.size) || entry.size;
@@ -627,6 +660,7 @@
       state.entries.push(entry);
       added++;
     }
+    if (bigSkipped) toast('A file larger than ' + Hash.size(BIG_FILE_BYTES) + ' is not kept in Temp. Open it again from the File library.');
     if (!added) return;
     if (!activeEntry()) {
       state.active = state.entries[0].id;
@@ -1391,7 +1425,8 @@
   }
   function overviewHTML(entry) {
     const v = entry.verdict, h = entry.hashes || {};
-    const ent = Hash.entropy(entry.bytes);
+    const ent = Hash.entropy(entry.bytes || entry.head || EMPTY_BYTES);
+    const headLen = (entry.head || EMPTY_BYTES).length;
     const nameCheck = nameCheckText(v);
     let out = '<section class="fc-card"><h3>Identity</h3><dl class="fc-facts">';
     out += dlRow('File name', esc(baseFileName(entry.name)));
@@ -1404,16 +1439,18 @@
     out += dlRow('Name check', '<span class="fc-check ' + (v.nameMatches === true ? 'ok' : v.nameMatches === false ? 'bad' : 'dim') + '">' + nameCheck + '</span>');
     out += dlRow('Evidence', esc(v.evidence));
     out += dlRow('Modified', esc(fmtDate(entry.mtime)));
-    out += dlRow('Entropy', ent.toFixed(2) + ' bits per byte <span class="fc-dim">— ' + esc(entNote(ent)) + '</span>');
-    out += dlRow('First bytes', '<code class="fc-wrap">' + esc(firstHex(entry.bytes, 24)) + '</code>');
+    out += dlRow('Entropy', ent.toFixed(2) + ' bits per byte <span class="fc-dim">— ' + esc(entNote(ent)) + (entry.big ? ' · first ' + Hash.size(headLen) + ' only' : '') + '</span>');
+    out += dlRow(entry.big ? 'First bytes (of the first ' + Hash.size(headLen) + ')' : 'First bytes', '<code class="fc-wrap">' + esc(firstHex(entry.bytes || entry.head || EMPTY_BYTES, 24)) + '</code>');
     out += '</dl></section>';
 
     out += '<section class="fc-card"><h3>Checksums</h3><dl class="fc-facts">';
     if (h.error) out += dlRow('Note', esc(h.error));
-    out += dlRow('SHA-256', '<code class="fc-hash" data-hash="sha256">' + esc(h.sha256 || '…') + '</code>' + (h.sha256 ? copyBtn(h.sha256) : ''));
-    out += dlRow('SHA-1', '<code class="fc-hash" data-hash="sha1">' + esc(h.sha1 || '…') + '</code>' + (h.sha1 ? copyBtn(h.sha1) : ''));
-    out += dlRow('MD5', '<code class="fc-hash" data-hash="md5">' + esc(h.md5 || '…') + '</code>' + copyBtn(h.md5 || ''));
-    out += dlRow('CRC32', '<code class="fc-hash" data-hash="crc32">' + esc(h.crc32 || '…') + '</code>' + copyBtn(h.crc32 || ''));
+    const noHash = entry.big ? 'not calculated' : '…';
+    out += dlRow('SHA-256', '<code class="fc-hash" data-hash="sha256">' + esc(h.sha256 || noHash) + '</code>' + (h.sha256 ? copyBtn(h.sha256) : ''));
+    out += dlRow('SHA-1', '<code class="fc-hash" data-hash="sha1">' + esc(h.sha1 || noHash) + '</code>' + (h.sha1 ? copyBtn(h.sha1) : ''));
+    out += dlRow('MD5', '<code class="fc-hash" data-hash="md5">' + esc(h.md5 || noHash) + '</code>' + (h.md5 ? copyBtn(h.md5) : ''));
+    out += dlRow('CRC32', '<code class="fc-hash" data-hash="crc32">' + esc(h.crc32 || noHash) + '</code>' + (h.crc32 ? copyBtn(h.crc32) : ''));
+    if (entry.big) out += dlRow('Note', 'This file is larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft reads only its first ' + Hash.size(headLen) + ', so CRC32, MD5 and SHA-1 are not calculated' + (h.sha256 ? '. The SHA-256 comes from the local server scan.' : ', and SHA-256 is not calculated either.'));
     out += '</dl></section>';
 
     if (entry.facts && entry.facts.length) {
@@ -1428,7 +1465,7 @@
   /* ---------- hex + strings ---------- */
   const HEX_PER = 1024;
   function hexPageHTML(entry) {
-    const b = entry.bytes, len = b.length;
+    const b = entry.bytes || entry.head || EMPTY_BYTES, len = b.length;
     const pages = Math.max(1, Math.ceil(len / HEX_PER));
     let off = entry.hexOff || 0;
     if (off > (pages - 1) * HEX_PER) off = (pages - 1) * HEX_PER;
@@ -1469,7 +1506,10 @@
   }
   function hexHTML(entry) {
     if (entry.error) return '<div class="fc-card fc-msg bad">This file could not be read: ' + esc(entry.error) + '</div>';
-    return hexPageHTML(entry) + '<p class="fc-note">Hex shows the raw bytes: offset, 16 bytes in hex, then the same bytes as characters (· means not printable).</p>';
+    const note = entry.big
+      ? '<p class="fc-note">This file is larger than ' + Hash.size(BIG_FILE_BYTES) + ', so FileCraft reads only its first ' + Hash.size((entry.head || EMPTY_BYTES).length) + '. Hex and strings below cover that first part only.</p>'
+      : '<p class="fc-note">Hex shows the raw bytes: offset, 16 bytes in hex, then the same bytes as characters (· means not printable).</p>';
+    return hexPageHTML(entry) + note;
   }
 
   /* ---------- convert list ---------- */
@@ -1483,6 +1523,7 @@
 
   function viewerKind(entry) {
     const v = entry.verdict;
+    if (entry.big) return (v.kind === 'audio' || v.kind === 'video') && (entry.file || entry.remoteUrl) ? 'media' : 'none';
     if (v.kind === 'image' && !((v.ext === 'kra' || v.ext === 'ora') && entry.zip)) return 'image';
     if (v.ext === 'pdf') return 'pdf';
     if (v.kind === 'audio' || v.kind === 'video') return 'media';
@@ -1579,6 +1620,7 @@
       cur.items.push(c);
     }
     if (entry.error) return '<div class="fc-card fc-msg bad">This file could not be read: ' + esc(entry.error) + '</div>';
+    if (entry.big) return '<div class="fc-card fc-msg"><strong>No copies for this large file.</strong> “' + esc(entry.name) + '” is ' + Hash.size(entry.size) + ', larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft reads only its first ' + Hash.size((entry.head || EMPTY_BYTES).length) + ' in the browser, so it cannot make a copy here. The Preview tab can still play or show it, and <em>Rename in Case files</em> changes its name in this list.</div>';
     let out = '<div class="fc-card fc-conv-card"><h3>Make a usable copy</h3><p class="fc-dim">Pick a format. The copy is made here in the browser and goes to your Downloads folder. The original file never changes.</p>';
     if (!groups.length) out += '<p class="fc-dim">No conversions are offered for this type.</p>';
     for (const g of groups) {
@@ -1658,7 +1700,7 @@
     }
     // no picture view
     let hx = '';
-    const b = entry.bytes, n = Math.min(b.length, 512);
+    const b = entry.bytes || entry.head || EMPTY_BYTES, n = Math.min(b.length, 512);
     for (let i = 0; i < n; i += 16) {
       let line = ('00000000' + i.toString(16).toUpperCase()).slice(-8) + '  ', asc = '';
       for (let j = 0; j < 16; j++) {
@@ -1668,7 +1710,8 @@
       }
       hx += line + ' <span class="fc-asc">|' + asc + '|</span>\n';
     }
-    return '<div class="fc-card fc-msg"><strong>No picture view for this type.</strong> FileCraft still names it, fingerprints it and reads its bytes. Here are the first 512 bytes; the <em>Hex &amp; text</em> tab has all of them.<pre class="fc-hex" style="margin-top:12px">' + hx + '</pre></div>';
+    const rest = entry.big ? 'the <em>Hex &amp; text</em> tab shows the first ' + Hash.size((entry.head || EMPTY_BYTES).length) + ' of it' : 'the <em>Hex &amp; text</em> tab has all of them';
+    return '<div class="fc-card fc-msg"><strong>No picture view for this type.</strong> FileCraft still names it, fingerprints it and reads its bytes. Here are the first 512 bytes; ' + rest + '.<pre class="fc-hex" style="margin-top:12px">' + hx + '</pre></div>';
   }
   function previewFooterHTML(entry) {
     const v = entry.verdict || {};
@@ -2026,7 +2069,10 @@
   function mountMedia(entry, token) {
     const m = $('fc-media');
     if (!m) return;
-    const url = trackUrl(URL.createObjectURL(new Blob([entry.bytes], { type: entry.verdict.mime })));
+    let url;
+    if (entry.bytes) url = trackUrl(URL.createObjectURL(new Blob([entry.bytes], { type: entry.verdict.mime })));
+    else if (entry.remoteUrl) url = entry.remoteUrl;
+    else url = trackUrl(URL.createObjectURL(entry.file));
     m.src = url;
     const note = $('fc-media-note');
     const onMeta = () => {
@@ -2193,7 +2239,7 @@
       }
     } else {
       entry.name = newName;
-      if (entry.file) {
+      if (entry.file && entry.file instanceof Blob) {
         try { entry.file = new File([entry.file], newName, { type: entry.file.type || '', lastModified: entry.file.lastModified || Date.now() }); } catch (e) { /* keep the old File */ }
       }
     }
@@ -2268,6 +2314,7 @@
         for (const f of ff) {
           const nm = r.newName + '/' + (zipToo ? f.newRel : f.oldRel);
           if (!f.file) { skipped++; continue; }
+          if ((f.size || 0) > BIG_FILE_BYTES) throw new Error('"' + f.oldRel + '" is ' + Hash.size(f.size) + ', larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft cannot put it in a clean ZIP copy in the browser.');
           let data;
           try { data = new Uint8Array(await f.file.arrayBuffer()); } catch (e) { skipped++; continue; }
           add(nm, data);
@@ -2295,6 +2342,7 @@
           continue;
         }
       }
+      if (!entry.bytes && !entry.error) throw new Error('"' + entry.name + '" is ' + Hash.size(entry.size) + ', larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft cannot put it in a clean ZIP copy in the browser.');
       add(r.newName, entry.bytes || new Uint8Array(0));
     }
     if (!files.length) throw new Error('There are no files to save.');
@@ -2569,6 +2617,7 @@
     return { name: baseName(entry.name) + '-files.zip', bytes: zipped, mime: 'application/zip', note: files.length + ' of ' + list.length + ' files unpacked' + (skipped ? ', ' + skipped + ' left out' : '') + '.' };
   }
   async function runConvert(entry, id) {
+    if (entry.big && !entry.bytes) throw new Error('This file is larger than ' + Hash.size(BIG_FILE_BYTES) + '. FileCraft reads only its first part, so it cannot make this copy.');
     const v = entry.verdict, base = baseName(entry.name);
     const d = () => decodeText(entry, state.enc[entry.id] || 'auto');
     switch (id) {
@@ -3548,7 +3597,7 @@
     }
     if (a && a.startsWith('hex-')) {
       if (!entry) return;
-      const len = entry.bytes.length;
+      const len = (entry.bytes || entry.head || EMPTY_BYTES).length;
       const pages = Math.max(1, Math.ceil(len / HEX_PER));
       let off = entry.hexOff || 0;
       if (a === 'hex-first') off = 0;
@@ -3809,9 +3858,17 @@
       const d = (e && e.detail) || {};
       leaveLibrary();
       try {
-        const f = new File([d.bytes], d.name || 'file', { type: d.type || '', lastModified: d.lastModified || Date.now() });
+        let f;
+        if (d.remote) {
+          const r = d.remote;
+          f = { name: d.name || 'file', size: Number(r.size) || 0, lastModified: d.lastModified || Date.now(), remoteUrl: r.url, remoteHeadUrl: r.headUrl, preSha256: r.sha256 || '' };
+        } else if (d.file) {
+          f = d.file;
+        } else {
+          f = new File([d.bytes], d.name || 'file', { type: d.type || '', lastModified: d.lastModified || Date.now() });
+        }
         await addFiles([f]);
-        toast('Opened ' + f.name + ' in FileCraft');
+        toast('Opened ' + (f.name || 'file') + ' in FileCraft');
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
     });
     render();

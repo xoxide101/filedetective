@@ -12,7 +12,8 @@ function envNumber(name, fallback) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 const READ_FULL_MAX = () => envNumber('FILECRAFT_READ_FULL_MAX', 64 * 1024 * 1024);
-const HASH_MAX = () => envNumber('FILECRAFT_HASH_MAX', 512 * 1024 * 1024);
+const HASH_MAX = () => envNumber('FILECRAFT_HASH_MAX', 16 * 1024 * 1024 * 1024);
+const HEAD_MAX = () => envNumber('FILECRAFT_HEAD_MAX', 1024 * 1024);
 const OCR_MAX = () => envNumber('FILECRAFT_OCR_MAX_BYTES', 25 * 1024 * 1024);
 
 function folderOf(relPath) {
@@ -79,6 +80,17 @@ async function hashFile(absPath) {
   });
 }
 
+/* Read the first bytes of a file without loading all of it (files over READ_FULL_MAX). */
+async function readHead(absPath, n) {
+  let fh = null;
+  try {
+    fh = await fsp.open(absPath, 'r');
+    const buf = Buffer.alloc(Math.max(0, Math.min(n, 1024 * 1024)));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+  } catch (e) { return null; } finally { if (fh) await fh.close().catch(() => {}); }
+}
+
 async function processFile(lib, file, folderId, opts) {
   const extIn = (file.name.match(/\.([A-Za-z0-9_+-]{1,12})$/) || ['', ''])[1].toLowerCase();
   const base = {
@@ -86,17 +98,20 @@ async function processFile(lib, file, folderId, opts) {
     size: file.size, mtimeMs: file.mtimeMs, sha256: null, text: '', textSource: 'none', textState: 'none', textNote: '', ocr: false,
   };
   let bytes = null;
+  let head = null;
   try {
     if (file.size <= READ_FULL_MAX()) {
       const buf = await fsp.readFile(file.absPath);
       bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    } else {
+      head = await readHead(file.absPath, Math.min(file.size, HEAD_MAX()));
     }
   } catch (e) {
     base.textState = 'error';
     base.textNote = 'Could not read the file: ' + (e.message || e);
     return base;
   }
-  const cls = classifyFile(file.name, bytes);
+  const cls = classifyFile(file.name, bytes || head);
   base.ext = cls.ext || extIn;
   base.kind = cls.kind || 'other';
   base.mime = cls.mime || 'application/octet-stream';

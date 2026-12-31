@@ -690,13 +690,23 @@ async function startServer(opts = {}) {
         try { st = await fsp.stat(abs); } catch (e) { throw httpError(404, 'The file is no longer on disk. Scan the source again.'); }
         if (!st.isFile()) throw httpError(404, 'The file is no longer on disk.');
         const dl = u.searchParams.get('download') === '1';
+        /* head=N returns only the first N bytes (at most 64 MB). FileCraft uses it
+           to read the start of files larger than 4 GB without loading the whole file. */
+        const headWanted = u.searchParams.get('head') ? Math.floor(Number(u.searchParams.get('head')) || 0) : 0;
+        const headLen = headWanted > 0 ? Math.min(headWanted, st.size, 64 * 1024 * 1024) : 0;
+        const sendLen = headWanted > 0 ? headLen : st.size;
         const asciiName = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\\r\n]/g, '_');
         res.writeHead(200, {
-          'Content-Type': f.mime || 'application/octet-stream', 'Content-Length': st.size,
+          'Content-Type': f.mime || 'application/octet-stream', 'Content-Length': sendLen,
           'Content-Disposition': (dl ? 'attachment' : 'inline') + '; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(f.name),
           'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         });
-        await pipeline(fs.createReadStream(abs), res).catch(() => {});
+        if (headWanted > 0) {
+          if (headLen > 0) await pipeline(fs.createReadStream(abs, { start: 0, end: headLen - 1 }), res).catch(() => {});
+          else res.end();
+        } else {
+          await pipeline(fs.createReadStream(abs), res).catch(() => {});
+        }
         return;
       }
       const meta = store.getFileMeta(id);
