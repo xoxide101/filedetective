@@ -597,10 +597,11 @@ Build 38 connects the file detective page to the library database.
 Build 39 makes **Case files** a standard tree with right-click menus for the
 databases and for temporary items.
 
-- Click a row to select it. Ctrl+click (or Cmd+click) adds or removes one row,
-  Shift+click selects a range, and the arrow keys move, expand and collapse.
-  Right-click a row, or press the Menu key or Shift+F10, for its menu. Selected
-  rows have a tinted background.
+- Click a row to check it. Click one row, then Ctrl+click (or Cmd+click, or
+  Shift+click) another row to check the range from the first row to the second.
+  The checkbox on each row checks or unchecks that one item (Build 60). The arrow
+  keys move, expand and collapse. Right-click a row, or press the Menu key or
+  Shift+F10, for its menu. Checked rows have a tinted background.
 - Right-click a folder, a file, or several selected items: **Put in
   "<database>"** puts them in the active database, and **Put in "<other
   database>"** puts them in another database without switching the active
@@ -840,6 +841,29 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 60 adds checkboxes, click + Ctrl range select and **Add to archive** to Case files.
+- Every row in **Case files** has a checkbox: root files, folders, the files inside
+  folders (in the tree and in search results). Click a checkbox to check or uncheck one
+  item. Uncheck a row to leave it out of the archive.
+- Click one row, then **Ctrl+click** (or Cmd+click, or Shift+click) another row to
+  check the range from the first row to the second. A plain click checks only that
+  row. The arrow keys still move, expand and collapse. Right-click a row that is
+  already checked keeps the other checks.
+- A selection bar above the list shows **All** (check every row shown; a dash when
+  only some rows are checked), the count (`3 of 7 checked` or `None checked`) and
+  **Add to archive** (disabled when nothing is checked). The count follows the rows
+  shown, so a collapsed folder or a search filter counts only the rows on screen. A
+  checked folder includes every file inside it.
+- **Add to archive** puts the checked items into a new ZIP archive called
+  `FileCraft-archive.zip` (`FileCraft-archive-2.zip`, `-3`, and so on when that name
+  is taken). Folder items go in as `Folder/name` paths. The archive is saved to
+  Downloads and added to **Case files** as a Temp item (unchecked, and opened for
+  review), and it can be put in a database like any other file. Unchecked rows are
+  left out. A file over 200 MB or a total over 512 MB stops the archive with a
+  message; items FileCraft cannot read are left out and the count is in the message.
+  The right-click menu has **Add checked items to an archive (ZIP)**. 682 extensions
+  are listed and 610 are supported. Tests: 95 pass.
 
 Build 59 fixes the primary option, refresh data loss, database UI duplicates and drag and drop.
 - **Primary (Master DB) and Temp are separate.** The `temp` flag marks only the

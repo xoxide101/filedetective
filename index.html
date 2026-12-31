@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=59">
+<link rel="stylesheet" href="./app.css?v=60">
 </head>
 <body>
 
@@ -40,7 +40,7 @@
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 59</span>
+    <span class="fc-build" id="fc-build">Build 60</span>
   </div>
 </header>
 
@@ -97,8 +97,13 @@
       <select id="fc-tree-type" aria-label="Filter by file type"><option value="">All types</option></select>
     </div>
     <div class="fc-temp-note" id="fc-temp-note" hidden></div>
+    <div class="fc-selbar" id="fc-selbar" hidden>
+      <label class="fc-selall" title="Check every row shown. Uncheck rows to leave them out."><input type="checkbox" id="fc-sel-all" data-action="tree-sel-all"> All</label>
+      <span class="fc-selcount" id="fc-sel-count" aria-live="polite">None checked</span>
+      <button class="btn sm" type="button" id="fc-archive-btn" data-action="archive-add" disabled title="Put the checked items into a new ZIP archive called FileCraft-archive.zip, add it to Case files and save it to Downloads. Unchecked items are left out.">Add to archive</button>
+    </div>
     <ul class="fc-list" id="fc-list" role="tree" aria-label="Case files tree"></ul>
-    <p class="fc-side-foot">Temp case files are kept in this browser until you put them in a named database or delete them. Right-click an item to put it in a database. Saved copies stay in the library. Nothing is uploaded.</p>
+    <p class="fc-side-foot">Check boxes to pick items for Add to archive. Click one row, then Ctrl+click another row to check the range. Uncheck a row to leave it out. Temp case files are kept in this browser until you put them in a named database or delete them. Right-click an item to put it in a database. Saved copies stay in the library. Nothing is uploaded.</p>
   </aside>
   <section class="fc-main" id="fc-main" aria-label="File report">
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
@@ -463,17 +468,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=59"></script>
-<script src="./js/identify.js?v=59"></script>
-<script src="./js/hash.js?v=59"></script>
-<script src="./js/zip-legacy.js?v=59"></script>
-<script src="./js/zip.js?v=59"></script>
-<script src="./js/names-han.js?v=59"></script>
-<script src="./js/names.js?v=59"></script>
-<script src="./js/ai.js?v=59"></script>
-<script src="./js/tables.js?v=59"></script>
-<script src="./js/app.js?v=59"></script>
-<script src="./js/catalog-browser.js?v=59"></script>
-<script src="./js/catalog.js?v=59"></script>
+<script src="./js/types.js?v=60"></script>
+<script src="./js/identify.js?v=60"></script>
+<script src="./js/hash.js?v=60"></script>
+<script src="./js/zip-legacy.js?v=60"></script>
+<script src="./js/zip.js?v=60"></script>
+<script src="./js/names-han.js?v=60"></script>
+<script src="./js/names.js?v=60"></script>
+<script src="./js/ai.js?v=60"></script>
+<script src="./js/tables.js?v=60"></script>
+<script src="./js/app.js?v=60"></script>
+<script src="./js/catalog-browser.js?v=60"></script>
+<script src="./js/catalog.js?v=60"></script>
 </body>
 </html>

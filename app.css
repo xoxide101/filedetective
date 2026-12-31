@@ -138,6 +138,16 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-item-x:hover { color: var(--bad); background: var(--bad-bg); }
 .fc-item-folder .fc-item-name { font-weight: 700; }
 .fc-side-foot { margin: 10px 4px 2px; font-size: 11.5px; color: var(--dim); }
+/* Case files selection: checkboxes, click + Ctrl range, and Add to archive */
+.fc-selbar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 2px 8px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 11.5px; }
+.fc-selbar[hidden] { display: none; }
+.fc-selall { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.fc-selall input { width: 14px; height: 14px; margin: 0; accent-color: var(--amber); cursor: pointer; }
+.fc-selcount { color: var(--dim); flex: 1 1 auto; white-space: nowrap; }
+.fc-selbar .btn { margin-left: auto; }
+.fc-selbar .btn:disabled { opacity: .5; cursor: default; }
+.fc-selbox { flex: none; align-self: center; width: 15px; height: 15px; margin: 0 0 0 3px; accent-color: var(--amber); cursor: pointer; }
+.fc-selbox:focus-visible, .fc-selall input:focus-visible, .fc-selbar .btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 .fc-tree-tools { display: grid; grid-template-columns: minmax(0, 1fr) 102px; gap: 5px; margin-bottom: 8px; }
 .fc-tree-tools input, .fc-tree-tools select { width: 100%; min-width: 0; padding: 6px 7px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: 12.5px var(--sans); }
 .fc-tree-tools input:focus, .fc-tree-tools select:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }

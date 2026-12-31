@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 59;
+  const BUILD = 60;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -56,7 +56,7 @@
     busy: false,
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
     lib: null, dbAdding: null, dbs: [],
-    sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '',
+    sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '', pendingSelFocus: '', archiving: false,
     dialog: null, tempWarned: false,
     types: { q: '', state: 'all', group: 'all' },
   };
@@ -731,25 +731,153 @@
     const key = rowKeyOf(btn);
     if (!key) return;
     state.pendingFocus = key;
-    if (ev && (ev.ctrlKey || ev.metaKey)) {
-      if (state.sel.has(key)) state.sel.delete(key); else state.sel.add(key);
-      state.selAnchor = key;
-    } else if (ev && ev.shiftKey && state.selAnchor) {
-      const a = state.flatKeys.indexOf(state.selAnchor);
-      const b = state.flatKeys.indexOf(key);
-      if (a >= 0 && b >= 0) {
-        state.sel.clear();
-        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.sel.add(state.flatKeys[i]);
-      } else { state.sel.clear(); state.sel.add(key); }
+    if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) {
+      /* Click one row, then Ctrl+click (or Shift+click) another row: check every row from the first to the second. */
+      treeRangeSelect(key);
     } else {
       state.sel.clear(); state.sel.add(key); state.selAnchor = key;
     }
+  }
+  /* Case files checkboxes: a checkbox checks one item or unchecks it to leave it out. */
+  function treeToggleCheck(key) {
+    if (!key) return;
+    if (state.sel.has(key)) state.sel.delete(key); else state.sel.add(key);
+    state.selAnchor = key;
+  }
+  function treeRangeSelect(key) {
+    const a = state.selAnchor ? state.flatKeys.indexOf(state.selAnchor) : -1;
+    const b = state.flatKeys.indexOf(key);
+    if (a >= 0 && b >= 0) {
+      state.sel.clear();
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) state.sel.add(state.flatKeys[i]);
+    } else { state.sel.clear(); state.sel.add(key); state.selAnchor = key; }
+  }
+  function treeSelectAll(on) {
+    if (!state.flatKeys.length) return;
+    state.sel.clear();
+    if (on) { for (const k of state.flatKeys) state.sel.add(k); state.selAnchor = state.flatKeys[0]; }
+    else state.selAnchor = '';
+    renderSidebar();
+  }
+  function selBoxHTML(key, name, sel) {
+    return '<input class="fc-selbox" type="checkbox" data-action="tree-check" data-key="' + esc(key) + '"' + (sel ? ' checked' : '') + ' title="Check to include in Add to archive. Uncheck to leave it out." aria-label="Select ' + esc(name) + '">';
+  }
+  function updateSelBar() {
+    const bar = $('fc-selbar');
+    if (!bar) return;
+    const total = state.flatKeys.length;
+    const n = state.flatKeys.filter((k) => state.sel.has(k)).length;
+    bar.hidden = !total;
+    const all = $('fc-sel-all');
+    if (all) { all.checked = total > 0 && n === total; all.indeterminate = n > 0 && n < total; all.disabled = !total || Boolean(state.archiving); }
+    const cnt = $('fc-sel-count');
+    if (cnt) cnt.textContent = n ? n + ' of ' + total + ' checked' : 'None checked';
+    const arch = $('fc-archive-btn');
+    if (arch) { arch.disabled = !n || Boolean(state.archiving); arch.textContent = state.archiving ? 'Making archive…' : 'Add to archive'; }
   }
   function focusTreeKey(key) {
     const listEl = $('fc-list');
     if (!listEl || !key) return;
     const b = Array.from(listEl.querySelectorAll('.fc-item-main')).find((x) => x.dataset.key === key);
     if (b) { try { b.focus(); } catch (e) { /* ignore */ } }
+  }
+  /* ---------- Add to archive: put the checked items into a new ZIP in Case files ---------- */
+  function archiveSizeOk(name, size, plan) {
+    if (size > Zip.MAX_ENTRY) { plan.error = '"' + name + '" is ' + Hash.size(size) + '. A ZIP archive here can hold files up to ' + Hash.size(Zip.MAX_ENTRY) + '.'; return false; }
+    if (plan.total + size > Zip.MAX_TOTAL) { plan.error = 'The checked items are larger than ' + Hash.size(Zip.MAX_TOTAL) + '. A ZIP archive here can hold ' + Hash.size(Zip.MAX_TOTAL) + ' in total.'; return false; }
+    plan.total += size;
+    return true;
+  }
+  async function archiveAddFolder(node, prefix, plan) {
+    if (!node) return;
+    if (!node.loaded) await loadFolderNode(node);
+    for (const d of node.dirs || []) await archiveAddFolder(d, prefix + d.name + '/', plan);
+    for (const f of node.files || []) {
+      const rel = prefix + f.name;
+      if (plan.names.has(rel)) continue;
+      if (!f.file) { plan.skipped++; continue; }
+      const size = Number(f.size) || f.file.size || 0;
+      if (!archiveSizeOk(rel, size, plan)) return;
+      plan.names.add(rel);
+      plan.queue.push({ name: rel, file: f.file });
+    }
+  }
+  function nextArchiveName() {
+    const used = new Set(state.entries.filter((e) => !e.hidden).map((e) => String(e.name || '').toLowerCase()));
+    let name = 'FileCraft-archive.zip';
+    for (let i = 2; used.has(name.toLowerCase()); i++) name = 'FileCraft-archive-' + i + '.zip';
+    return name;
+  }
+  async function addSelectionToArchive() {
+    if (state.archiving) return;
+    const keys = state.flatKeys.filter((k) => state.sel.has(k));
+    const items = resolveTreeItems(keys);
+    if (!items.length) { toast('Check at least one case file for Add to archive.'); return; }
+    if (!Zip || typeof Zip.make !== 'function') { toast('The ZIP tools are not loaded. Reload the page and try again.'); return; }
+    state.archiving = true; updateSelBar();
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      const plan = { names: new Set(), queue: [], skipped: 0, total: 0, error: '' };
+      for (const it of items) {
+        if (it.kind === 'root' && it.entry.type === 'folder') {
+          await archiveAddFolder(it.entry.node, it.entry.name + '/', plan);
+        } else if (it.kind === 'root') {
+          const e = it.entry;
+          const rel = String(e.name || 'file');
+          if (plan.names.has(rel)) continue;
+          if (!e.bytes) {
+            /* Large files: FileCraft keeps only the first part. Check the ZIP size limit first. */
+            if ((Number(e.size) || 0) > Zip.MAX_ENTRY) archiveSizeOk(rel, Number(e.size) || 0, plan);
+            else plan.skipped++;
+            if (plan.error) break;
+            continue;
+          }
+          if (!archiveSizeOk(rel, e.bytes.length, plan)) break;
+          plan.names.add(rel);
+          plan.queue.push({ name: rel, data: e.bytes });
+        } else if (it.kind === 'folder') {
+          const prefix = it.entry.name + '/' + (it.node.relPath ? it.node.relPath + '/' : '');
+          await archiveAddFolder(it.node, prefix, plan);
+        } else if (it.kind === 'file') {
+          const f = it.fileRec;
+          const rel = it.entry.name + '/' + (it.node.relPath ? it.node.relPath + '/' : '') + f.name;
+          if (plan.names.has(rel)) continue;
+          if (!f.file) { plan.skipped++; continue; }
+          const size = Number(f.size) || f.file.size || 0;
+          if (!archiveSizeOk(rel, size, plan)) break;
+          plan.names.add(rel);
+          plan.queue.push({ name: rel, file: f.file });
+        }
+        if (plan.error) break;
+      }
+      if (plan.error) { toast('Cannot add to archive: ' + plan.error); return; }
+      if (!plan.queue.length) { toast('Nothing to add to the archive: the checked items have no files FileCraft can read.'); return; }
+      const files = [];
+      for (const q of plan.queue) {
+        const bytes = q.data || new Uint8Array(await q.file.arrayBuffer());
+        if (bytes.length > Zip.MAX_ENTRY) { toast('Cannot add to archive: "' + q.name + '" is ' + Hash.size(bytes.length) + '. A ZIP archive here can hold files up to ' + Hash.size(Zip.MAX_ENTRY) + '.'); return; }
+        files.push({ name: q.name, data: bytes });
+      }
+      const zipped = await Zip.make(files, { deflate: true });
+      const name = nextArchiveName();
+      const file = new File([zipped], name, { type: 'application/zip', lastModified: Date.now() });
+      download(name, zipped, 'application/zip');
+      const entry = await analyzeFile(file, name);
+      state.entries.push(entry);
+      persistEntry(entry);
+      state.home = false;
+      state.sel.clear(); state.selAnchor = '';
+      state.active = entry.id;
+      state.tab = defaultTabFor(entry);
+      render();
+      const listEl = $('fc-list');
+      if (listEl) listEl.scrollTop = listEl.scrollHeight;
+      toast('Added "' + name + '" to Case files: ' + files.length + ' file' + (files.length === 1 ? '' : 's') + ', ' + Hash.size(zipped.length) + '. Saved to Downloads.' + (plan.skipped ? ' ' + plan.skipped + ' item' + (plan.skipped === 1 ? ' was' : 's were') + ' left out (too large or could not be read).' : ''));
+    } catch (e) {
+      toast('Could not add to the archive: ' + ((e && e.message) || e));
+    } finally {
+      state.archiving = false; updateSelBar();
+    }
   }
   function resolveTreeItems(keys) {
     const out = [];
@@ -837,6 +965,8 @@
       html += '<div class="fc-ctx-note">' + esc(dbErr || 'No named database yet. Make one below.') + '</div>';
     }
     html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
+    html += '<div class="fc-lib-ctx-sub">Archive</div>';
+    html += '<button type="button" role="menuitem" data-action="ctx-archive">Add checked items to an archive (ZIP)</button>';
     if (inDbs.length) {
       html += '<div class="fc-lib-ctx-sub">In databases · remove one stored copy</div>';
       for (const d of inDbs) html += '<button type="button" role="menuitem" data-action="ctx-unput" data-slug="' + esc(d.slug) + '" data-name="' + esc(d.name) + '">Remove from "' + esc(d.name) + '"</button>';
@@ -1014,6 +1144,13 @@
   function finishSidebar() {
     pruneSel();
     renderDbBar();
+    updateSelBar();
+    const sbKey = state.pendingSelFocus;
+    state.pendingSelFocus = '';
+    if (sbKey) {
+      const sb = Array.from(document.querySelectorAll('#fc-list .fc-selbox')).find((x) => x.dataset.key === sbKey);
+      if (sb) { try { sb.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    }
     const key = state.pendingFocus;
     state.pendingFocus = '';
     if (!key) return;
@@ -1185,6 +1322,7 @@
     const badge = savedChipsHTML(saved, depth === 0);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + d + '">' +
+      selBoxHTML(key, node.name, sel) +
       '<button class="fc-twisty" type="button" data-action="tree-toggle" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(node.name) + '">' + (open ? '▾' : '▸') + '</button>' +
       '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
       '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
@@ -1212,6 +1350,7 @@
     const saved = mapSavedList(folderEntry.savedFiles && folderEntry.savedFiles.get(rel));
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
+      selBoxHTML(key, fileRec.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '" data-index="' + index + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(fileRec.path) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
@@ -1229,6 +1368,7 @@
     const saved = savedList(e);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
+      selBoxHTML(key, e.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
@@ -1246,6 +1386,7 @@
       const badge = savedChipsHTML(saved, item.node.relPath === '');
       state.flatKeys.push(key);
       return '<li class="fc-item fc-item-folder fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
+        selBoxHTML(key, item.node.name, sel) +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
         '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
         '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
@@ -1261,6 +1402,7 @@
       const meta = esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
       state.flatKeys.push(key);
       return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
+        selBoxHTML(key, e.name, sel) +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
         '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '" title="' + esc(e.name) + '">' +
         '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
@@ -1278,6 +1420,7 @@
     const saved = mapSavedList(item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel));
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
+      selBoxHTML(key, rec.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + item.folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" data-index="' + item.index + '" title="' + esc(rec.path) + '">' +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
@@ -1332,6 +1475,7 @@
   function renderSidebar() {
     const list = $('fc-list');
     if (!list) return;
+    const keepScroll = list.scrollTop;
     const roots = state.entries.filter((e) => !e.hidden);
     $('fc-count').textContent = roots.length ? '(' + roots.length + ')' : '';
     $('fc-clear').disabled = !roots.length;
@@ -1353,6 +1497,7 @@
         finishSidebar(); return;
       }
       list.innerHTML = matches.slice(0, 300).map(treeFlatRowHTML).join('') + (matches.length > 300 ? '<li class="fc-tree-note">Showing the first 300 matches.</li>' : '');
+      list.scrollTop = keepScroll;
       finishSidebar();
       return;
     }
@@ -1362,6 +1507,7 @@
       else out.push(treeRootFileHTML(e));
     }
     list.innerHTML = out.join('');
+    list.scrollTop = keepScroll;
     finishSidebar();
   }
 
@@ -2953,6 +3099,7 @@
   function runCtxAction(a, btn) {
     const info = state.ctx;
     if (a === 'ctx-clear-sel') { hideTreeCtx(); state.sel.clear(); state.selAnchor = ''; renderSidebar(); return; }
+    if (a === 'ctx-archive') { hideTreeCtx(); addSelectionToArchive(); return; }
     if (a === 'ctx-remove') {
       hideTreeCtx();
       if (!info || info.kind !== 'tree') return;
@@ -3381,6 +3528,9 @@
     if (a === 'db-add-case') { addCaseFolderToDb(Number(btn.dataset.id), btn.dataset.path || ''); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
+    if (a === 'tree-check') { const key = btn.dataset.key || ''; state.pendingSelFocus = key; treeToggleCheck(key); renderSidebar(); return; }
+    if (a === 'tree-sel-all') { treeSelectAll(!!btn.checked); return; }
+    if (a === 'archive-add') { addSelectionToArchive(); return; }
     if (a === 'select') {
       state.home = false;
       treeClickSelect(btn, ev);
