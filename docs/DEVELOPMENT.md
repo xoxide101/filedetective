@@ -842,6 +842,39 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 65 adds a database part to the home page, a floating folder scan status bar and removes the wait before the free web translator.
+- **Database on the home page.** The start screen shows a Database part: one row for each database
+  (`Temp — this browser (Chrome-XXXX)` with **in use**, **primary** and **temp** tags and its source,
+  file and size counts), a **Database** list with **Use**, and **New database** with **Create and use**.
+  A change updates the rows and the hint, which names the database in use, its counts, the tags and the
+  primary (Master DB). **Use** and **Create and use** change only the database in use, then FileCraft
+  opens the File library at the files in that database (Browse tab, first source; the add buttons when
+  it is empty). This works also when that database was already in use, after a page reload, and after
+  a switch in the File library. The counts of the database in use are fresh after a folder add.
+- **Folder read and scan status bar.** A small floating bar at the bottom of the window shows folder
+  reading and scans and goes away when the work ends. In Case files and when adding a folder to a
+  database it shows `Reading folder "<name>"… 240 files found`, `Saving "<name>" to "<database>"… 12 of
+  120 files` and `Scanning "<name>"… 12 of 120 files`. In the File library (This browser), **Add folder…**
+  and **Link folder…** show the same in the bar and in the File library progress line (`Reading folder
+  Album… 120 files found`, `Saving Album · 12 of 120 files`, `Scanning Album · …`). The tree and folder
+  view still say `Reading folder…` at the folder.
+- **No 5 second wait before the free web translator.** Build 64 waited 5 seconds for the browser
+  built-in translator model download before it used the free web translator. Build 65 checks what the
+  browser says about its model first (`available` = on this device; `downloadable` or `downloading` = a
+  download is needed; `unavailable` = no model; `none` = no built-in translator). A model on this
+  device uses the built-in translator with the free web translator as backup as before. When no model
+  is on this device, FileCraft asks the built-in translator and the free web translator (Google
+  Translate, then MyMemory) at the same time and uses the first answer, so a name is translated in
+  about 1 to 2 seconds instead of waiting 5 seconds first. Results still show the engine that answered,
+  and a repeated name is a cache hit.
+- **Clean names English words.** Checked with the real free web translator: the Clean names dialog with
+  **English words** turned `Разыскивается Дед Мороз.2026.WEB-DLRip.x264.seleZen.mkv` into `Wanted Santa
+  Claus.2026.WEB-DLRip.x264.seleZen.mkv`, the French name into `Far from me, near you (2020) MULTi 1080p
+  10bits BluRay x265 EAC3 AAC 5.1 -Punisher694.mkv`, `Секретный документ 2026.pdf` into `Secret document
+  2026.pdf` and `Мой отпуск 2026 WEB-DL 1080p.mkv` into `My vacation 2026 WEB-DL 1080p.mkv`.
+- Build 64 free web translator backup, Build 63 Latin-script names and Build 62 English name row and
+  Full path stay the same. 682 extensions are listed and 610 are supported. Tests: 95 pass.
+
 Build 64 makes Try an English name work when the browser built-in translator cannot start.
 - **Free web translator as backup.** The browser built-in translator needs its language
   model. In some browsers or setups the model download does not start

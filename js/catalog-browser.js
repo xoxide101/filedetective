@@ -98,15 +98,20 @@
       }));
     } catch (e) { /* bytes store not available */ }
   }
-  async function persistLibraryBytes(db, lib, files) {
-    for (const x of files || []) {
+  async function persistLibraryBytes(db, lib, files, onProgress) {
+    const list = files || [];
+    let done = 0;
+    for (const x of list) {
       try {
         /* Very large files are not copied into browser storage: they stay in memory for this
            session or are read from the linked folder when opened. */
-        if ((x.file.size || 0) > PERSIST_FILE_MAX) continue;
-        const buf = await x.file.arrayBuffer();
-        await putBytesRec(bytesKey(db.slug, lib.id, x.rel), buf);
+        if ((x.file.size || 0) <= PERSIST_FILE_MAX) {
+          const buf = await x.file.arrayBuffer();
+          await putBytesRec(bytesKey(db.slug, lib.id, x.rel), buf);
+        }
       } catch (e) { /* file stays in memory for this session */ }
+      done++;
+      if (typeof onProgress === 'function') { try { onProgress({ phase: 'saving', done: done, total: list.length }); } catch (e) { /* ignore */ } }
     }
   }
   async function persistedFiles(db, lib) {
@@ -234,14 +239,16 @@
     return { name, relPath, ext, kind, mime, size: file.size || 0, mtimeMs: Math.round(file.lastModified || Date.now()), sha256, text, textSource, textState, textNote, ocr: false };
   }
 
-  async function walkHandle(dir, prefix, out) {
+  async function walkHandle(dir, prefix, out, onFound) {
     for await (const [name, entry] of dir.entries()) {
       const rel = prefix ? prefix + '/' + name : name;
-      if (entry.kind === 'directory') { out.dirs.push(rel); await walkHandle(entry, rel, out); }
+      if (entry.kind === 'directory') { out.dirs.push(rel); await walkHandle(entry, rel, out, onFound); }
       else if (entry.kind === 'file') {
         if (/^FileCraft-.*\.filedb\.json$/i.test(name)) continue;
-        try { const file = await entry.getFile(); out.files.push({ file, rel }); }
-        catch (e) { out.errors.push(rel + ': ' + (e.message || e)); }
+        try {
+          const file = await entry.getFile(); out.files.push({ file, rel });
+          if (typeof onFound === 'function') { try { onFound(out.files.length); } catch (e) { /* ignore */ } }
+        } catch (e) { out.errors.push(rel + ': ' + (e.message || e)); }
       }
     }
   }
@@ -261,7 +268,7 @@
       return s === 'granted';
     } catch (e) { return false; }
   }
-  async function scanInto(db, lib, files, dirs) {
+  async function scanInto(db, lib, files, dirs, onProgress) {
     const dirSet = new Set();
     const addDir = (rel) => {
       let cur = String(rel || '').replace(/^\/+|\/+$/g, '');
@@ -276,6 +283,7 @@
       folderMap.set(rel, { id: nextId(db), libraryId: lib.id, relPath: rel, parentRel: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '', name, depth: rel.split('/').length });
     }
     const recs = [];
+    let done = 0;
     for (const it of files) {
       const rec = await readFileInfo(it.file, it.rel);
       const i = it.rel.lastIndexOf('/');
@@ -284,6 +292,8 @@
       rec.libraryId = lib.id; rec.libraryName = lib.name; rec.id = nextId(db);
       rec.textChars = (rec.text || '').length; rec.note = rec.textNote || '';
       recs.push(rec);
+      done++;
+      if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: done, total: files.length }); } catch (e) { /* ignore */ } }
     }
     db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));
     db.files = db.files.filter((f) => f.libraryId !== lib.id).concat(recs);
@@ -350,20 +360,21 @@
     return { files, errors };
   }
 
-  async function addFolderFromHandle(handle, dbSlug) {
+  async function addFolderFromHandle(handle, dbSlug, onProgress) {
     const { db } = await resolveDb(dbSlug);
     if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
     const walked = { files: [], dirs: [], errors: [] };
-    await walkHandle(handle, '', walked);
-    return addLibrary(db, handle.name, walked, handle);
+    const onFound = (n) => { if (typeof onProgress === 'function') { try { onProgress({ phase: 'reading', done: n, total: 0 }); } catch (e) { /* ignore */ } } };
+    await walkHandle(handle, '', walked, onFound);
+    return addLibrary(db, handle.name, walked, handle, onProgress);
   }
-  async function addFolderFromFiles(sourceName, entries, dbSlug) {
+  async function addFolderFromFiles(sourceName, entries, dbSlug, onProgress) {
     const { db } = await resolveDb(dbSlug);
     const files = (entries.files || []).map((x) => ({ file: x.file, rel: String(x.rel || x.file.name).replace(/\\/g, '/').replace(/^\/+/, '') })).filter((x) => x.rel && !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop()));
     if (!files.length && !(entries.dirs || []).length) throw err(400, 'That folder has no files.');
     const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [] };
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
-    return addLibrary(db, sourceName || 'Chosen folder', walked, null);
+    return addLibrary(db, sourceName || 'Chosen folder', walked, null, onProgress);
   }
   function makeLibRecord(db, name, handle) {
     const base = slugify(name) || 'folder';
@@ -377,7 +388,7 @@
       handleKey: handle ? (db.slug + ':' + id) : '', dbFile: '', dbError: '',
     };
   }
-  async function addLibrary(db, name, walked, handle) {
+  async function addLibrary(db, name, walked, handle, onProgress) {
     const lib = makeLibRecord(db, name, handle);
     if (handle) {
       lib.dbFile = dbFileName(db);
@@ -391,9 +402,9 @@
     try {
       /* Save the source first, so a page refresh during a long scan keeps it. */
       await putDb(db);
-      if (!handle) await persistLibraryBytes(db, lib, walked.files);
+      if (!handle) await persistLibraryBytes(db, lib, walked.files, onProgress);
       try {
-        await scanInto(db, lib, walked.files, walked.dirs);
+        await scanInto(db, lib, walked.files, walked.dirs, onProgress);
       } catch (e) {
         lib.status = 'error'; lib.error = (e && e.message) || String(e) || 'Could not scan the folder.';
         await putDb(db);
@@ -1858,8 +1869,8 @@
   window.FileCraftBrowser = {
     api, readFile, openBlob, exportFile,
     parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
-    addFolderFromHandle: (h, s) => dbChange(() => addFolderFromHandle(h, s)),
-    addFolderFromFiles: (n, e, s) => dbChange(() => addFolderFromFiles(n, e, s)),
+    addFolderFromHandle: (h, s, p) => dbChange(() => addFolderFromHandle(h, s, p)),
+    addFolderFromFiles: (n, e, s, p) => dbChange(() => addFolderFromFiles(n, e, s, p)),
     useFolderDatabase: (h, f, t, s, o) => dbChange(() => useFolderDatabase(h, f, t, s, o)),
     useFolderDatabaseFromFiles: (f, d, n, t, s, o) => dbChange(() => useFolderDatabaseFromFiles(f, d, n, t, s, o)),
     saveAll: (s) => dbChange(() => saveAll(s)),

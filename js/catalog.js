@@ -46,6 +46,10 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => t.classList.remove('on'), 2600);
   }
+  /* Floating status bar on the file detective page (bottom of the window). Empty text hides it. */
+  function announceScan(text) {
+    try { window.dispatchEvent(new CustomEvent('fc-scanbar', { detail: { text: text || '' } })); } catch (e) { /* ignore */ }
+  }
   function dbSlug() { return L.db || 'default'; }
   function withDb(path, db) {
     const sep = path.indexOf('?') >= 0 ? '&' : '?';
@@ -492,7 +496,14 @@
     if (L.upload) {
       const u = L.upload;
       el.hidden = false;
-      const label = u.indexing ? 'Copy finished. Indexing and OCR…' : 'Copying ' + u.name + ' · ' + u.done + ' of ' + u.total + ' files · ' + fmtBytes(u.bytesDone) + ' of ' + fmtBytes(u.bytesTotal) + (u.current ? ' · ' + esc(String(u.current).slice(-70)) : '');
+      let label;
+      if (u.scan) {
+        label = u.phase === 'reading'
+          ? 'Reading folder ' + esc(u.name) + '… ' + Number(u.done || 0).toLocaleString('en-US') + ' files found'
+          : (u.phase === 'scanning' ? 'Scanning ' : 'Saving ') + esc(u.name) + ' · ' + u.done + ' of ' + u.total + ' files';
+      } else {
+        label = u.indexing ? 'Copy finished. Indexing and OCR…' : 'Copying ' + u.name + ' · ' + u.done + ' of ' + u.total + ' files · ' + fmtBytes(u.bytesDone) + ' of ' + fmtBytes(u.bytesTotal) + (u.current ? ' · ' + esc(String(u.current).slice(-70)) : '');
+      }
       el.innerHTML = '<progress max="' + Math.max(1, u.total) + '" value="' + Math.min(u.done, u.total) + '"></progress><span>' + label + '</span>';
       return;
     }
@@ -542,6 +553,12 @@
     if (!L.open) return;
     if (!L.libs.some(isBusy)) return;
     L.pollTimer = setTimeout(() => { refreshLibraries({ poll: true }); }, 1100);
+  }
+  /* Land on the content of the database in use: Browse tab, first source, and load it again. */
+  function landContent() {
+    L.landDb = false;
+    L.needLoad = true;
+    landOnDatabase();
   }
   /* After a database selection: show its files in the folder tree (Browse), or the add buttons when it is empty. */
   function landOnDatabase() {
@@ -2675,7 +2692,7 @@
     const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, dbSlug || L.db || '');
     const curSlug = (dbOut.current && dbOut.current.slug) || dbSlug || L.db || '';
     const isCur = !dbSlug || dbSlug === (L.db || '');
-    const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug);
+    const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug, o.onProgress);
     if (o.onProgress) o.onProgress({ phase: 'done', done: (entries.files || []).length, total: (entries.files || []).length });
     if (isCur && L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
@@ -2690,7 +2707,7 @@
     const curSlug = (dbOut.current && dbOut.current.slug) || dbSlug || L.db || '';
     const isCur = !dbSlug || dbSlug === (L.db || '');
     if (o.onProgress) o.onProgress({ phase: 'saving', done: 0, total: 0 });
-    const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, curSlug);
+    const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, curSlug, o.onProgress);
     if (o.onProgress) o.onProgress({ phase: 'done', done: lib.fileCount || 0, total: lib.fileCount || 0 });
     if (isCur && L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
@@ -2798,8 +2815,9 @@
     window.dispatchEvent(new CustomEvent('fc-db-emptied', { detail: { slug, name: cleanName } }));
     return { ok: true, slug, name: cleanName };
   }
-  async function listDatabases() {
-    if (L.booted && L.bootedMode === L.storeMode && L.dbs.length) {
+  async function listDatabases(opts) {
+    const fresh = Boolean(opts && opts.fresh);
+    if (!fresh && L.booted && L.bootedMode === L.storeMode && L.dbs.length) {
       const cur = dbInfo(L.db) || L.dbs.find((d) => d.isDefault) || L.dbs[0] || null;
       return {
         mode: L.storeMode, browser: L.storeMode === 'browser',
@@ -3292,17 +3310,38 @@
   }
   async function addLinkedFolder(handle) {
     const err = $('fc-lib-add-err'); err.textContent = '';
+    const name = handle.name || 'Folder';
+    const dbName = (dbInfo(L.db) || {}).name || 'this browser';
     L.uploading = true;
-    err.textContent = 'Reading folder "' + handle.name + '" and making its database file…';
+    err.textContent = 'Reading folder "' + name + '" and making its database file…';
+    L.upload = { scan: true, phase: 'reading', name: name, done: 0, total: 0, bytesDone: 0, bytesTotal: 0, indexing: false, current: '' };
+    renderProgress();
+    announceScan('Reading folder "' + name + '"…');
+    let lastDraw = 0;
+    const onProgress = (p) => {
+      if (!p) return;
+      if (p.phase === 'reading') {
+        L.upload.phase = 'reading';
+        L.upload.done = Number(p.done) || 0; L.upload.total = 0;
+        announceScan('Reading folder "' + name + '"… ' + Number(p.done || 0).toLocaleString('en-US') + ' files found');
+      } else if (p.phase === 'saving' || p.phase === 'scanning') {
+        L.upload.phase = p.phase;
+        if (p.total) L.upload.total = p.total;
+        if (p.done != null) L.upload.done = p.done;
+        announceScan((p.phase === 'scanning' ? 'Scanning "' : 'Saving "') + name + '" to "' + dbName + '"… ' + L.upload.done + ' of ' + L.upload.total + ' files');
+      }
+      const now = Date.now();
+      if (now - lastDraw > 70) { lastDraw = now; renderProgress(); }
+    };
     try {
-      const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, dbSlug());
+      const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, dbSlug(), onProgress);
       err.textContent = '';
-      toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
+      toast('Added "' + lib.name + '" to database "' + dbName + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
       L.activeId = lib.id; L.needLoad = false;
       await refreshLibraries();
       await selectLibrary(lib.id);
     } catch (e) { err.textContent = e.message || String(e); toast('Could not add the folder: ' + (e.message || e)); }
-    finally { L.uploading = false; renderProgress(); }
+    finally { L.uploading = false; L.upload = null; renderProgress(); announceScan(''); }
   }
   /* ---------- FileCraft database found in a folder root (Add folder / Link folder) ---------- */
   function folderComp(lib, folderList) {
@@ -3431,18 +3470,35 @@
     if (!window.FileCraftBrowser) { err.textContent = 'This browser cannot store the library.'; return; }
     const typed = $('fc-lib-name') ? $('fc-lib-name').value.trim() : '';
     const name = typed || sourceName || 'Chosen folder';
+    const dbName = (dbInfo(L.db) || {}).name || 'this browser';
+    const total = (entries.files || []).length;
     L.uploading = true;
     err.textContent = 'Reading folder "' + name + '" in this browser…';
+    L.upload = { scan: true, phase: 'saving', name: name, done: 0, total: total, bytesDone: 0, bytesTotal: 0, indexing: false, current: '' };
+    renderProgress();
+    announceScan('Reading folder "' + name + '"…');
+    let lastDraw = 0;
+    const onProgress = (p) => {
+      if (!p) return;
+      if (p.phase === 'saving' || p.phase === 'scanning') {
+        L.upload.phase = p.phase;
+        if (p.total) L.upload.total = p.total;
+        if (p.done != null) L.upload.done = p.done;
+        announceScan((p.phase === 'scanning' ? 'Scanning "' : 'Saving "') + name + '"' + (p.phase === 'saving' ? ' to "' + dbName + '"' : '') + '… ' + L.upload.done + ' of ' + L.upload.total + ' files');
+      }
+      const now = Date.now();
+      if (now - lastDraw > 70) { lastDraw = now; renderProgress(); }
+    };
     try {
-      const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, dbSlug());
+      const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, dbSlug(), onProgress);
       if ($('fc-lib-name')) $('fc-lib-name').value = '';
       err.textContent = '';
-      toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '" (' + lib.fileCount + ' files).' + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
+      toast('Added "' + lib.name + '" to database "' + dbName + '" (' + lib.fileCount + ' files).' + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
       L.activeId = lib.id; L.needLoad = false;
       await refreshLibraries();
       await selectLibrary(lib.id);
     } catch (e) { err.textContent = e.message || String(e); toast('Could not add the folder: ' + (e.message || e)); }
-    finally { L.uploading = false; renderProgress(); }
+    finally { L.uploading = false; L.upload = null; renderProgress(); announceScan(''); }
   }
   async function saveBrowserDb() {
     if (L.storeMode !== 'browser' || L.dbBusy) return;
@@ -4007,5 +4063,5 @@
   else initCatalog();
 
   // Small hook for tests and debugging.
-  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug, tempList, tempPut, tempUpdate, tempDelete, tempClear, tempDbName, emptyDatabase, exportDatabaseCopy, removeStoredCopy, removeStoredRecord };
+  window.FileCraftCatalog = { state: L, refreshLibraries, openLibrary, dbSummary: currentDbSummary, addFolderToCurrentDb, addFolderHandleToCurrentDb, addFolderToDb, addFolderHandleToDb, listDatabases, createDatabaseAndUse, switchDatabaseBySlug, landContent, tempList, tempPut, tempUpdate, tempDelete, tempClear, tempDbName, emptyDatabase, exportDatabaseCopy, removeStoredCopy, removeStoredRecord };
 })();

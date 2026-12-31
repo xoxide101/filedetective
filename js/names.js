@@ -481,21 +481,31 @@
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
   const translators = new Map();
+  const availCache = new Map();
   const textCache = new Map();
   const browserStalled = new Set();
   const BROWSER_STALL_MS = 5000;
   let lastEngineUsed = '';
   function lastEngine() { return lastEngineUsed; }
+  /* What the browser says about its language model: 'available' (on this device), 'downloadable' or
+     'downloading' (a download is needed), 'unavailable' or 'none' (no built-in translator here). */
+  function builtInAvailability(lang) {
+    if (browserStalled.has(lang)) return Promise.resolve('unavailable');
+    if (typeof Translator === 'undefined' || !Translator || typeof Translator.create !== 'function') return Promise.resolve('none');
+    if (!availCache.has(lang)) {
+      const p = withTimeout(Promise.resolve().then(() => Translator.availability({ sourceLanguage: lang, targetLanguage: 'en' })), 15000, 'The browser translator did not answer.')
+        .catch(() => 'unavailable');
+      availCache.set(lang, p);
+    }
+    return availCache.get(lang);
+  }
   function translatorFor(lang, status) {
     if (browserStalled.has(lang)) return Promise.reject(new Error('The browser translator is not ready.'));
     if (typeof Translator === 'undefined' || !Translator || typeof Translator.create !== 'function') return Promise.reject(new Error('This browser has no built-in translator.'));
     if (!translators.has(lang)) {
       const p = (async () => {
-        let avail = 'unavailable';
-        try {
-          avail = await withTimeout(Promise.resolve().then(() => Translator.availability({ sourceLanguage: lang, targetLanguage: 'en' })), 15000, 'The browser translator did not answer.');
-        } catch (e) { avail = 'unavailable'; }
-        if (avail === 'unavailable') throw new Error('The built-in translator has no ' + langName(lang) + ' to English model.');
+        const avail = await builtInAvailability(lang);
+        if (avail === 'unavailable' || avail === 'none') throw new Error('The built-in translator has no ' + langName(lang) + ' to English model.');
         let lastPct = -1;
         let lastMove = Date.now();
         const started = Date.now();
@@ -591,20 +601,45 @@
         throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
       }
       let builtinErr = null;
-      try {
+      const runBuiltIn = async () => {
         const tr = await translatorFor(lang, status);
         status('Translating the name…');
-        res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
-        lastEngineUsed = 'the browser built-in translator';
-      } catch (e) {
-        builtinErr = e;
-        const w = await webTranslate(src, lang, status);
-        if (!w) {
+        return withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
+      };
+      const avail = await builtInAvailability(lang);
+      if (avail === 'available') {
+        /* The model is on this device: use the built-in translator, with the free web translator as backup. */
+        try {
+          res = await runBuiltIn();
+          lastEngineUsed = 'the browser built-in translator';
+        } catch (e) {
+          builtinErr = e;
+          const w = await webTranslate(src, lang, status);
+          if (!w) {
+            if (!nonLatin) return romanize(src);
+            throw new Error((builtinErr && builtinErr.message ? builtinErr.message + ' ' : '') + 'The free web translator did not answer either. Check the internet connection and try again, or use English letters.');
+          }
+          res = w.text;
+          lastEngineUsed = 'the free web translator (' + w.engine + ')';
+        }
+      } else {
+        /* No model on this device yet, or no built-in translator: do not wait for a model
+           download that may never start. Ask the built-in translator and the free web
+           translator together and use the first answer. */
+        const builtinP = runBuiltIn().then((text) => ({ text: text, builtin: true }), (e) => { builtinErr = e; return null; });
+        const webP = webTranslate(src, lang, status).then((w) => (w ? { text: w.text, web: w.engine } : null), () => null);
+        const first = await new Promise((resolve) => {
+          let left = 2, done = false;
+          const fin = (v) => { if (done) return; done = true; resolve(v); };
+          builtinP.then((v) => { if (v) fin(v); else if (--left === 0) fin(null); });
+          webP.then((v) => { if (v) fin(v); else if (--left === 0) fin(null); });
+        });
+        if (first && first.builtin) { res = first.text; lastEngineUsed = 'the browser built-in translator'; }
+        else if (first && first.web) { res = first.text; lastEngineUsed = 'the free web translator (' + first.web + ')'; }
+        else {
           if (!nonLatin) return romanize(src);
           throw new Error((builtinErr && builtinErr.message ? builtinErr.message + ' ' : '') + 'The free web translator did not answer either. Check the internet connection and try again, or use English letters.');
         }
-        res = w.text;
-        lastEngineUsed = 'the free web translator (' + w.engine + ')';
       }
     }
     const out = romanize(String(res == null ? '' : res).trim()) || romanize(src);
