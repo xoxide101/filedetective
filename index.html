@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=58">
+<link rel="stylesheet" href="./app.css?v=59">
 </head>
 <body>
 
@@ -40,22 +40,16 @@
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 58</span>
+    <span class="fc-build" id="fc-build">Build 59</span>
   </div>
 </header>
 
 <div class="fc-libbar" id="fc-libbar" hidden>
   <div class="fc-libbar-text" id="fc-libbar-text"></div>
   <div class="fc-libbar-acts">
-    <label class="fc-dbsel" for="fc-db-switch">Database
-      <select id="fc-db-switch" aria-label="Active database" title="Pick the database to use. The same list is in Databases…"></select>
-    </label>
-    <button class="btn sm" type="button" id="fc-db-menu" data-action="db-menu" title="Show the active database, switch databases, or make a new one. Right-click the case files tree for the same menu.">Databases…</button>
-    <button class="btn sm primary" type="button" id="fc-db-add-folder" data-action="db-add-folder" title="Save every file in a folder into the active database. The folder stays where it is.">Add folder to database…</button>
-    <button class="btn sm" type="button" data-action="library">Open library</button>
+    <button class="btn sm" type="button" data-action="library" title="Open the File library to switch databases, manage databases, add folders and see your files.">Open library</button>
   </div>
 </div>
-<input type="file" id="fc-db-folder" webkitdirectory directory multiple hidden>
 
 <main class="fc-empty" id="fc-empty">
   <div class="fc-dropzone" id="fc-dropzone" role="button" tabindex="0" aria-label="Open files or drop them here">
@@ -150,20 +144,20 @@
             <button class="fc-lib-modebtn on" type="button" data-action="lib-mode" data-mode="browser" aria-pressed="true">This browser</button>
             <button class="fc-lib-modebtn" type="button" data-action="lib-mode" data-mode="server" id="fc-lib-mode-server" aria-pressed="false" hidden>Local server</button>
           </div>
-          <button class="btn sm fc-lib-filesbtn" type="button" data-action="lib-files-open">Database files…</button>
+          <button class="btn sm fc-lib-filesbtn" type="button" data-action="lib-files-open" title="Folder database files, JSON copies and loading a database file.">Database files…</button>
         </div>
-        <p id="fc-lib-dbs-explain">This browser has its own built-in Master DB with a unique name. Save it, clear it, or make it the master. Add a folder to make a folder database file inside that folder and index its files.</p>
+        <p id="fc-lib-dbs-explain">Each database is saved in this browser. The primary (Master DB) is the database FileCraft opens when no other database is in use. A linked folder keeps a database file that is written again after every change.</p>
       </div>
       <div class="fc-lib-dbs-row">
         <label>Database <select id="fc-lib-db" aria-label="Current library database"></select></label>
-        <button class="btn sm" type="button" data-action="lib-db-use-open" title="Pick a database to use and choose if it becomes the primary (Master) database.">Use…</button>
-        <button class="btn sm" type="button" data-action="lib-db-rename">Rename current</button>
+        <button class="btn sm" type="button" data-action="lib-db-use-open" title="Pick a database to use. Use alone changes only the database in use. Tick the box or press Make primary to change the primary (Master DB).">Use…</button>
+        <button class="btn sm" type="button" data-action="lib-db-rename" title="Change the name of the database in use.">Rename current</button>
         <label>New database <input id="fc-lib-db-name" type="text" maxlength="60" placeholder="New database name" autocomplete="off"></label>
-        <button class="btn sm" type="button" data-action="lib-db-new" title="Makes a new empty database and switches to it. Loaded files stay in the database you added them to. Use Save now to save the current database.">Create and use</button>
-        <button class="btn sm" type="button" data-action="lib-db-remove">Remove current</button>
-        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-save">Save now</button>
-        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default">Set as master</button>
-        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear" title="Remove all sources and files from this database. The database stays.">Empty…</button>
+        <button class="btn sm" type="button" data-action="lib-db-new" title="Makes a new empty database and switches to it. It does not change the primary (Master DB). Loaded files stay in the database you added them to.">Create and use</button>
+        <button class="btn sm" type="button" data-action="lib-db-remove" title="Remove the database in use from this browser. The primary (Master DB) and the Temp store cannot be removed.">Remove current</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-save" title="Write the database and all folder database files again now. Changes save automatically.">Save now</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-default" title="Make this database the primary (Master DB). The database in use stays the same.">Set as master</button>
+        <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear" title="Remove all sources and files from this database. The database stays. For the Temp store, this also removes Temp items from Case files.">Empty…</button>
       </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
@@ -265,7 +259,6 @@
       <button class="btn sm" type="button" data-action="lib-files-close">Close</button>
     </div>
     <div class="fc-lib-filesacts">
-      <button class="btn sm" type="button" data-action="lib-files-newmaster">New master…</button>
       <button class="btn sm" type="button" data-action="lib-files-import">Load file as database…</button>
       <button class="btn sm" type="button" data-action="lib-files-newdb">New database with folders…</button>
       <input type="file" id="fc-lib-files-input" accept=".json,.filedb" hidden>
@@ -362,9 +355,9 @@
       <button class="btn sm" type="button" data-action="lib-use-close">Cancel</button>
     </div>
     <div class="fc-lib-usebody">
-      <label class="fc-lib-use-opt"><input type="checkbox" id="fc-lib-use-primary" checked> Make the database primary (Master DB) <small>Use makes the chosen database primary (Master DB) unless you clear this box. A used database opens again after a page refresh.</small></label>
+      <label class="fc-lib-use-opt"><input type="checkbox" id="fc-lib-use-primary" checked> Make the database primary (Master DB) <small>Use makes the chosen database primary (Master DB) when this box is ticked. The database in use always opens again after a page refresh, also when the box is clear.</small></label>
       <div class="fc-lib-uselist" id="fc-lib-uselist"></div>
-      <p class="fc-lib-hint">Use switches to a database and opens its files in the folder tree. Every database stays saved in this browser.</p>
+      <p class="fc-lib-hint">Use switches to a database and opens its files in the folder tree. Every database stays saved in this browser. The primary (Master DB) stays the same when you only switch the database.</p>
     </div>
     <p class="fc-clean-err" id="fc-lib-use-err" role="alert"></p>
     <div class="fc-lib-cleanacts">
@@ -470,17 +463,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=58"></script>
-<script src="./js/identify.js?v=58"></script>
-<script src="./js/hash.js?v=58"></script>
-<script src="./js/zip-legacy.js?v=58"></script>
-<script src="./js/zip.js?v=58"></script>
-<script src="./js/names-han.js?v=58"></script>
-<script src="./js/names.js?v=58"></script>
-<script src="./js/ai.js?v=58"></script>
-<script src="./js/tables.js?v=58"></script>
-<script src="./js/app.js?v=58"></script>
-<script src="./js/catalog-browser.js?v=58"></script>
-<script src="./js/catalog.js?v=58"></script>
+<script src="./js/types.js?v=59"></script>
+<script src="./js/identify.js?v=59"></script>
+<script src="./js/hash.js?v=59"></script>
+<script src="./js/zip-legacy.js?v=59"></script>
+<script src="./js/zip.js?v=59"></script>
+<script src="./js/names-han.js?v=59"></script>
+<script src="./js/names.js?v=59"></script>
+<script src="./js/ai.js?v=59"></script>
+<script src="./js/tables.js?v=59"></script>
+<script src="./js/app.js?v=59"></script>
+<script src="./js/catalog-browser.js?v=59"></script>
+<script src="./js/catalog.js?v=59"></script>
 </body>
 </html>

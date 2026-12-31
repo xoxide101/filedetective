@@ -135,10 +135,13 @@
   }
   function nextId(db) { return db.nextId++; }
   const tempName = () => 'Temp — this browser (' + TAG + ')';
+  /* The Temp store is the built-in browser database, not the primary (Master DB). */
+  const tempSlug = () => 'browser-' + TAG.toLowerCase();
+  function isTempDb(db) { return Boolean(db && db.slug === tempSlug()); }
   function dbOut(db, def) {
     const files = Array.isArray(db.files) ? db.files : [];
     return {
-      slug: db.slug, name: db.name, path: 'Saved in this browser', browser: true, isDefault: db.slug === def, temp: db.slug === def,
+      slug: db.slug, name: db.name, path: 'Saved in this browser', browser: true, isDefault: db.slug === def, temp: isTempDb(db),
       sources: (db.libraries || []).length, files: files.length, bytes: files.reduce((s, f) => s + (Number(f.size) || 0), 0),
     };
   }
@@ -146,14 +149,14 @@
     let dbs = await allDbs();
     let def = lsGet(DEFAULT_KEY, '');
     if (!dbs.length) {
-      const rec = newDbRecord('browser-' + TAG.toLowerCase(), tempName());
+      const rec = newDbRecord(tempSlug(), tempName());
       await putDb(rec);
       dbs = [rec];
       def = rec.slug;
       lsSet(DEFAULT_KEY, def);
     }
     if (!def || !dbs.some((d) => d.slug === def)) {
-      const own = dbs.find((d) => d.slug === 'browser-' + TAG.toLowerCase());
+      const own = dbs.find((d) => d.slug === tempSlug());
       def = (own || dbs[0]).slug;
       lsSet(DEFAULT_KEY, def);
     }
@@ -179,7 +182,17 @@
   function listDatabaseOut(dbs, def) {
     return dbs.map((d) => dbOut(d, def)).sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || a.name.localeCompare(b.name));
   }
-  function currentOut(db, def) { return { slug: db.slug, name: db.name, temp: Boolean(def && db.slug === def) }; }
+  function currentOut(db, def) { return { slug: db.slug, name: db.name, temp: isTempDb(db) }; }
+  /* One database change at a time. Each change reads the whole database record, changes it and writes it back. */
+  let dbWriteChain = Promise.resolve();
+  function dbChange(fn) {
+    const run = dbWriteChain.then(fn, fn);
+    dbWriteChain = run.then(() => {}, () => {});
+    return run;
+  }
+  /* Sources with a scan in progress in this page. A saved source that says "scanning" without one stopped early. */
+  const activeScans = new Set();
+  const scanKey = (db, lib) => db.slug + ':' + lib.id;
 
   /* ---------- file scanning ---------- */
   async function readFileInfo(file, relPath) {
@@ -322,6 +335,20 @@
     return null;
   }
   function dbFileName(db) { return 'FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json'; }
+  /* Auto-save: write the database file into every linked folder of this database. */
+  async function autoSaveFolderFiles(db) {
+    let files = 0; const errors = [];
+    for (const lib of db.libraries || []) {
+      if (lib.source === 'pull') continue;
+      const h = await handleForLib(db, lib);
+      if (!h) continue;
+      try {
+        if (await writeDbFile(db, lib, h)) files++;
+        else errors.push(lib.name + ': ' + (lib.dbError || 'could not write the database file.'));
+      } catch (e) { lib.dbError = (e && e.message) || String(e); errors.push(lib.name + ': ' + lib.dbError); }
+    }
+    return { files, errors };
+  }
 
   async function addFolderFromHandle(handle, dbSlug) {
     const { db } = await resolveDb(dbSlug);
@@ -358,12 +385,23 @@
       try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     } else {
       memoryFiles.set(db.slug + ':' + lib.id, walked.files);
-      await persistLibraryBytes(db, lib, walked.files);
     }
     db.libraries.push(lib);
-    await scanInto(db, lib, walked.files, walked.dirs);
-    if (handle) await writeDbFile(db, lib, handle);
-    await putDb(db);
+    activeScans.add(scanKey(db, lib));
+    try {
+      /* Save the source first, so a page refresh during a long scan keeps it. */
+      await putDb(db);
+      if (!handle) await persistLibraryBytes(db, lib, walked.files);
+      try {
+        await scanInto(db, lib, walked.files, walked.dirs);
+      } catch (e) {
+        lib.status = 'error'; lib.error = (e && e.message) || String(e) || 'Could not scan the folder.';
+        await putDb(db);
+        throw e;
+      }
+      if (handle) await autoSaveFolderFiles(db);
+      await putDb(db);
+    } finally { activeScans.delete(scanKey(db, lib)); }
     return libOut(db, lib);
   }
 
@@ -519,12 +557,18 @@
     const lib = makeLibRecord(db, (data.library && data.library.name) || sourceName || 'Folder', null);
     lib.rootPath = sourceName || 'Folder';
     db.libraries.push(lib);
-    const counts = await applyFolderDb(db, lib, data, files, opts, dirs);
-    const indexed = new Set(db.files.filter((f) => f.libraryId === lib.id).map((f) => f.relPath));
-    const keep = files.filter((x) => indexed.has(x.rel));
-    memoryFiles.set(db.slug + ':' + lib.id, keep);
-    await persistLibraryBytes(db, lib, keep);
-    await putDb(db);
+    activeScans.add(scanKey(db, lib));
+    let counts;
+    try {
+      /* Keep the source when the page refreshes during a long load. */
+      await putDb(db);
+      counts = await applyFolderDb(db, lib, data, files, opts, dirs);
+      const indexed = new Set(db.files.filter((f) => f.libraryId === lib.id).map((f) => f.relPath));
+      const keep = files.filter((x) => indexed.has(x.rel));
+      memoryFiles.set(db.slug + ':' + lib.id, keep);
+      await persistLibraryBytes(db, lib, keep);
+      await putDb(db);
+    } finally { activeScans.delete(scanKey(db, lib)); }
     return Object.assign(libOut(db, lib), { loaded: counts });
   }
   /* Use a folder database file found in a linked folder; the updated database file is written back into the folder. */
@@ -540,9 +584,15 @@
     handles.set(lib.handleKey, handle);
     try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     db.libraries.push(lib);
-    const counts = await applyFolderDb(db, lib, data, walked.files, opts, walked.dirs);
-    await writeDbFile(db, lib, handle);
-    await putDb(db);
+    activeScans.add(scanKey(db, lib));
+    let counts;
+    try {
+      /* Keep the source when the page refreshes during a long load. */
+      await putDb(db);
+      counts = await applyFolderDb(db, lib, data, walked.files, opts, walked.dirs);
+      await autoSaveFolderFiles(db);
+      await putDb(db);
+    } finally { activeScans.delete(scanKey(db, lib)); }
     return Object.assign(libOut(db, lib), { loaded: counts, dbFile: lib.dbFile });
   }
 
@@ -564,9 +614,12 @@
       files = mem.slice(); dirs = dirsFromFiles(files);
     }
     lib.status = 'scanning';
-    await scanInto(db, lib, files, dirs);
-    if (handle) await writeDbFile(db, lib, handle);
-    await putDb(db);
+    activeScans.add(scanKey(db, lib));
+    try {
+      await scanInto(db, lib, files, dirs);
+      await autoSaveFolderFiles(db);
+      await putDb(db);
+    } finally { activeScans.delete(scanKey(db, lib)); }
     return libOut(db, lib);
   }
 
@@ -610,7 +663,14 @@
     for (const f of db.files) if (f.libraryId === lib.id) byOld.set(f.relPath, f);
     const done = [], errors = [], used = new Set();
     let nameChanged = 0, entriesRenamed = 0, zipCount = 0;
+    let savedDone = 0, savedAt = Date.now();
     for (const p of list) {
+      /* Keep completed renames when the page refreshes in the middle of a long clean. */
+      if (done.length && done.length !== savedDone && done.length % 4 === 0) {
+        savedDone = done.length; lib.updatedAt = Date.now();
+        await putDb(db);
+        if (Date.now() - savedAt > 1500) { savedAt = Date.now(); await writeDbFile(db, lib, handle); }
+      }
       const oldRel = String(p && p.oldRel || ''), newRel = String(p && p.newRel || '');
       const wantZip = Array.isArray(p && p.entries) && p.entries.length > 0;
       let newBase = '';
@@ -718,7 +778,7 @@
     }
     if (done.length) {
       lib.updatedAt = Date.now();
-      await writeDbFile(db, lib, handle);
+      await autoSaveFolderFiles(db);
       await putDb(db);
     }
     return { ok: true, renamed: done.length, nameChanged, entriesRenamed, zipCount, changed: done, errors, library: libOut(db, lib) };
@@ -822,6 +882,10 @@
     });
     const p = pullOut(db, lib);
     if (p) out.pull = p;
+    if (out.status === 'scanning' && !activeScans.has(scanKey(db, lib))) {
+      out.status = 'error';
+      out.error = 'The scan did not finish. Press Rescan to scan the folder again.';
+    }
     return out;
   }
   function fileOut(db, f) {
@@ -1055,14 +1119,9 @@
   /* ---------- browser database save, clear, default ---------- */
   async function saveAll(dbSlug) {
     const { db } = await resolveDb(dbSlug);
-    let folderFiles = 0;
-    for (const lib of db.libraries) {
-      if (lib.source === 'pull') continue;
-      const h = await handleForLib(db, lib);
-      if (h && await writeDbFile(db, lib, h)) folderFiles++;
-    }
+    const saved = await autoSaveFolderFiles(db);
     await putDb(db);
-    return { ok: true, browser: true, folderFiles, libraries: db.libraries.length };
+    return { ok: true, browser: true, folderFiles: saved.files, folderErrors: saved.errors, libraries: db.libraries.length };
   }
   async function clearData(dbSlug) {
     const { db } = await resolveDb(dbSlug);
@@ -1540,20 +1599,24 @@
         const dup = dbs.find((d) => d.slug !== slug && d.name.toLowerCase() === name.toLowerCase());
         if (dup) throw err(409, 'A database named "' + dup.name + '" already exists. Pick it from the list.');
         target.name = name;
+        if ((target.libraries || []).length) await autoSaveFolderFiles(target);
         await putDb(target);
         const all = await allDbs();
         return { ok: true, database: { slug, name, path: 'Saved in this browser' }, current: currentOut(db, def), databases: listDatabaseOut(all, def) };
       }
       if (method === 'DELETE') {
-        if (slug === def) throw err(400, 'The Master DB cannot be removed. Set another database as the master first.');
         const target = dbs.find((d) => d.slug === slug);
         if (!target) throw err(404, 'Database not found.');
+        if (slug === def) throw err(400, 'The Master DB cannot be removed. Make another database the primary (Master DB) first.');
+        if (isTempDb(target)) throw err(400, 'The Temp store of this browser cannot be removed.');
         await deleteDbRecord(slug);
         for (const key of Array.from(handles.keys())) if (key.indexOf(slug + ':') === 0) { handles.delete(key); try { await deleteHandleRec(key); } catch (e) { /* ignore */ } }
         for (const key of Array.from(memoryFiles.keys())) if (key.indexOf(slug + ':') === 0) memoryFiles.delete(key);
         await deleteBytesPrefix(slug + ':');
         const all = await allDbs();
-        return { ok: true, removed: target.name, current: currentOut(db, def), databases: listDatabaseOut(all, def), switched: db.slug === slug };
+        /* When the database in use is removed, the next database in use is the primary (Master DB), else the first one left. */
+        const cur = db.slug === slug ? (all.find((d) => d.slug === def) || all[0] || db) : db;
+        return { ok: true, removed: target.name, current: currentOut(cur, def), databases: listDatabaseOut(all, def), switched: db.slug === slug };
       }
       throw err(405, 'Method not allowed.');
     }
@@ -1593,6 +1656,7 @@
         }
         results.push(applyPull(target, db.slug, db.name, group));
       }
+      if ((target.libraries || []).length) await autoSaveFolderFiles(target);
       await putDb(target);
       const { dbs, def } = await ensureDefaultDb();
       return { ok: true, from: currentOut(db, def), to: { slug: target.slug, name: target.name }, results, totalFiles: results.reduce((s, r) => s + r.files, 0), databases: listDatabaseOut(dbs, def) };
@@ -1673,6 +1737,7 @@
           if (lib.handleKey) { handles.delete(lib.handleKey); try { await deleteHandleRec(lib.handleKey); } catch (e) { /* ignore */ } }
           memoryFiles.delete(db.slug + ':' + id);
           await deleteBytesPrefix(db.slug + ':' + id + ':');
+          await autoSaveFolderFiles(db);
           await putDb(db);
           return { ok: true, removed: name, keptFiles: true };
         }
@@ -1701,6 +1766,7 @@
         if (!items.length) throw err(400, 'This pulled source has no stored selection.');
         const groups = collectSelection(origin, items, true);
         const result = applyPull(db, origin.slug, origin.name, groups[0]);
+        await autoSaveFolderFiles(db);
         await putDb(db);
         return { ok: true, library: libOut(db, lib), from: { slug: origin.slug, name: origin.name }, files: result.files, libraryName: result.libraryName, libraryId: result.libraryId };
       }
@@ -1717,8 +1783,11 @@
   }
 
   async function api(input, opts, dbSlug) {
-    try { return await route(input, opts, dbSlug); }
-    catch (e) { if (e && typeof e.status !== 'number') e.status = 500; throw e; }
+    const method = String((opts && opts.method) || 'GET').toUpperCase();
+    try {
+      if (method === 'GET') return await route(input, opts, dbSlug);
+      return await dbChange(() => route(input, opts, dbSlug));
+    } catch (e) { if (e && typeof e.status !== 'number') e.status = 500; throw e; }
   }
 
   /* ---------- temp store: loaded case files kept in this browser ---------- */
@@ -1762,25 +1831,47 @@
     return rec.key;
   }
   async function tempUpdate(key, patch) {
-    const cur = await tempReq('readonly', (s) => s.get(key));
-    if (!cur) return null;
-    Object.assign(cur, patch || {});
-    cur.savedAt = Date.now();
-    await tempReq('readwrite', (s) => s.put(cur));
-    return cur;
+    const d = await tempIdb();
+    return new Promise((resolve, reject) => {
+      let out = null;
+      const tx = d.transaction(TEMP_STORE, 'readwrite');
+      const store = tx.objectStore(TEMP_STORE);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) { out = null; return; }
+        Object.assign(cur, patch || {});
+        cur.savedAt = Date.now();
+        out = cur;
+        store.put(cur);
+      };
+      req.onerror = () => reject(req.error || new Error('Temp storage failed.'));
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => reject(tx.error || new Error('Temp storage failed.'));
+      tx.onabort = () => reject(tx.error || new Error('Temp storage failed.'));
+    });
   }
   async function tempDelete(key) { if (!key) return; await tempReq('readwrite', (s) => s.delete(key)); }
   async function tempClear() { await tempReq('readwrite', (s) => s.clear()); }
 
   window.FileCraftBrowser = {
-    api, readFile, openBlob, addFolderFromHandle, addFolderFromFiles, exportFile,
-    parseDbFile, readFolderDbFile, folderFileList, useFolderDatabase, useFolderDatabaseFromFiles,
-    saveAll, clearData, setDefault, exportDatabase, importDatabase,
-    saveFolderFile, renameFolderFile, deleteFolderFile, loadFolderFile,
+    api, readFile, openBlob, exportFile,
+    parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
+    addFolderFromHandle: (h, s) => dbChange(() => addFolderFromHandle(h, s)),
+    addFolderFromFiles: (n, e, s) => dbChange(() => addFolderFromFiles(n, e, s)),
+    useFolderDatabase: (h, f, t, s, o) => dbChange(() => useFolderDatabase(h, f, t, s, o)),
+    useFolderDatabaseFromFiles: (f, d, n, t, s, o) => dbChange(() => useFolderDatabaseFromFiles(f, d, n, t, s, o)),
+    saveAll: (s) => dbChange(() => saveAll(s)),
+    clearData: (s) => dbChange(() => clearData(s)),
+    setDefault: (s) => dbChange(() => setDefault(s)),
+    importDatabase: (t) => dbChange(() => importDatabase(t)),
+    saveFolderFile: (id, s) => dbChange(() => saveFolderFile(id, s)),
+    renameFolderFile: (id, n, s) => dbChange(() => renameFolderFile(id, n, s)),
+    deleteFolderFile: (id, s) => dbChange(() => deleteFolderFile(id, s)),
+    loadFolderFile: (id, s) => dbChange(() => loadFolderFile(id, s)),
     tempList, tempPut, tempUpdate, tempDelete, tempClear,
     tempDbName: tempName,
     defaultSlug: () => lsGet(DEFAULT_KEY, ''),
-    setDefaultSync: (slug) => { const s = String(slug || ''); if (!s) return false; lsSet(DEFAULT_KEY, s); return true; },
     tag: () => TAG,
   };
 })();

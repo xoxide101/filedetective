@@ -419,19 +419,24 @@ when the Node server runs on the same address; switching modes keeps each
 side separate. Browser storage is IndexedDB, not MySQL.
 
 **Use…** (next to the Database list) lists every database with its source and
-file counts and size. Each other database has **Make primary** (make it the
-primary / Master DB without switching) and **Use** (switch to it and show its
-files). A checkbox **Make the database primary (Master DB)** (checked by
-default) gives **Use** the extra step of making the chosen database primary; if
-it is cleared, **Use** only switches. A database that is in use but not primary
-shows **Make primary** on its row. The database in use opens again after a page
-refresh, and it becomes primary at once when you use it (unless the box is
-cleared).
+file counts and size, with `primary` (the Master DB) and `in use` tags. Each
+other database has **Make primary** (make it the primary / Master DB without
+switching) and **Use** (switch to it and show its files). A checkbox **Make the
+database primary (Master DB)** (checked by default) gives **Use** the extra step
+of making the chosen database primary; if it is cleared, **Use** only switches.
+A database that is in use but not primary shows **Make primary** on its row.
+The database in use opens again after a page refresh. The primary (Master DB)
+is the database FileCraft opens when no database in use is saved; it changes
+only with **Set as master**, **Make primary**, the Use checkbox or the folder
+database found checkbox. Switching the Database list, **Use** with the box
+clear, **Create and use** and closing the page do not change it.
 
 **Link folder…** links a folder on disk and writes a database file inside it:
 `FileCraft-<database>-<Browser-TAG>.filedb.json`. The file holds the folder
 index for that browser database, including the size of every file and the
-file count and total bytes of every folder. Another browser or another
+file count and total bytes of every folder. The file is written again after
+every change (add, rescan, clean names, database rename, pulled copies and
+**Save now**), so it needs no manual save. Another browser or another
 database makes its own file and does not overwrite this one. **Add folder…**
 loads a folder's files into the browser without a link and writes no file (the
 files are kept in browser storage). **Choose folder…** and drop index the
@@ -449,17 +454,16 @@ too.
 
 Build 32 adds **Database files…** and an **Analysis** tab to the File library.
 
-**Database files…** is a file manager for database files. In browser mode the
-built-in database is the **Master DB**. Make a new Master DB (**New master…**),
-set another database as the Master DB (**Set as master**, also in the
-Databases row), **Load / Use**, **Rename**, **Save copy**
-(`FileCraft-<slug>-<Browser-TAG>.master.filedb.json`) or **Delete** a database
-that is not the Master DB. **Load file as database…** reads a `.filedb.json`
-file (a saved Master copy or a folder database file) as a new database. Each
-source in a folder DB shows its folder database file with **Save file**,
-**Load from file**, **Rename file** and **Delete file**. In Local server mode
-the same window lists the SQLite databases on the server with Load / Use,
-Rename and Delete.
+**Database files…** lists folder database files and database copies. In browser
+mode each database shows its saved folders with **Save file**, **Load from
+file**, **Rename file** and **Delete file**; **Save copy** downloads a JSON copy
+(`FileCraft-<slug>-<Browser-TAG>.master.filedb.json`) and **Load file as
+database…** reads a `.filedb.json` file (a saved Master copy or a folder
+database file) as a new database. To use, rename, remove or empty a database,
+or to set the primary (Master DB), use the Databases row and the **Use…**
+dialog. In Local server mode the window lists the SQLite databases on the
+server with their folders, **Add folders…** and **New database with
+folders…**.
 
 The **Analysis** tab shows space use for the selected source or all sources:
 size filters (min and max MB), older than days, extension list and exclude
@@ -836,6 +840,37 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 59 fixes the primary option, refresh data loss, database UI duplicates and drag and drop.
+- **Primary (Master DB) and Temp are separate.** The `temp` flag marks only the
+  built-in Temp store (`browser-<tag>`), not the primary database. A named database that
+  is primary no longer shows `(temp)` in the Database list, is not counted as the Temp
+  store, and its bar text and hints are correct. The database in use opens again after a
+  page refresh. Switching the Database list, **Use** with the box clear, **Create and
+  use** and closing the page change only the database in use; the primary changes only
+  with **Set as master**, **Make primary**, the Use checkbox or the folder database found
+  checkbox. **Remove current** works for a database in use that is not the primary; the
+  primary (Master DB) and the Temp store cannot be removed.
+- **No lost updates.** Each database change is queued, so two changes at the same time
+  (two folder adds, a put and a rescan, and so on) no longer overwrite each other.
+- **Refresh during a long add.** **Add folder…** and **Link folder…** save the source
+  before the scan starts. A refresh during the scan keeps the source; it shows that the
+  scan did not finish and **Rescan** scans it again. **Clean names** saves progress every
+  few files.
+- **Auto-save to file.** A linked folder's database file is written again after every
+  change: add, rescan, clean names, database rename, pulled copies and **Save now**.
+  **Save now** still rewrites all folder database files on request.
+- **One database UI.** The main-page bar shows the active database and **Open library**
+  only; the top-bar Database list, **Databases…** menu and **Add folder to database…**
+  are removed. **Database files…** lists folder database files and copies only; the
+  duplicate Use, Set as master, Rename, Delete and New master actions are removed. The
+  File library Databases row and the **Use…** dialog are the one place to switch, create,
+  rename, remove, empty and set the primary (Master DB). **Empty…** on the Temp store
+  opens the Empty temp dialog and also clears Temp items from Case files.
+- **Drag-drop fallback.** A dropped folder is read with `getAsFileSystemHandle()` when
+  available, then with `webkitGetAsEntry()`, then plain files from `dataTransfer.files`.
+  This works in the File library and in Case files. A folder dropped on the library that
+  holds a FileCraft database file in its root opens the FileCraft database found dialog.
 
 Build 58 adds links to get each key or token.
 - **Language AI…** shows a link in each key hint: Google Gemini —

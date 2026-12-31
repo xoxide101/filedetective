@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 58;
+  const BUILD = 59;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -341,26 +341,22 @@
     if (files) bits.push(files + ' file' + (files === 1 ? '' : 's'));
     return 'Folder · ' + bits.join(' · ');
   }
-  /* Build a folder entry tree from a folder picker file list (webkitRelativePath). */
-  function folderEntryFromFiles(fileList) {
-    const files = Array.from(fileList || []);
+  /* Build a folder entry tree from files with paths relative to the root folder. */
+  function folderEntryFromData(rootName, items) {
+    const files = Array.from(items || []);
     if (!files.length) return null;
-    const firstParts = String(files[0].webkitRelativePath || '').split('/').filter(Boolean);
-    const rootName = firstParts.length > 1 ? firstParts[0] : 'Folder';
     const root = { name: rootName, isDirectory: true, isFile: false, children: new Map() };
     const ensureDir = (dir, name) => {
       if (!dir.children.has(name)) dir.children.set(name, { name, isDirectory: true, isFile: false, children: new Map() });
       return dir.children.get(name);
     };
-    for (const f of files) {
-      const rel = String(f.webkitRelativePath || (rootName + '/' + f.name));
-      const parts = rel.split('/').filter(Boolean);
-      if (parts.length && parts[0] === rootName) parts.shift();
+    for (const x of files) {
+      const parts = String(x.rel || (x.file && x.file.name) || '').split('/').filter(Boolean);
       if (!parts.length) continue;
       let dir = root;
       for (let i = 0; i < parts.length - 1; i++) dir = ensureDir(dir, parts[i]);
       const leafName = parts[parts.length - 1];
-      dir.children.set(leafName, { name: leafName, isDirectory: false, isFile: true, dir, fileData: f });
+      dir.children.set(leafName, { name: leafName, isDirectory: false, isFile: true, dir, fileData: x.file });
     }
     const wrap = (d, fullPath) => {
       d.fullPath = fullPath;
@@ -381,6 +377,37 @@
     };
     wrap(root, '/' + rootName);
     return root;
+  }
+  /* Build a folder entry tree from a folder picker file list (webkitRelativePath). */
+  function folderEntryFromFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return null;
+    const firstParts = String(files[0].webkitRelativePath || '').split('/').filter(Boolean);
+    const rootName = firstParts.length > 1 ? firstParts[0] : 'Folder';
+    const items = [];
+    for (const f of files) {
+      const parts = String(f.webkitRelativePath || (rootName + '/' + f.name)).split('/').filter(Boolean);
+      if (parts.length && parts[0] === rootName) parts.shift();
+      if (!parts.length) continue;
+      items.push({ file: f, rel: parts.join('/') });
+    }
+    return folderEntryFromData(rootName, items);
+  }
+  /* Drag-drop fallback: read a dropped folder handle when the entry API is missing. */
+  async function walkDropDirHandle(dir, prefix, out) {
+    try {
+      for await (const h of dir.values()) {
+        const rel = prefix + h.name;
+        if (h.kind === 'directory') await walkDropDirHandle(h, rel + '/', out);
+        else { try { out.push({ file: await h.getFile(), rel }); } catch (e) { /* skip an unreadable file */ } }
+      }
+    } catch (e) { /* skip an unreadable folder */ }
+  }
+  function dropRootEntry(handle, files) {
+    if (handle.kind === 'directory') return folderEntryFromData(handle.name || 'Folder', files);
+    const f = files[0] && files[0].file;
+    if (!f) return null;
+    return { name: f.name || handle.name || 'file', isFile: true, isDirectory: false, file: (ok) => setTimeout(() => ok(f), 0) };
   }
   async function addDroppedRoots(roots) {
     const items = [];
@@ -822,49 +849,6 @@
     html += '<button type="button" role="menuitem" data-action="ctx-clear-sel">Clear selection</button>';
     return html;
   }
-  function dbCtxHTML(dbs, err) {
-    const cur = dbs && dbs.current ? dbs.current : null;
-    const all = (dbs && dbs.databases) || [];
-    const temps = tempEntries().length;
-    const tempName = tempDbLabel();
-    const browser = Boolean(dbs && dbs.browser);
-    const curDb = cur && cur.slug ? all.find((d) => d.slug === cur.slug) || null : null;
-    const curIsTemp = Boolean(cur && cur.temp);
-    const named = all.filter((d) => !d.temp);
-    const dbBits = (d) => (d && d.sources != null ? ' · ' + d.sources + ' source' + (d.sources === 1 ? '' : 's') + ' · ' + (Number(d.files) || 0) + ' file' + (Number(d.files) === 1 ? '' : 's') : '');
-    let html = '<div class="fc-lib-ctx-head">Databases</div>';
-    if (cur && cur.slug && cur.name) {
-      html += '<div class="fc-lib-ctx-sub">In use (active)</div>';
-      if (curIsTemp) {
-        html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ ' + esc(cur.name) + '</b> · this browser · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + '</button>';
-      } else {
-        html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(cur.slug) + '" data-cur="1"><b>✓ "' + esc(cur.name) + '"</b> · ' + (browser ? 'this browser' : 'local server') + dbBits(curDb) + '</button>';
-      }
-    } else {
-      html += '<div class="fc-lib-ctx-sub">No database yet</div>';
-      if (err) html += '<div class="fc-ctx-note">' + esc(err) + '</div>';
-    }
-    const others = named.filter((d) => !cur || d.slug !== cur.slug);
-    if (others.length) {
-      html += '<div class="fc-lib-ctx-sub">Use this database · open its files</div>';
-      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and show its files in the File library."><b>Use &quot;' + esc(d.name) + '&quot;</b>' + dbBits(d) + '</button>';
-    }
-    html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
-    const tempNote = browser && curIsTemp
-      ? esc(tempName) + ' is the Temp store for this browser. Put items in a named database to keep them there.'
-      : esc(tempName) + ' · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + ' kept here. Temp items stay when you close and open this site.';
-    html += '<div class="fc-ctx-note">' + tempNote + '</div>';
-    html += '<div class="fc-lib-ctx-sub">Manage</div>';
-    html += '<button type="button" role="menuitem" data-action="ctx-db-new">New database…</button>';
-    if (cur && cur.slug && cur.name && !curIsTemp) {
-      html += '<button type="button" role="menuitem" data-action="ctx-db-empty" data-slug="' + esc(cur.slug) + '" data-name="' + esc(cur.name) + '">Empty "' + esc(cur.name) + '"…</button>';
-      if (temps) html += '<button type="button" role="menuitem" data-action="ctx-db-puttemp" data-slug="' + esc(cur.slug) + '">Put temp items in "' + esc(cur.name) + '"</button>';
-    }
-    if (temps || (browser && curIsTemp)) {
-      html += '<button type="button" role="menuitem" data-action="ctx-db-emptytemp">Empty temp' + (temps ? ' (' + temps + ')' : '') + '…</button>';
-    }
-    return html;
-  }
   /* ---------- confirm dialogs: Empty database and Empty temp ---------- */
   function openDialog(cfg) {
     const m = $('fc-dialog');
@@ -1015,36 +999,17 @@
     const keys = state.flatKeys.filter((k) => state.sel.has(k));
     const useKeys = keys.length ? keys : Array.from(state.sel);
     const items = resolveTreeItems(useKeys);
-    if (!items.length) { openDbMenu(x, y); return; }
+    if (!items.length) {
+      state.ctx = { kind: 'tree', items, dbs: null };
+      renderTreeCtx(el, x, y, '<div class="fc-lib-ctx-head">Case files</div><div class="fc-ctx-note">Right-click a case file to put it in a database. To switch or manage databases, open the library.</div><button type="button" role="menuitem" data-action="library"><b>Open library</b></button>');
+      return;
+    }
     let dbs = null, err = '';
     if (window.FileCraftCatalog && window.FileCraftCatalog.listDatabases) {
       try { dbs = await window.FileCraftCatalog.listDatabases(); } catch (e) { err = (e && e.message) || String(e); }
     } else err = 'The File library is not available.';
     state.ctx = { kind: 'tree', items, dbs };
     renderTreeCtx(el, x, y, treeCtxHTML(items, dbs, err));
-  }
-  async function openDbMenu(x, y) {
-    const el = $('fc-ctx');
-    if (!el) return;
-    let dbs = null, err = '';
-    if (window.FileCraftCatalog && window.FileCraftCatalog.listDatabases) {
-      try { dbs = await window.FileCraftCatalog.listDatabases(); } catch (e) { err = (e && e.message) || String(e); }
-    } else err = 'The File library is not available.';
-    state.ctx = { kind: 'db', dbs };
-    renderTreeCtx(el, x, y, dbCtxHTML(dbs, err));
-  }
-  function openDbMenuAtButton(btn) {
-    const r = btn.getBoundingClientRect();
-    openDbMenu(Math.round(r.left), Math.round(r.bottom + 4));
-  }
-  function ctxDbTarget(info, slug) {
-    const dbs = info && info.dbs;
-    if (!dbs) return null;
-    const hit = (dbs.databases || []).find((d) => d.slug === slug);
-    if (hit) return { slug: hit.slug, name: hit.name || hit.slug };
-    const cur = dbs.current || {};
-    if (cur.slug === slug) return { slug: cur.slug, name: cur.name || cur.slug };
-    return slug ? { slug, name: slug } : null;
   }
   function finishSidebar() {
     pruneSel();
@@ -2717,23 +2682,6 @@
         txt.innerHTML = '<b>Active database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + nfiles.toLocaleString('en-US') + ' file' + (nfiles === 1 ? '' : 's') + ' · ' + Hash.size(lib.bytes || 0) + ' · ' + esc(tempTxt);
       }
     }
-    const sel = $('fc-db-switch');
-    if (sel) {
-      const list = state.dbs || [];
-      const curSlug = lib.slug || '';
-      if (list.length) {
-        sel.innerHTML = list.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + '</option>').join('');
-        if (curSlug && list.some((d) => d.slug === curSlug)) sel.value = curSlug;
-      }
-      sel.disabled = Boolean(state.dbAdding) || !list.length;
-    }
-    const add = $('fc-db-add-folder');
-    if (add) {
-      add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog || Boolean(lib.temp);
-      add.title = lib.temp ? 'Open a folder in Case files to keep it in Temp. To add a folder to a named database, switch the active database first.' : 'Save every file in a folder into the active database. The folder stays where it is.';
-    }
-    const menuBtn = $('fc-db-menu');
-    if (menuBtn) menuBtn.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog;
   }
   async function refreshDbBar() {
     if (document.body.classList.contains('lib-mode')) return;
@@ -2762,20 +2710,6 @@
     const lib = $('fc-library');
     if (lib) lib.hidden = false;
     window.dispatchEvent(new CustomEvent('fc-library-open'));
-  }
-  async function switchDbFromBar(slug) {
-    if (!slug) return;
-    if (state.dbAdding) { toast('Wait for the current add or remove to finish.'); renderDbBar(); return; }
-    const cat = window.FileCraftCatalog;
-    if (!cat || typeof cat.switchDatabaseBySlug !== 'function') { toast('The File library is not available.'); renderDbBar(); return; }
-    try {
-      const db = await cat.switchDatabaseBySlug(slug);
-      openLibraryScreen();
-      toast('Using database "' + db.name + '". Its files are in the file tree.');
-    } catch (e) {
-      toast('Could not change database: ' + ((e && e.message) || e));
-      try { await refreshDbBar(); } catch (e2) { renderDbBar(); }
-    }
   }
   async function collectNodeEntries(node, prefix, out) {
     await loadFolderNode(node);
@@ -3064,58 +2998,6 @@
       })();
       return;
     }
-    if (a === 'ctx-db-use') {
-      const slug = btn.dataset.slug || '';
-      const isCur = btn.dataset.cur === '1';
-      hideTreeCtx();
-      if (isCur) { toast('Database "' + (((info && info.dbs && info.dbs.current) || {}).name || slug) + '" is in use.'); return; }
-      (async () => {
-        try {
-          const db = await window.FileCraftCatalog.switchDatabaseBySlug(slug);
-          openLibraryScreen();
-          toast('Using database "' + db.name + '". Its files are in the file tree.');
-        } catch (e) { toast('Could not change database: ' + ((e && e.message) || e)); }
-      })();
-      return;
-    }
-    if (a === 'ctx-db-new') {
-      hideTreeCtx();
-      const raw = window.prompt('Name for the new database:', '');
-      if (raw == null) return;
-      const name = String(raw).trim();
-      if (!name) { toast('Type a name for the new database.'); return; }
-      (async () => {
-        try {
-          const db = await window.FileCraftCatalog.createDatabaseAndUse(name);
-          await refreshDbBar();
-          toast('Created and using database "' + db.name + '". It starts empty.' + (db.note ? ' ' + db.note : ''));
-        } catch (e) { toast('Could not make database: ' + ((e && e.message) || e)); }
-      })();
-      return;
-    }
-    if (a === 'ctx-db-puttemp') {
-      const slug = btn.dataset.slug || '';
-      hideTreeCtx();
-      const temps = tempEntries();
-      if (!temps.length) { toast('There are no temp items.'); return; }
-      const keys = temps.map((e) => (e.type === 'folder' ? keyFolder(e.id, '') : keyRoot(e.id)));
-      const items = resolveTreeItems(keys);
-      const target = dbTargetFromList(info && info.dbs, slug) || (state.lib ? { slug: state.lib.slug, name: state.lib.name } : null);
-      putTreeItemsInDb(items, target);
-      return;
-    }
-    if (a === 'ctx-db-deltemp' || a === 'ctx-db-emptytemp') {
-      hideTreeCtx();
-      openEmptyTempDialog();
-      return;
-    }
-    if (a === 'ctx-db-empty') {
-      const slug = btn.dataset.slug || '';
-      const name = btn.dataset.name || '';
-      hideTreeCtx();
-      openEmptyDbDialog(slug, name);
-      return;
-    }
   }
   async function runDbAdd(displayName, entries, handle) {
     const cat = window.FileCraftCatalog;
@@ -3202,21 +3084,6 @@
     }
     if (skipped) toast('Added the files that could be read. ' + skipped + ' folder' + (skipped === 1 ? '' : 's') + ' could not be read.');
   }
-  async function addFolderToDbFromPicker() {
-    if (state.dbAdding) { toast('Wait for the folder add to finish.'); return; }
-    if (!window.FileCraftCatalog) { toast('The File library is not available.'); return; }
-    const browserTarget = state.lib && state.lib.browser;
-    if (browserTarget && typeof window.showDirectoryPicker === 'function' && window.FileCraftCatalog.addFolderHandleToCurrentDb) {
-      let handle;
-      try { handle = await window.showDirectoryPicker({ id: 'filecraft-library', mode: 'readwrite' }); }
-      catch (e) { if (e && e.name === 'AbortError') return; toast('Could not open the folder: ' + ((e && e.message) || e)); return; }
-      await runDbAdd((handle && handle.name) || 'Folder', null, handle);
-      return;
-    }
-    const inp = $('fc-db-folder');
-    if (inp) inp.click();
-  }
-
   /* ---------- render ---------- */
   function leaveLibrary() {
     document.body.classList.remove('lib-mode');
@@ -3511,8 +3378,6 @@
     if (a === 'library') { openLibraryScreen(); return; }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
-    if (a === 'db-menu') { openDbMenuAtButton(btn); return; }
-    if (a === 'db-add-folder') { addFolderToDbFromPicker(); return; }
     if (a === 'db-add-case') { addCaseFolderToDb(Number(btn.dataset.id), btn.dataset.path || ''); return; }
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
@@ -3627,29 +3492,6 @@
       if (files && files.length) addFiles(files);
       e.target.value = '';
     });
-    const dbSwitchSel = $('fc-db-switch');
-    if (dbSwitchSel) dbSwitchSel.addEventListener('change', () => switchDbFromBar(dbSwitchSel.value));
-    const dbFolder = $('fc-db-folder');
-    if (dbFolder) dbFolder.addEventListener('change', (e) => {
-      const files = Array.from(e.target.files || []);
-      e.target.value = '';
-      if (!files.length) return;
-      const firstParts = String(files[0].webkitRelativePath || '').split('/').filter(Boolean);
-      const rootName = firstParts.length > 1 ? firstParts[0] : (files[0].name || 'Folder');
-      const entries = { files: [], dirs: [] };
-      const dirs = new Set();
-      for (const f of files) {
-        let rel = String(f.webkitRelativePath || f.name);
-        if (firstParts.length > 1 && rel.indexOf(rootName + '/') === 0) rel = rel.slice(rootName.length + 1);
-        if (!rel) continue;
-        entries.files.push({ file: f, rel });
-        let p = rel;
-        while (p.includes('/')) { p = p.slice(0, p.lastIndexOf('/')); dirs.add(p); }
-      }
-      entries.dirs = Array.from(dirs);
-      if (!entries.files.length && !entries.dirs.length) { toast('That folder has no files to add.'); return; }
-      runDbAdd(rootName, entries, null);
-    });
     $('fc-folder').addEventListener('change', (e) => {
       const files = e.target.files;
       if (files && files.length) {
@@ -3752,7 +3594,7 @@
       sideEl.addEventListener('contextmenu', (e) => {
         if (e.target.closest && e.target.closest('.fc-item')) return;
         e.preventDefault();
-        openDbMenu(e.clientX, e.clientY);
+        showTreeCtx(e.clientX, e.clientY);
       });
     }
     const panelEl = $('fc-panel');
@@ -3833,18 +3675,35 @@
       if (!hasFiles(e)) return;
       e.preventDefault(); dragDepth = 0; overlay.hidden = true;
       const roots = [];
+      const plain = Array.from(e.dataTransfer.files || []);
+      const cand = [];
       const items = e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
       for (const it of items) {
         if (it.kind && it.kind !== 'file') continue;
-        let en = null;
+        let hp = null, en = null;
+        try { if (typeof it.getAsFileSystemHandle === 'function') hp = it.getAsFileSystemHandle(); } catch (err) { hp = null; }
         try { en = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; } catch (err) { en = null; }
-        if (en) roots.push(en);
+        if (hp || en) cand.push({ hp, en });
       }
-      if (roots.length) addDroppedRoots(roots);
-      else if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+      (async () => {
+        for (const c of cand) {
+          let h = null;
+          if (c.hp) { try { h = await c.hp; } catch (err) { h = null; } }
+          if (h && (h.kind === 'directory' || h.kind === 'file')) {
+            const files = [];
+            if (h.kind === 'directory') await walkDropDirHandle(h, '', files);
+            else { try { files.push({ file: await h.getFile(), rel: h.name }); } catch (err) { /* skip an unreadable file */ } }
+            const root = dropRootEntry(h, files);
+            if (root) roots.push(root);
+          } else if (c.en) roots.push(c.en);
+        }
+        if (roots.length) addDroppedRoots(roots);
+        else if (plain.length) addFiles(plain);
+      })();
     });
     window.addEventListener('fc-library-close', () => { render(); refreshDbBar(); });
     window.addEventListener('fc-library-changed', () => { if (!document.body.classList.contains('lib-mode')) refreshDbBar(); });
+    window.addEventListener('fc-open-empty-temp', () => { openEmptyTempDialog(); });
     window.addEventListener('fc-go-home', () => { goHome(); refreshDbBar(); });
     window.addEventListener('fc-db-emptied', (e) => {
       const d = (e && e.detail) || {};
