@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 78** · 118 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 79** · 122 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,6 +849,38 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 79 adds a **History** page: FileCraft remembers the folders you drop and the documents you view, and you can open them again from their folder on disk and search their content.
+- **Remembered folders.** Drag a folder into FileCraft (drop it on the window). FileCraft keeps the folder permission (a File System
+  Access folder handle) and the list of documents in it (names, paths, sizes and modified times) in this browser
+  (IndexedDB database `filecraft-browser`, store `historyFolders`). It does not keep copies of the documents for the history.
+  A folder with the same name that is dropped again updates the list instead of making a second entry.
+- **History dialog.** The top bar has a new **History** button. The dialog lists **Remembered folders** — each with its file
+  count, when it was remembered, **Show documents** (the saved list of documents, each with **Open**), **Open folder**
+  (opens the folder in the Explorer; files stay on disk and are read when opened), **Allow access** when content search
+  needs permission again, and **Forget** (removes the remembered folder and its permission from this browser; the folder on
+  disk is not changed) — and **Viewed documents**, newest first, with folder and path, when it was viewed and how many
+  times, **Open**, **Remove** and **Clear viewed list**.
+- **Viewed documents.** Every document shown in the Explorer is added to the viewed list. A file opened from a dropped or
+  remembered folder keeps its folder and path, so **Open** reads it again from the folder on disk (`getFileHandle` through the
+  saved folder handle and the browser asks for read access again when needed). A file added without a folder shows as
+  **Added file** and opens from Temp (this browser) while it is still there.
+- **Search names and content.** Type words in the History search box and press Enter or **Search**. FileCraft reads the
+  remembered folders again from disk (only folders that already have read access) and searches file names, folder paths and
+  the text of text-like files: `txt text md markdown csv tsv json jsonl xml html htm css scss js mjs cjs ts tsx jsx py rb php
+  java c h cpp hpp cs go rs swift kt sh bash bat ps1 sql log ini cfg conf yaml yml toml env rst tex`. The first search in a
+  folder reads up to 500 files, 32 MB of text and 2 MB for one file; later searches use that reading until **Read folders
+  again**. Results show the folder, path, size and a text snippet with the match marked; **Open** opens the file from the
+  folder on disk. PDF, Office files, pictures and other types are found by name only. A folder without read access still
+  matches by name, and has an **Allow access** button to allow the content search.
+- **Read only.** History never changes, moves or deletes files on disk. The folder permission and the lists stay in this
+  browser; clearing site data or using another browser starts an empty history.
+- **Notes.** `js/history.js` (`window.FileCraftHistory`) has the pure helpers `isTextName`, `tokens`, `dirsFromRels`,
+  `snippet`, `searchDocs`, `mergeViews` and `when` (`test/history.test.js` has 4 tests). `js/catalog-browser.js` adds
+  `histFolders`, `histFolderSave`, `histFolderRemove`, `histFolderPerm`, `histFolderHandle`, `histFolderFile`,
+  `histFolderScan`, `histViews`, `histViewPut`, `histViewRemove` and `histViewsClear`; the browser database moves to
+  version 3 with the stores `historyFolders` and `historyViews`. 682 extensions are listed and 610 are supported.
+  Tests: 122 pass.
+
 Build 78 shares English words across names, copies all combined names, and previews folder renames with a choice picker and a confirmation.
 - **Share English words.** Type an English word in an **Edit English** field (Album, Artist or Title) in the **Album names…**
   dialog or the Album check card (Overview). The word is saved for the original text (for example `大遅刻` → `Great lateness`,
@@ -1606,6 +1638,7 @@ js/names.js                clean file names: romanize, safe names, unique paths,
 js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp), Gemini, Cloudflare, Hugging Face, Transformers.js
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
+js/history.js              document history helpers: text-file check, search in names and content, snippets, view list merge, when labels
 js/app.js                  screen, previews, conversions, samples, extension list, events
 js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
 server/server.js           local library server: static page, HTTP API, job queue
@@ -1615,7 +1648,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             94 node:test tests (identify, hash, zip, tables, types, catalog, names, ai)
+test/*.test.js             122 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

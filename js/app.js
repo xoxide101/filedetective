@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 78;
+  const BUILD = 79;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -567,6 +567,7 @@
     if (handle.kind === 'directory') {
       const root = folderEntryFromData(handle.name || 'Folder', files) || { name: handle.name || 'Folder', isDirectory: true, isFile: false };
       root.handle = handle;
+      root.dropFiles = files || [];
       return root;
     }
     const f = files[0] && files[0].file;
@@ -581,6 +582,7 @@
         const name = root.name || 'Folder';
         const node = makeFolderNode(name, '', name, root, null, 0);
         node.handle = root.handle || null;
+        node.dropFiles = root.dropFiles || [];
         const entry = {
           id: ++state.seq, type: 'folder', name, node, openPath: '',
           file: null, size: 0, mtime: Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null,
@@ -601,6 +603,7 @@
       const entry = it.kind === 'folder' ? it.entry : await analyzeFile(it.file, it.name);
       state.entries.push(entry);
       persistEntry(entry);
+      if (it.kind === 'folder' && entry.node && entry.node.handle) rememberDroppedFolder(entry, entry.node.handle, entry.node.dropFiles || []);
       if (firstId === null) firstId = entry.id;
     }
     state.home = false;
@@ -632,6 +635,8 @@
     const entry = await analyzeFile(fileRec.file, fileRec.path);
     entry.sourceFile = fileRec;
     entry.hidden = true;
+    const hf = folderEntry.node && folderEntry.node.histFolderId;
+    if (hf) entry.viewSource = { folderId: hf, rel: node.relPath ? node.relPath + '/' + fileRec.name : fileRec.name, folderName: folderEntry.node.name || '' };
     state.entries.push(entry);
     state.active = entry.id;
     state.tab = defaultTabFor(entry);
@@ -2530,6 +2535,277 @@
     state.albumRename = { entryId: ctx.entryId, node: node, folderName: node.name, rows: rows, step: 'pick', result: null, cfg: null };
     state.albumFolder = null;
     renderAlbumRename();
+  }
+
+  /* ---------- History: remembered folders (handles) and viewed documents ---------- */
+  function histState() {
+    if (!state.history) state.history = { q: '', folders: [], views: [], filesOpen: '', cache: {}, results: null, busy: false, busyText: '', note: '', showAll: false, cfg: null };
+    return state.history;
+  }
+  function histAvailable() { const cat = window.FileCraftBrowser; return Boolean(cat && typeof cat.histFolders === 'function'); }
+  /* Remember a folder dropped in FileCraft: keep its handle and the list of documents, not copies of them. */
+  function rememberDroppedFolder(entry, handle, files) {
+    const cat = window.FileCraftBrowser, H = window.FileCraftHistory;
+    if (!cat || typeof cat.histFolderSave !== 'function') return;
+    (async () => {
+      try {
+        const list = (files || []).map((x) => ({ rel: x.rel, name: x.file ? x.file.name : '', size: x.file ? x.file.size || 0 : 0, mtimeMs: x.file ? x.file.lastModified || 0 : 0 })).filter((x) => x.rel);
+        const dirs = H && H.dirsFromRels ? H.dirsFromRels(list.map((x) => x.rel)) : [];
+        const rec = await cat.histFolderSave(handle, list, dirs);
+        if (!rec) return;
+        if (entry && entry.node) entry.node.histFolderId = rec.id;
+        if (state.history && state.dialog === state.history.cfg) { await loadHistoryData(); syncHistoryDialog(); }
+      } catch (e) { /* history is best effort */ }
+    })();
+  }
+  /* Add the document now shown in the Explorer to the viewed list. A file from a remembered folder keeps its folder id and path. */
+  function noteHistoryView(entry) {
+    const cat = window.FileCraftBrowser;
+    if (!cat || typeof cat.histViewPut !== 'function' || !entry || entry.type === 'folder') return;
+    if (entry.hidden && !entry.viewSource && !entry.sourceFile) return;
+    const vs = entry.viewSource || null;
+    const fromFolder = Boolean(vs && vs.folderId && vs.rel);
+    const key = fromFolder ? 'f:' + vs.folderId + ':' + vs.rel : 't:' + entry.name + ':' + (entry.size || 0) + ':' + (entry.mtime || 0);
+    const now = Date.now();
+    if (state.lastViewKey === key && now - (state.lastViewAt || 0) < 30000) return;
+    state.lastViewKey = key; state.lastViewAt = now;
+    const rec = {
+      id: key, name: entry.name, size: entry.size || 0, mtimeMs: entry.mtime || 0, family: (entry.verdict && entry.verdict.family) || '',
+      folderId: fromFolder ? vs.folderId : '', folderName: fromFolder ? (vs.folderName || '') : '', rel: fromFolder ? vs.rel : '', source: fromFolder ? 'folder' : 'temp',
+    };
+    Promise.resolve(cat.histViewPut(rec)).then((saved) => {
+      const H = window.FileCraftHistory;
+      if (!saved || !H) return;
+      histState().views = H.mergeViews(histState().views, saved, 600);
+    }).catch(() => {});
+  }
+  async function loadHistoryData() {
+    const cat = window.FileCraftBrowser, hs = histState();
+    if (!histAvailable()) { hs.folders = []; hs.views = []; return; }
+    try { hs.folders = await cat.histFolders(); } catch (e) { hs.folders = []; }
+    try { hs.views = await cat.histViews(); } catch (e) { hs.views = []; }
+    const ids = new Set(hs.folders.map((f) => f.id));
+    Object.keys(hs.cache).forEach((k) => { if (!ids.has(k)) delete hs.cache[k]; });
+  }
+  function histMarked(s) { return esc(String(s || '')).replace(/\u0001([\s\S]*?)\u0002/g, '<mark>$1</mark>'); }
+  function historyResultsHTML(res) {
+    const H = window.FileCraftHistory;
+    const st = res.stats || {};
+    let out = '<div class="fc-hist-results"><div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + res.total + ' result' + (res.total === 1 ? '' : 's') + ' for "' + esc(res.q) + '"' + (res.rows.length < res.total ? ' (first ' + res.rows.length + ')' : '') +
+      ' · ' + (st.folders || 0) + ' folder' + (st.folders === 1 ? '' : 's') + ' read, ' + (st.scanned || 0) + ' file' + (st.scanned === 1 ? '' : 's') + ' checked, ' + (st.textFiles || 0) + ' with text' + (st.truncated ? ' · some folders were cut short (Read folders again for more)' : '') + '</span></div>';
+    if (res.noAccess && res.noAccess.length) {
+      out += '<div class="fc-album-err">Content not searched in: ';
+      res.noAccess.forEach((n, i) => { out += (i ? ', ' : '') + esc(n.name) + ' <button class="btn sm" type="button" data-action="history-folder-allow" data-id="' + esc(n.id) + '">Allow access</button>'; });
+      out += '. Names from these folders still match.</div>';
+    }
+    if (res.errors && res.errors.length) out += '<div class="fc-album-err">' + res.errors.map(esc).join('<br>') + '</div>';
+    if (!res.rows.length) out += '<p class="fc-dim">No name or content match in the remembered folders. Try other words, or press Read folders again.</p>';
+    res.rows.forEach((r) => {
+      const where = (r.folderName || 'Folder') + (r.rel ? ' / ' + r.rel : '');
+      out += '<div class="fc-hist-hit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#57534e">' + (r.inText ? 'TEXT' : 'NAME') + '</span><b>' + esc(r.name || r.rel) + '</b> <span class="fc-dim">' + esc(where) + ' · ' + esc(Hash.size(r.size || 0)) + (r.noAccess ? ' · name only, content needs access' : '') + '</span></div>';
+      if (r.snippet) out += '<div class="fc-hist-snip">' + histMarked(r.snippet) + '</div>';
+      out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="history-hit-open" data-id="' + esc(r.folderId) + '" data-rel="' + esc(r.rel) + '" data-name="' + esc(r.name || '') + '">Open</button>' +
+        (r.noAccess ? '<button class="btn sm" type="button" data-action="history-folder-allow" data-id="' + esc(r.folderId) + '">Allow access</button>' : '') + '</div></div>';
+    });
+    out += '</div>';
+    return out;
+  }
+  function historyHTML() {
+    const H = window.FileCraftHistory, hs = histState();
+    let out = '<div class="fc-album-bar fc-hist-bar"><input id="fc-hist-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search names and content in remembered folders" value="' + esc(hs.q) + '" aria-label="Search names and content in remembered folders"><button class="btn sm primary" type="button" data-action="history-search"' + (hs.busy ? ' disabled' : '') + '>' + (hs.busy ? 'Searching…' : 'Search') + '</button><button class="btn sm" type="button" data-action="history-rescan"' + (hs.busy || !hs.folders.length ? ' disabled' : '') + ' title="Read the remembered folders again from disk, then search">Read folders again</button></div>';
+    if (hs.busy) out += '<p class="fc-dim" id="fc-hist-busy">' + esc(hs.busyText || 'Reading remembered folders…') + '</p>';
+    if (hs.note) out += '<div class="fc-album-err">' + esc(hs.note) + '</div>';
+    if (hs.results) out += historyResultsHTML(hs.results);
+    out += '<h4>Remembered folders (' + hs.folders.length + ')</h4>';
+    if (!hs.folders.length) out += '<p class="fc-dim">No folder remembered yet. Drag a folder into FileCraft: FileCraft keeps the folder permission and the list of documents in it, not copies of the documents. Open a document from it to see it here.</p>';
+    hs.folders.forEach((f) => {
+      const open = hs.filesOpen === f.id;
+      const scan = hs.cache[f.id] || null;
+      const need = Boolean(scan && scan.needAccess);
+      out += '<div class="fc-hist-folder"><div class="fc-hist-row"><div class="fc-hist-main"><b>' + esc(f.name) + '</b> <span class="fc-dim">' + (f.fileCount || 0).toLocaleString('en-US') + ' file' + (f.fileCount === 1 ? '' : 's') + ' · remembered ' + esc(H.when(f.addedAt)) + (f.lastUsedAt && f.lastUsedAt !== f.addedAt ? ' · last read ' + esc(H.when(f.lastUsedAt)) : '') + (need ? ' · <span class="fc-hist-need">needs access again</span>' : '') + '</span></div><div class="fc-album-item-act">' +
+        '<button class="btn sm" type="button" data-action="history-folder-files" data-id="' + esc(f.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + (open ? 'Hide documents' : 'Show documents') + '</button>' +
+        '<button class="btn sm" type="button" data-action="history-folder-open" data-id="' + esc(f.id) + '" title="Ask the browser for read access and open this folder in the Explorer. Files stay on disk and are read when opened.">Open folder</button>' +
+        (need ? '<button class="btn sm primary" type="button" data-action="history-folder-allow" data-id="' + esc(f.id) + '" title="Allow read access to this folder again">Allow access</button>' : '') +
+        '<button class="btn sm" type="button" data-action="history-folder-remove" data-id="' + esc(f.id) + '" title="Forget this folder. The folder and its files on disk are not changed.">Forget</button></div></div>';
+      if (open) {
+        const files = f.files || [], limit = 400;
+        out += '<div class="fc-hist-files">';
+        if (!files.length) out += '<p class="fc-dim">No documents in the list for this folder.</p>';
+        files.slice(0, limit).forEach((x) => {
+          const nm = x.name || String(x.rel || '').split('/').pop();
+          out += '<div class="fc-hist-file"><span class="fc-hist-path" title="' + esc(x.rel) + '">' + esc(x.rel) + '</span><span class="fc-dim">' + esc(Hash.size(x.size || 0)) + '</span><button class="btn sm" type="button" data-action="history-hit-open" data-id="' + esc(f.id) + '" data-rel="' + esc(x.rel) + '" data-name="' + esc(nm) + '" title="Ask the browser for read access and open this file from the folder on disk">Open</button></div>';
+        });
+        if (files.length > limit) out += '<p class="fc-dim">' + (files.length - limit).toLocaleString('en-US') + ' more files are in this folder. Search by name to find them.</p>';
+        out += '</div>';
+      }
+      out += '</div>';
+    });
+    out += '<h4>Viewed documents (' + hs.views.length + ')</h4>';
+    if (!hs.views.length) out += '<p class="fc-dim">No document viewed yet. Open a file in the Explorer: it shows up here with its folder, and you can open it again from the folder on disk.</p>';
+    const views = hs.showAll ? hs.views : hs.views.slice(0, 40);
+    if (views.length) out += '<div class="fc-hist-views">';
+    views.forEach((v) => {
+      const where = v.folderId && v.rel ? '<span class="fc-hist-where">' + esc((v.folderName || 'Folder') + ' / ' + v.rel) + '</span>' : '<span class="fc-dim">Added file (not in a remembered folder)</span>';
+      out += '<div class="fc-hist-file fc-hist-view"><span class="fc-chip sm" style="--k:#57534e">' + esc(String(v.family || 'FILE').slice(0, 6).toUpperCase()) + '</span><span class="fc-hist-name">' + esc(v.name) + '</span>' + where + '<span class="fc-dim">viewed ' + esc(H.when(v.lastViewedAt)) + ((v.count || 1) > 1 ? ' · ' + v.count + ' times' : '') + '</span><span class="fc-hist-act"><button class="btn sm" type="button" data-action="history-view-open" data-id="' + esc(v.id) + '" title="' + (v.folderId && v.rel ? 'Open this document again from its folder on disk' : 'Open this file again from Temp (this browser)') + '">Open</button><button class="btn sm" type="button" data-action="history-view-remove" data-id="' + esc(v.id) + '" title="Remove this document from the list. The file is not changed.">Remove</button></span></div>';
+    });
+    if (views.length) out += '</div>';
+    if (hs.views.length > 40 && !hs.showAll) out += '<p><button class="btn sm" type="button" data-action="history-show-all">Show all ' + hs.views.length + ' viewed documents</button> <button class="btn sm" type="button" data-action="history-views-clear" title="Empty the list of viewed documents. The files and remembered folders stay.">Clear viewed list</button></p>';
+    else if (hs.views.length) out += '<p><button class="btn sm" type="button" data-action="history-views-clear" title="Empty the list of viewed documents. The files and remembered folders stay.">Clear viewed list</button></p>';
+    out += '<p class="fc-dim fc-hist-note">FileCraft keeps this list and the folder permissions in this browser (IndexedDB). A remembered folder keeps the list of its documents, not copies. Content search reads text files up to 2 MB again from the folder on disk; other types (PDF, Office, pictures) are found by name only. Open, Open folder and Allow access ask the browser to allow access again.</p>';
+    return out;
+  }
+  function syncHistoryDialog() {
+    const hs = state.history;
+    if (!hs || !hs.cfg || state.dialog !== hs.cfg) return;
+    const body = $('fc-dialog-body');
+    if (body) body.innerHTML = historyHTML();
+  }
+  function setHistoryBusyText() { const hs = state.history; const el = $('fc-hist-busy'); if (hs && el) el.textContent = hs.busyText || 'Reading remembered folders…'; }
+  async function openHistoryDialog() {
+    const hs = histState();
+    hs.q = ''; hs.results = null; hs.note = ''; hs.showAll = false; hs.busy = false; hs.cfg = null; hs.filesOpen = '';
+    if (!histAvailable()) { toast('Document history is not available in this browser.'); return; }
+    await loadHistoryData();
+    const cfg = { title: 'History', sub: 'Remembered folders and the documents you viewed. Documents are read again from their folder on disk; FileCraft does not keep copies of them.', html: '', msg: '', buttons: [{ label: 'Close' }], wide: true };
+    hs.cfg = cfg;
+    cfg.html = historyHTML();
+    openDialog(cfg);
+  }
+  async function runHistorySearch(force) {
+    const cat = window.FileCraftBrowser, H = window.FileCraftHistory, hs = histState();
+    if (!cat || !H || hs.busy || !histAvailable()) return;
+    const qEl = $('fc-hist-q');
+    if (qEl) hs.q = qEl.value;
+    const q = String(hs.q || '').trim();
+    if (!q) { toast('Type words to search in names and content.'); return; }
+    hs.busy = true; hs.busyText = 'Reading remembered folders…'; hs.results = null; hs.note = ''; hs.showAll = false;
+    syncHistoryDialog();
+    const docs = [], noAccess = [], errors = [];
+    const stats = { folders: 0, scanned: 0, textFiles: 0, skipped: 0, truncated: 0 };
+    for (const f of hs.folders) {
+      let scan = force ? null : hs.cache[f.id];
+      if (!scan) {
+        hs.busyText = 'Reading "' + f.name + '"…';
+        setHistoryBusyText();
+        const prog = (p) => { hs.busyText = 'Reading "' + f.name + '": ' + p.done + ' of ' + p.total + ' files…'; setHistoryBusyText(); };
+        try { scan = await cat.histFolderScan(f.id, { maxFiles: 500, maxBytes: 32 * 1024 * 1024, maxFileBytes: 2 * 1024 * 1024 }, prog); }
+        catch (e) { scan = { id: f.id, name: f.name, error: (e && e.message) || String(e), docs: [], scanned: 0, textFiles: 0, skipped: 0 }; }
+        hs.cache[f.id] = scan;
+      }
+      if (scan.needAccess) { noAccess.push({ id: f.id, name: f.name, state: scan.state }); continue; }
+      if (scan.error) { errors.push(f.name + ': ' + scan.error); continue; }
+      stats.folders++; stats.scanned += scan.scanned || 0; stats.textFiles += scan.textFiles || 0; stats.skipped += scan.skipped || 0;
+      if (scan.truncated || (scan.total && scan.total > (scan.scanned || 0))) stats.truncated++;
+      (scan.docs || []).forEach((d) => docs.push(d));
+    }
+    /* Folders without access: names come from the saved list (no content). */
+    hs.folders.forEach((f) => {
+      if (!noAccess.some((n) => n.id === f.id)) return;
+      (f.files || []).forEach((x) => docs.push({ key: 'idx:' + f.id + ':' + x.rel, folderId: f.id, folderName: f.name, rel: x.rel, name: x.name || String(x.rel).split('/').pop(), size: x.size || 0, mtimeMs: x.mtimeMs || 0, text: '', noAccess: true }));
+    });
+    const res = H.searchDocs(docs, q, { limit: 60 });
+    hs.results = { q: q, rows: res.rows, total: res.total, tookMs: res.tookMs, noAccess: noAccess, errors: errors, stats: stats };
+    hs.busy = false; hs.busyText = '';
+    await loadHistoryData();
+    if (state.dialog === hs.cfg) syncHistoryDialog();
+    toast(res.total ? res.total + ' result' + (res.total === 1 ? '' : 's') + ' for "' + q + '".' : 'No name or content match for "' + q + '".');
+  }
+  async function allowHistoryFolder(id) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    const r = await cat.histFolderPerm(id, 'read', true);
+    if (!r || !r.ok) { toast(r && r.state === 'denied' ? 'The browser did not allow access to this folder. Nothing changed.' : 'Could not get access to this folder again.'); return; }
+    delete hs.cache[id];
+    await loadHistoryData();
+    if (hs.results && hs.results.q) { hs.results = null; await runHistorySearch(false); }
+    else { syncHistoryDialog(); toast('Access allowed. Search this folder now.'); }
+  }
+  async function openHistoryFolder(id) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    const meta = (hs.folders || []).find((f) => f.id === id);
+    if (!cat || typeof cat.histFolderHandle !== 'function') return;
+    const handle = await cat.histFolderHandle(id, true);
+    if (!handle) { toast('Allow access to the folder' + (meta ? ' "' + meta.name + '"' : '') + ' again. Nothing opened.'); return; }
+    const existing = state.entries.find((e) => e && e.type === 'folder' && e.node && e.node.histFolderId === id);
+    if (state.dialog === hs.cfg) closeDialog();
+    if (document.body.classList.contains('lib-mode')) leaveLibrary();
+    if (existing) { state.home = false; state.active = existing.id; state.expanded.add(keyFolder(existing.id, '')); render(); toast('Showing the folder "' + existing.name + '" in the Explorer.'); return; }
+    const name = handle.name || (meta && meta.name) || 'Folder';
+    const node = makeFolderNode(name, '', name, null, null, 0);
+    node.handle = handle; node.histFolderId = id;
+    const entry = { id: ++state.seq, type: 'folder', name: name, node, openPath: '', file: null, size: 0, mtime: Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null, tempSkip: true, fullPath: '' };
+    state.entries.push(entry);
+    state.home = false; state.active = entry.id; state.expanded.add(keyFolder(entry.id, ''));
+    toast('Opening the folder "' + name + '" from disk. Files are read from the folder when you open them.');
+    render();
+    await loadFolderNode(node);
+    render();
+    loadHistoryData();
+  }
+  async function openHistoryFile(folderId, rel, name) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    if (!cat || typeof cat.histFolderFile !== 'function') return;
+    const meta = (hs.folders || []).find((f) => f.id === folderId);
+    if (state.dialog === hs.cfg) closeDialog();
+    if (document.body.classList.contains('lib-mode')) leaveLibrary();
+    toast('Reading "' + (name || String(rel).split('/').pop()) + '" from the folder on disk…');
+    let file = null;
+    try { file = await cat.histFolderFile(folderId, rel); }
+    catch (e) { toast((e && e.message) || 'Could not read this file from its folder.'); return; }
+    if (!file) { toast('Could not read this file from its folder.'); return; }
+    const entry = await analyzeFile(file, rel);
+    entry.viewSource = { folderId: folderId, rel: rel, folderName: (meta && meta.name) || '' };
+    entry.hidden = true;
+    state.entries = state.entries.filter((e) => !(e && e.hidden && e.viewSource && e.viewSource.folderId === folderId && e.viewSource.rel === rel));
+    state.entries.push(entry);
+    state.home = false; state.active = entry.id; state.tab = defaultTabFor(entry);
+    render();
+  }
+  async function openHistoryView(id) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    const v = (hs.views || []).find((x) => String(x.id) === String(id));
+    if (!v) return;
+    if (v.folderId && v.rel) { await openHistoryFile(v.folderId, v.rel, v.name); return; }
+    const e = state.entries.find((x) => x && x.type !== 'folder' && !x.hidden && x.name === v.name && Number(x.size || 0) === Number(v.size || 0));
+    if (!e) { toast('This file was added without a folder, so FileCraft cannot read it again. Drop its folder in FileCraft to view it from the original location.'); return; }
+    if (state.dialog === hs.cfg) closeDialog();
+    if (document.body.classList.contains('lib-mode')) leaveLibrary();
+    state.home = false; state.active = e.id; state.tab = defaultTabFor(e);
+    render();
+  }
+  async function removeHistoryView(id) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    if (!cat) return;
+    await cat.histViewRemove(id);
+    hs.views = (hs.views || []).filter((x) => String(x.id) !== String(id));
+    syncHistoryDialog();
+  }
+  async function clearHistoryViews() {
+    const cat = window.FileCraftBrowser, hs = histState();
+    if (!cat) return;
+    await cat.histViewsClear();
+    hs.views = [];
+    syncHistoryDialog();
+    toast('Viewed documents list cleared. Remembered folders stay.');
+  }
+  async function removeHistoryFolder(id) {
+    const cat = window.FileCraftBrowser, hs = histState();
+    if (!cat) return;
+    const f = (hs.folders || []).find((x) => x.id === id);
+    await cat.histFolderRemove(id);
+    delete hs.cache[id];
+    if (hs.filesOpen === id) hs.filesOpen = '';
+    if (hs.results) {
+      hs.results.rows = (hs.results.rows || []).filter((r) => r.folderId !== id);
+      hs.results.noAccess = (hs.results.noAccess || []).filter((n) => n.id !== id);
+    }
+    await loadHistoryData();
+    syncHistoryDialog();
+    toast('Forgot the folder' + (f ? ' "' + f.name + '"' : '') + '. The folder on disk is not changed.');
+  }
+  function toggleHistoryFolderFiles(id) {
+    const hs = histState();
+    hs.filesOpen = hs.filesOpen === id ? '' : id;
+    syncHistoryDialog();
   }
 
   function overviewHTML(entry) {
@@ -4738,6 +5014,7 @@
       return;
     }
     if (tabs) tabs.hidden = false;
+    noteHistoryView(entry);
     const previewOn = state.tab === 'preview';
     if (mainEl) mainEl.classList.toggle('preview-on', previewOn);
     $('fc-verdict').innerHTML = verdictHTML(entry);
@@ -5002,6 +5279,18 @@
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
     if (a === 'types-close') { closeTypes(); return; }
     if (a === 'library') { openLibraryScreen(); return; }
+    if (a === 'history') { openHistoryDialog(); return; }
+    if (a === 'history-search') { runHistorySearch(false); return; }
+    if (a === 'history-rescan') { runHistorySearch(true); return; }
+    if (a === 'history-folder-files') { toggleHistoryFolderFiles(btn.dataset.id || ''); return; }
+    if (a === 'history-folder-open') { openHistoryFolder(btn.dataset.id || ''); return; }
+    if (a === 'history-folder-allow') { allowHistoryFolder(btn.dataset.id || ''); return; }
+    if (a === 'history-folder-remove') { removeHistoryFolder(btn.dataset.id || ''); return; }
+    if (a === 'history-hit-open') { openHistoryFile(btn.dataset.id || '', btn.dataset.rel || '', btn.dataset.name || ''); return; }
+    if (a === 'history-view-open') { openHistoryView(btn.dataset.id || ''); return; }
+    if (a === 'history-view-remove') { removeHistoryView(btn.dataset.id || ''); return; }
+    if (a === 'history-views-clear') { clearHistoryViews(); return; }
+    if (a === 'history-show-all') { histState().showAll = true; syncHistoryDialog(); return; }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
     if (a === 'db-add-case') { addCaseFolderToDb(Number(btn.dataset.id), btn.dataset.path || ''); return; }
@@ -5313,7 +5602,11 @@
     if (gsel) gsel.addEventListener('change', () => { state.types.group = gsel.value; renderTypes(); });
     const tmodal = $('fc-types');
     if (tmodal) tmodal.addEventListener('mousedown', (e) => { if (e.target === tmodal) closeTypes(); });
+    document.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'fc-hist-q') histState().q = e.target.value;
+    });
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target && e.target.id === 'fc-hist-q') { e.preventDefault(); histState().q = e.target.value; runHistorySearch(false); return; }
       if (e.key === 'Escape') {
         if (state.dialog) { closeDialog(); return; }
         hideTreeCtx();

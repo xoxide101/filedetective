@@ -10,6 +10,10 @@
   const STORE_DBS = 'databases';
   const STORE_HANDLES = 'handles';
   const STORE_BYTES = 'filebytes';
+  const STORE_HIST_FOLDERS = 'historyFolders';
+  const STORE_HIST_VIEWS = 'historyViews';
+  const HIST_INDEX_MAX = 20000;
+  const HIST_VIEWS_MAX = 600;
   const DEFAULT_KEY = 'fc-lib-default-browser';
   const TAG_KEY = 'fc-browser-tag';
   const TEXT_EXT = new Set('txt text md markdown csv tsv json jsonl xml html htm css scss js mjs cjs ts tsx jsx py rb php java c h cpp hpp cs go rs swift kt sh bash bat ps1 sql log ini cfg conf yaml yml toml env rst tex'.split(' '));
@@ -54,12 +58,14 @@
     if (!idbPromise) {
       idbPromise = new Promise((resolve, reject) => {
         let req;
-        try { req = indexedDB.open(IDB_NAME, 2); } catch (e) { reject(e); return; }
+        try { req = indexedDB.open(IDB_NAME, 3); } catch (e) { reject(e); return; }
         req.onupgradeneeded = () => {
           const d = req.result;
           if (!d.objectStoreNames.contains(STORE_DBS)) d.createObjectStore(STORE_DBS, { keyPath: 'slug' });
           if (!d.objectStoreNames.contains(STORE_HANDLES)) d.createObjectStore(STORE_HANDLES);
           if (!d.objectStoreNames.contains(STORE_BYTES)) d.createObjectStore(STORE_BYTES);
+          if (!d.objectStoreNames.contains(STORE_HIST_FOLDERS)) d.createObjectStore(STORE_HIST_FOLDERS, { keyPath: 'id' });
+          if (!d.objectStoreNames.contains(STORE_HIST_VIEWS)) d.createObjectStore(STORE_HIST_VIEWS, { keyPath: 'id' });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error || new Error('Browser storage is not available.'));
@@ -1979,6 +1985,145 @@
   async function tempDelete(key) { if (!key) return; await tempReq('readwrite', (s) => s.delete(key)); }
   async function tempClear() { await tempReq('readwrite', (s) => s.clear()); }
 
+  /* ---------- document history: remembered folders (handles and file list) and viewed documents ---------- */
+  function histFolderOut(rec) {
+    if (!rec) return null;
+    const files = Array.isArray(rec.files) ? rec.files : [];
+    return { id: rec.id, name: rec.name || 'Folder', addedAt: rec.addedAt || 0, lastUsedAt: rec.lastUsedAt || 0, fileCount: Number(rec.fileCount) || files.length, files: files, dirs: Array.isArray(rec.dirs) ? rec.dirs : [], truncated: !!rec.truncated };
+  }
+  async function histFolders() {
+    let rows = [];
+    try { rows = await idbReq(STORE_HIST_FOLDERS, 'readonly', (s) => s.getAll()); } catch (e) { rows = []; }
+    return (rows || []).filter((r) => r && r.id && r.handle).map(histFolderOut).sort((a, b) => (b.lastUsedAt || b.addedAt || 0) - (a.lastUsedAt || a.addedAt || 0));
+  }
+  async function histFolderGet(id) {
+    if (!id) return null;
+    try { return await idbReq(STORE_HIST_FOLDERS, 'readonly', (s) => s.get(String(id))); } catch (e) { return null; }
+  }
+  /* Remember a folder dropped in FileCraft: keep the folder handle and the list of files in it.
+     A folder with the same name is updated, not added twice. */
+  async function histFolderSave(handle, files, dirs) {
+    if (!handle || handle.kind !== 'directory') return null;
+    let rows = [];
+    try { rows = await idbReq(STORE_HIST_FOLDERS, 'readonly', (s) => s.getAll()); } catch (e) { rows = []; }
+    const list = (files || []).map((x) => ({
+      rel: normRel(x && (x.rel || x.name)), name: String((x && (x.name || x.rel)) || '').split('/').pop(),
+      size: Number(x && x.size) || 0, mtimeMs: Number(x && x.mtimeMs) || 0,
+    })).filter((x) => x.rel);
+    let rec = (rows || []).find((r) => r && r.id && r.name === (handle.name || 'Folder'));
+    if (!rec) rec = { id: 'hf-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8), name: handle.name || 'Folder', addedAt: Date.now(), files: [], dirs: [] };
+    rec.handle = handle;
+    rec.files = list.slice(0, HIST_INDEX_MAX);
+    rec.fileCount = list.length;
+    rec.truncated = list.length > HIST_INDEX_MAX;
+    rec.dirs = (dirs || []).slice(0, HIST_INDEX_MAX);
+    rec.lastUsedAt = Date.now();
+    try { await idbReq(STORE_HIST_FOLDERS, 'readwrite', (s) => s.put(rec)); } catch (e) { return null; }
+    return histFolderOut(rec);
+  }
+  async function histFolderRemove(id) {
+    if (!id) return;
+    try { await idbReq(STORE_HIST_FOLDERS, 'readwrite', (s) => s.delete(String(id))); } catch (e) { /* ignore */ }
+  }
+  /* Ask for read access to a remembered folder. ask = true shows the browser permission prompt (call it from a click). */
+  async function histFolderPerm(id, mode, ask) {
+    const rec = await histFolderGet(id);
+    if (!rec || !rec.handle) return { ok: false, state: 'missing' };
+    const m = mode === 'readwrite' ? 'readwrite' : 'read';
+    try {
+      if (typeof rec.handle.queryPermission === 'function') {
+        let st = await rec.handle.queryPermission({ mode: m });
+        if (ask && st === 'prompt' && typeof rec.handle.requestPermission === 'function') st = await rec.handle.requestPermission({ mode: m });
+        if (st === 'granted') { rec.lastUsedAt = Date.now(); try { await idbReq(STORE_HIST_FOLDERS, 'readwrite', (s) => s.put(rec)); } catch (e) { /* ignore */ } }
+        return { ok: st === 'granted', state: st };
+      }
+      return { ok: true, state: 'granted' };
+    } catch (e) { return { ok: false, state: 'error', error: (e && e.message) || String(e) }; }
+  }
+  async function histFolderHandle(id, ask) {
+    const rec = await histFolderGet(id);
+    if (!rec || !rec.handle) return null;
+    if (ask) { if (!(await ensurePerm(rec.handle, 'read'))) return null; }
+    return rec.handle;
+  }
+  async function histFolderFile(id, rel) {
+    const rec = await histFolderGet(id);
+    if (!rec || !rec.handle) throw err(404, 'This folder is not remembered in this browser now.');
+    if (!(await ensurePerm(rec.handle, 'read'))) throw err(409, 'Allow access to the folder "' + rec.name + '" again, then open the file.');
+    const parts = normRel(rel).split('/').filter(Boolean);
+    if (!parts.length) throw err(400, 'Bad file path.');
+    try {
+      let dir = rec.handle;
+      for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
+      const fh = await dir.getFileHandle(parts[parts.length - 1]);
+      return await fh.getFile();
+    } catch (e) { throw err(404, 'The file "' + parts[parts.length - 1] + '" is no longer in the folder "' + rec.name + '".'); }
+  }
+  /* Read a remembered folder again from its handle: update the file list and return the text of its text files
+     (up to opts.maxFiles files, opts.maxBytes bytes, opts.maxFileBytes for one file). No permission prompt here. */
+  async function histFolderScan(id, opts, onProgress) {
+    const rec = await histFolderGet(id);
+    if (!rec || !rec.handle) return { id: id, name: '', error: 'This folder is not remembered in this browser now.', docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false };
+    const o = opts || {};
+    const maxFiles = Math.max(1, Number(o.maxFiles) || 500), maxBytes = Math.max(1024, Number(o.maxBytes) || 32 * 1024 * 1024), maxFileBytes = Math.max(1024, Number(o.maxFileBytes) || 2 * 1024 * 1024);
+    let st = 'granted';
+    try { if (typeof rec.handle.queryPermission === 'function') st = await rec.handle.queryPermission({ mode: 'read' }); } catch (e) { st = 'error'; }
+    if (st !== 'granted') return { id: id, name: rec.name || '', needAccess: true, state: st, docs: [], scanned: 0, textFiles: 0, skipped: 0, total: Number(rec.fileCount) || 0, truncated: false };
+    const walked = { files: [], dirs: [], errors: [] };
+    try { await walkHandle(rec.handle, '', walked, null); } catch (e) { return { id: id, name: rec.name || '', error: (e && e.message) || String(e), docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false }; }
+    walked.files.sort((a, b) => a.rel.localeCompare(b.rel));
+    rec.files = walked.files.slice(0, HIST_INDEX_MAX).map((x) => ({ rel: x.rel, name: x.file.name, size: x.file.size || 0, mtimeMs: x.file.lastModified || 0 }));
+    rec.fileCount = walked.files.length; rec.truncated = walked.files.length > HIST_INDEX_MAX;
+    rec.dirs = walked.dirs.slice(0, HIST_INDEX_MAX); rec.lastUsedAt = Date.now(); rec.error = '';
+    try { await idbReq(STORE_HIST_FOLDERS, 'readwrite', (s) => s.put(rec)); } catch (e) { /* ignore */ }
+    const docs = [];
+    let scanned = 0, textFiles = 0, bytesRead = 0, skipped = 0, truncated = false;
+    const total = walked.files.length;
+    for (const it of walked.files) {
+      if (scanned >= maxFiles || bytesRead >= maxBytes) { truncated = true; break; }
+      scanned++;
+      const name = it.file.name, ext = extOf(name);
+      if (!TEXT_EXT.has(ext)) continue;
+      if ((it.file.size || 0) > maxFileBytes) { skipped++; continue; }
+      let text = '';
+      try {
+        const buf = await it.file.arrayBuffer();
+        bytesRead += buf.byteLength || 0;
+        text = new TextDecoder('utf-8').decode(buf).replace(/\u0000/g, '');
+        if (ext === 'html' || ext === 'htm' || ext === 'xml') text = text.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ');
+        text = text.replace(/\s+/g, ' ').trim().slice(0, 200000);
+      } catch (e) { skipped++; continue; }
+      if (text) { docs.push({ key: id + ':' + it.rel, folderId: id, folderName: rec.name || '', rel: it.rel, name: name, size: it.file.size || 0, mtimeMs: it.file.lastModified || 0, text: text }); textFiles++; }
+      if (typeof onProgress === 'function' && scanned % 10 === 0) { try { onProgress({ id: id, name: rec.name || '', done: scanned, total: Math.min(total, maxFiles), file: it.rel }); } catch (e) { /* ignore */ } }
+    }
+    return { id: id, name: rec.name || '', docs: docs, scanned: scanned, textFiles: textFiles, skipped: skipped, total: total, truncated: truncated || total > scanned };
+  }
+  async function histViews() {
+    let rows = [];
+    try { rows = await idbReq(STORE_HIST_VIEWS, 'readonly', (s) => s.getAll()); } catch (e) { rows = []; }
+    return (rows || []).filter((r) => r && r.id).sort((a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0));
+  }
+  /* Add or update one viewed document. Returns the saved row (with the new view time and count). */
+  async function histViewPut(rec) {
+    if (!rec || !rec.id) return null;
+    const id = String(rec.id);
+    let cur = null;
+    try { cur = await idbReq(STORE_HIST_VIEWS, 'readonly', (s) => s.get(id)); } catch (e) { cur = null; }
+    const now = Date.now();
+    const out = Object.assign({ count: 0, firstViewedAt: now }, cur || {}, rec, { id: id, count: ((cur && cur.count) || 0) + 1, lastViewedAt: now, firstViewedAt: (cur && cur.firstViewedAt) || now });
+    try { await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.put(out)); } catch (e) { return null; }
+    try {
+      const keys = await idbReq(STORE_HIST_VIEWS, 'readonly', (s) => s.getAllKeys());
+      if (keys && keys.length > HIST_VIEWS_MAX) {
+        const all = await histViews();
+        for (const old of all.slice(HIST_VIEWS_MAX)) await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.delete(String(old.id)));
+      }
+    } catch (e) { /* the list is capped again on the next view */ }
+    return out;
+  }
+  async function histViewRemove(id) { if (!id) return; try { await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.delete(String(id))); } catch (e) { /* ignore */ } }
+  async function histViewsClear() { try { await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.clear()); } catch (e) { /* ignore */ } }
+
   window.FileCraftBrowser = {
     api, readFile, openBlob, exportFile,
     parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
@@ -1995,6 +2140,8 @@
     deleteFolderFile: (id, s) => dbChange(() => deleteFolderFile(id, s)),
     loadFolderFile: (id, s) => dbChange(() => loadFolderFile(id, s)),
     tempList, tempPut, tempUpdate, tempDelete, tempClear,
+    histFolders, histFolderSave, histFolderRemove, histFolderPerm, histFolderHandle, histFolderFile, histFolderScan,
+    histViews, histViewPut, histViewRemove, histViewsClear,
     tempDbName: tempName,
     defaultSlug: () => lsGet(DEFAULT_KEY, ''),
     tag: () => TAG,
