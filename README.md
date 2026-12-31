@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 49** · 79 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 50** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -785,6 +785,36 @@ Build 49 improves old ZIP entry names and cleans names inside ZIP archives in th
   than 512 MB unpacked and archives that cannot be read keep their entry names, and the
   dialog says so. The 512 MB unpack and 200 MB entry limits are the same as Convert.
 
+Build 50 adds **Language AI**: choose the engine that turns names into English words.
+- **Language AI…** (top bar): pick an engine, press **Test engine** (it translates
+  `請求書`), then **Save**. The choice is used by **English words** in Clean names
+  (top bar and File library) and by **Save a copy with an English name** on the Convert
+  tab. **English letters** never uses an engine.
+- **Local LLM on this computer** — Ollama (`http://127.0.0.1:11434`), LM Studio
+  (`http://127.0.0.1:1234`) and llama.cpp server (`http://127.0.0.1:8080`), all
+  through the OpenAI-compatible `/v1/chat/completions` chat. **Find local LLMs** looks
+  for them when the window opens and with the button; found models fill the model box.
+  The address and model can be edited. Nothing leaves the computer. If the page is not
+  on the same address, the LLM must allow this page (CORS): for Ollama set
+  `OLLAMA_ORIGINS=*` before it starts, in LM Studio turn on CORS.
+- **Free API keys** — Google Gemini (`gemini-3.5-flash-lite`, free tier, key from
+  Google AI Studio; prompts on the free tier may be used by Google) and Cloudflare
+  Workers AI (Free plan, 10,000 Neurons a day, account ID and token). Cloudflare sends
+  no CORS headers, so the browser cannot call it directly; FileCraft says so and does
+  not hide it. Hugging Face Inference is listed too, with the note that free accounts
+  have no inference credit now (PRO or bought credits are needed). Keys are kept in
+  this browser only (localStorage, not written to databases or exports).
+- **Model in this browser** — Transformers.js, loaded from `cdn.jsdelivr.net` on first
+  use, running on ONNX Runtime Web inside a Web Worker so the page stays responsive.
+  The default model `auto` picks a small one-language model for Japanese, Chinese,
+  Korean, Russian, Ukrainian, Arabic, Hindi and Thai (`Xenova/opus-mt-xx-en`) and
+  `m2m100_418M` (about 470 MB) for the other languages. The model downloads once from
+  Hugging Face and stays in the browser cache; after that it works offline. The model
+  box takes any Hugging Face model name.
+- **What is sent:** only the name text you ask to translate goes to the engine you
+  pick. Files are never uploaded. OCR in the File library still uses Tesseract.js (or
+  the Tesseract command) on the local server; browser OCR was not added.
+
 ### 2. Inspect it
 
 The **Overview** tab shows: detected type, MIME type, name check, evidence, size,
@@ -967,7 +997,8 @@ js/identify.js             signatures, container sniffing, text and name checks
 js/hash.js                 CRC32, MD5, SHA-1/256 (Web Crypto), entropy, strings, Base64
 js/zip.js                  ZIP read/extract/make, gzip gunzip (DecompressionStream), old ZIP name decoding
 js/zip-legacy.js           common Han and Hangul tables for old ZIP name decoding, made by tools/build-zip-legacy.py
-js/names.js                clean file names: romanize, safe names, unique paths, English words (browser translator)
+js/names.js                clean file names: romanize, safe names, unique paths, English words (browser translator or FileCraftAI engine)
+js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp), Gemini, Cloudflare, Hugging Face, Transformers.js
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
 js/app.js                  screen, previews, conversions, samples, extension list, events
@@ -979,7 +1010,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             72 node:test tests (identify, hash, zip, tables, types, catalog, names)
+test/*.test.js             94 node:test tests (identify, hash, zip, tables, types, catalog, names, ai)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)
@@ -2028,6 +2059,42 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `Translator.create` call stayed pending for more than 60 s with no download-progress
   events and no translation resource request; so real English words were not seen.
 
+- Build 50 (Language AI): `npm test` 94 pass (15 new tests in `test/ai.test.js`:
+  defaults and config, per-engine `canTranslate` and labels, reply cleanup, Ollama,
+  LM Studio and llama.cpp chat requests, Gemini, Cloudflare (both reply shapes and
+  the 403 error), Hugging Face (and the 402 message), error messages, `detectLocal`,
+  Transformers.js language codes and `auto` model choice, Names using the chosen
+  engine). Preview browser, static host, made endpoint under the preview address
+  (`/mock-llm` with `/api/tags` and `/v1/chat/completions`; the preview browser could
+  not reach `127.0.0.1` on this computer): **Language AI…** opened and looked for
+  local LLMs; with Ollama selected and the made address typed in, **Find local LLMs**
+  showed `Found at …/mock-llm: qwen2.5:3b, llama3.2:3b`, filled the model box with
+  `qwen2.5:3b`, **Test engine** showed `Test: 請求書 → Invoice`, and **Save** gave
+  `Language AI saved: English words use Ollama (qwen2.5:3b) at …/mock-llm.` A made
+  OPFS folder `B50 English` gave the library Clean names note `English engine: Ollama
+  (qwen2.5:3b) at …/mock-llm.`, and **English words** planned `写真/ファイル 1.txt →
+  写真/File 1.txt`, `請求書 2024年3月.txt → Invoice March 2024.txt`, `資料.zip →
+  Data.zip` with `› 説明.txt → Notes.txt`, `› 資料/ → Data/`, `› 資料/請求書 2024.pdf →
+  Data/Invoice 2024.pdf`; Rename gave the toast `Renamed 3 files in B50 English.
+  Changed 3 names inside the archives.`; the OPFS folder then held `写真/File 1.txt`,
+  `ok.txt`, `Invoice March 2024.txt`, `Data.zip` with `Notes.txt` (`read me`),
+  `Data/`, `Data/Invoice 2024.pdf` (`%PDF-fake`), `ok.txt`. Transformers.js: the
+  module loaded from `cdn.jsdelivr.net` and `Xenova/opus-mt-ja-en` ran in the
+  preview browser and returned `Bill` for `請求書`; through the dialog, with `auto`,
+  **Test engine** showed `Test: 請求書 → Bill`, and a made OPFS folder `B50 WebAI`
+  planned `請求書 2024年3月.txt → Request for a letter of request, March 2024.txt`
+  and `請求書.txt → Requesting for Books.txt`. The large `m2m100_418M` model (about
+  470 MB) did not finish in the preview browser and the tab stopped answering while
+  it loaded (tried on the main thread and in the worker). Real API probes from the
+  page with made keys: Gemini answered HTTP 400 `API key not valid`; Hugging Face
+  answered HTTP 401 `Invalid username or password`; Cloudflare failed before an
+  answer (OPTIONS from the VM returned 405 with no CORS headers). Local LLMs on
+  `127.0.0.1` were not reached from the preview browser. Engine set back to Browser
+  translator: toast `Language AI saved: English words use the browser built-in
+  translator.` Screenshots viewed: `shots/filecraft-94-build50-language-ai-1280.png`,
+  `shots/filecraft-95-build50-english-words-ollama-1280.png`,
+  `shots/filecraft-96-build50-transformers-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -2044,7 +2111,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 47, the explorer tools were checked in browser mode only: Local server mode (the same browse call with a new SQL ORDER BY for the sort list) was not run, the filter works on the files loaded so far (Load more loads the next page of the sorted list), and Newest/Oldest were not checked with two files of different dates in one folder. For Build 48, closing the browser was done with page reloads on a static host (which fire pagehide and beforeunload), not by fully quitting and restarting the browser; a crash or killed tab does not run the close save; Local server mode has no Master DB choice and was not run. For Build 49, the short-name rules were checked with made archives only: a lone short name valid in more than one encoding can still come out wrong (GBK `独.txt` read as `ｶﾀ.txt`, `独独.txt` as `ｶﾀｶﾀ.txt`, EUC-KR `뭐.txt` as `构.txt`); CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; Clean names inside ZIP archives ran on an OPFS folder handle, not a real disk folder picked with the browser picker; password-protected archives, the 512 MB unpack limit and a single entry over 200 MB inside an archive were not tried in the preview; real English words through the built-in translator were tried again and the model download did not start or finish. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 47, the explorer tools were checked in browser mode only: Local server mode (the same browse call with a new SQL ORDER BY for the sort list) was not run, the filter works on the files loaded so far (Load more loads the next page of the sorted list), and Newest/Oldest were not checked with two files of different dates in one folder. For Build 48, closing the browser was done with page reloads on a static host (which fire pagehide and beforeunload), not by fully quitting and restarting the browser; a crash or killed tab does not run the close save; Local server mode has no Master DB choice and was not run. For Build 50, a real Ollama, LM Studio or llama.cpp server on this computer was not reached (the preview browser could not reach 127.0.0.1; CORS and the browser private-network permission were not tried), and `detectLocal` was checked against a made endpoint and in Node only; the made Ollama endpoint returned fixed English names, so translation quality was not judged; real Google Gemini and Hugging Face keys with credits were not tried, and Cloudflare Workers AI cannot be called from the browser (no CORS) so that engine is settings only; the Transformers.js `auto` model was checked for Japanese only, the large m2m100_418M model and other languages were not, offline use after the cache was not checked, and the `.click()` on **Test engine** through Playwright did not always set a message (the button worked from the page script); browser OCR with Tesseract.js was not added. For Build 49, the short-name rules were checked with made archives only: a lone short name valid in more than one encoding can still come out wrong (GBK `独.txt` read as `ｶﾀ.txt`, `独独.txt` as `ｶﾀｶﾀ.txt`, EUC-KR `뭐.txt` as `构.txt`); CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; Clean names inside ZIP archives ran on an OPFS folder handle, not a real disk folder picked with the browser picker; password-protected archives, the 512 MB unpack limit and a single entry over 200 MB inside an archive were not tried in the preview; real English words through the built-in translator were tried again and the model download did not start or finish. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

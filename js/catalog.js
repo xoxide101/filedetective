@@ -1515,7 +1515,7 @@
     const letters = $('fc-lib-clean-letters'), words = $('fc-lib-clean-words'), wrap = $('fc-lib-clean-wordswrap'), note = $('fc-lib-clean-note');
     if (letters) letters.checked = true;
     if (words) { words.checked = false; words.disabled = !canWords; if (wrap) wrap.classList.toggle('fc-off', !canWords); }
-    if (note) note.textContent = canWords ? '' : 'This browser has no built-in translator, so English words are not offered here. Chrome or Edge can do it; English letters works in every browser.';
+    if (note) note.textContent = canWords ? 'English engine: ' + Names.engineLabel() + '.' : 'English words are off: this browser has no built-in translator and no engine is set up. Press Language AI… at the top to pick one, or use English letters.';
     const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
     try {
       const data = await api('/api/libraries/' + lib.id + '/names');

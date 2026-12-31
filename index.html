@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=49">
+<link rel="stylesheet" href="./app.css?v=50">
 </head>
 <body>
 
@@ -37,9 +37,10 @@
     <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Open a folder in Case files to inspect it. Temp items are kept in this browser until you put them in a named database.">Open folder…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-names-btn" data-action="names" title="Make file names easy to read in English letters and safe on every system. Also cleans names inside ZIP archives. Files are not uploaded.">Clean names…</button>
+    <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 49</span>
+    <span class="fc-build" id="fc-build">Build 50</span>
   </div>
 </header>
 
@@ -310,7 +311,7 @@
     </div>
     <div class="fc-clean-opts fc-lib-cleanopts">
       <label class="fc-clean-opt"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-letters" value="letters" checked> <b>English letters</b> <span class="fc-dim">— pinyin, romaji or letter by letter. Fast, and works offline.</span></label>
-      <label class="fc-clean-opt" id="fc-lib-clean-wordswrap"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-words" value="words"> <b>English words</b> <span class="fc-dim">— the browser's built-in translator turns the names into English (Chrome or Edge, on this device).</span></label>
+      <label class="fc-clean-opt" id="fc-lib-clean-wordswrap"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-words" value="words"> <b>English words</b> <span class="fc-dim">— turns the names into English with the browser translator or the engine set in Language AI….</span></label>
       <p class="fc-clean-note" id="fc-lib-clean-note"></p>
     </div>
     <p class="fc-clean-sum" id="fc-lib-clean-sum"></p>
@@ -339,6 +340,25 @@
       <div class="fc-lib-cmpacts"><button class="btn sm primary" type="button" data-action="lib-cmp-run">Compare</button><button class="btn sm" type="button" data-action="lib-cmp-select" disabled>Select left differences</button></div>
     </div>
     <div id="fc-lib-cmp-body" class="fc-lib-cmpbody"></div>
+  </div>
+</div>
+
+<div class="fc-modal" id="fc-aimodal" hidden role="dialog" aria-modal="true" aria-labelledby="fc-ai-title">
+  <div class="fc-modal-box fc-ai-box">
+    <div class="fc-modal-head">
+      <div>
+        <h2 id="fc-ai-title">Language AI</h2>
+        <p>Choose the engine that turns foreign names and text into English. Files are not uploaded: only the text to translate goes to the engine you pick.</p>
+      </div>
+      <button class="btn sm" type="button" data-ai="close">Close</button>
+    </div>
+    <div class="fc-ai-body" id="fc-ai-body"></div>
+    <p class="fc-ai-msg" id="fc-ai-msg" role="status"></p>
+    <div class="fc-ai-acts">
+      <button class="btn sm" type="button" data-ai="test" title="Translate a made sample name with the engine you picked.">Test engine</button>
+      <button class="btn sm" type="button" data-ai="close">Cancel</button>
+      <button class="btn sm primary" type="button" data-ai="save">Save</button>
+    </div>
   </div>
 </div>
 
@@ -387,16 +407,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=49"></script>
-<script src="./js/identify.js?v=49"></script>
-<script src="./js/hash.js?v=49"></script>
-<script src="./js/zip-legacy.js?v=49"></script>
-<script src="./js/zip.js?v=49"></script>
-<script src="./js/names-han.js?v=49"></script>
-<script src="./js/names.js?v=49"></script>
-<script src="./js/tables.js?v=49"></script>
-<script src="./js/app.js?v=49"></script>
-<script src="./js/catalog-browser.js?v=49"></script>
-<script src="./js/catalog.js?v=49"></script>
+<script src="./js/types.js?v=50"></script>
+<script src="./js/identify.js?v=50"></script>
+<script src="./js/hash.js?v=50"></script>
+<script src="./js/zip-legacy.js?v=50"></script>
+<script src="./js/zip.js?v=50"></script>
+<script src="./js/names-han.js?v=50"></script>
+<script src="./js/names.js?v=50"></script>
+<script src="./js/ai.js?v=50"></script>
+<script src="./js/tables.js?v=50"></script>
+<script src="./js/app.js?v=50"></script>
+<script src="./js/catalog-browser.js?v=50"></script>
+<script src="./js/catalog.js?v=50"></script>
 </body>
 </html>

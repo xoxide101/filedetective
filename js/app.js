@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 49;
+  const BUILD = 50;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -1512,7 +1512,7 @@
       const cleanNm = Names.cleanName(entry.name);
       if (cleanNm !== entry.name) {
         add('Name', 'clean-copy', 'Save a copy with a clean name (' + cleanNm + ')', 'English letters and no unsafe characters. The copy is saved as "' + cleanNm + '"; the original stays as it is.');
-        if (Names.canTranslate() && Names.scriptOf(entry.name)) add('Name', 'clean-en-copy', 'Save a copy with an English name (translated on this device)', 'The browser\'s built-in translator turns the file name into English words, then the copy is saved with a safe name. Only the name is translated; the file stays on this device.');
+        if (Names.canTranslate() && Names.scriptOf(entry.name)) add('Name', 'clean-en-copy', 'Save a copy with an English name', 'The English engine (' + Names.engineLabel() + ') turns the file name into English words, then the copy is saved with a safe name. Only the name goes to the engine; the file stays on this device.');
       }
     }
     if (v.kind === 'image' && IMG_DECODABLE.includes(v.ext)) {
@@ -2356,8 +2356,8 @@
       const dis = busy ? ' disabled' : '';
       return '<div class="fc-clean-opts">' +
         '<label class="fc-clean-opt"><input type="radio" name="fc-clean-mode" value="letters"' + (mode === 'letters' ? ' checked' : '') + dis + '> <b>English letters</b> <span class="fc-dim">— pinyin, romaji or letter by letter. Fast, and works offline.</span></label>' +
-        '<label class="fc-clean-opt' + (canWords ? '' : ' fc-off') + '"><input type="radio" name="fc-clean-mode" value="words"' + (mode === 'words' ? ' checked' : '') + (canWords ? dis : ' disabled') + '> <b>English words</b> <span class="fc-dim">— the browser\'s built-in translator turns the names into English (Chrome or Edge, on this device).</span></label>' +
-        (!canWords ? '<p class="fc-clean-note">This browser has no built-in translator, so English words are not offered here. Chrome or Edge can do it; English letters works in every browser.</p>' : '') +
+        '<label class="fc-clean-opt' + (canWords ? '' : ' fc-off') + '"><input type="radio" name="fc-clean-mode" value="words"' + (mode === 'words' ? ' checked' : '') + (canWords ? dis : ' disabled') + '> <b>English words</b> <span class="fc-dim">— turns the names into English with ' + esc(Names.engineLabel()) + '.</span></label>' +
+        (!canWords ? '<p class="fc-clean-note">English words are off: this browser has no built-in translator and no engine is set up. Press Language AI… at the top to pick one, or use English letters.</p>' : '') +
         '<label class="fc-clean-zip"><input type="checkbox" id="fc-clean-zip"' + (zipToo ? ' checked' : '') + dis + '> Also clean the names of files inside ZIP archives.</label>' +
       '</div>';
     };

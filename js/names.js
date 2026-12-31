@@ -1,8 +1,10 @@
 /* FileCraft Names — make a foreign file name readable in English letters and safe on every system.
    Romanize and clean work with no network. English words use the browser's own translator
-   (Chrome or Edge, on this device) when it is there. Browser and Node.
+   (Chrome or Edge, on this device), or the engine chosen in FileCraftAI: a local LLM
+   (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI,
+   Hugging Face) or Transformers.js in this browser. Browser and Node.
    API: window.FileCraftNames = { MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean,
-     planPaths, countChanges, scriptOf, langName, canTranslate, translateText, englishName, englishPath } */
+     planPaths, countChanges, scriptOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath } */
 (function (root) {
   'use strict';
 
@@ -395,8 +397,30 @@
     if (/[\u10a0-\u10ff]/.test(s)) return 'ka';
     return '';
   }
+  function aiApi() {
+    const AI = root.FileCraftAI;
+    return AI && typeof AI.currentEngine === 'function' && typeof AI.translate === 'function' ? AI : null;
+  }
+  function engineId() {
+    const AI = aiApi();
+    if (!AI) return 'browser';
+    if (typeof AI.getConfig === 'function') {
+      try {
+        const cfg = AI.getConfig();
+        if (cfg && typeof cfg.engine === 'string') return cfg.engine;
+      } catch (e) { /* fall through */ }
+    }
+    return AI.currentEngine() || 'browser';
+  }
   function canTranslate() {
+    const AI = aiApi();
+    if (AI && engineId() !== 'browser') return typeof AI.canTranslate === 'function' ? !!AI.canTranslate() : false;
     return typeof Translator !== 'undefined' && !!Translator && typeof Translator.create === 'function';
+  }
+  function engineLabel() {
+    const AI = aiApi();
+    if (AI && engineId() !== 'browser' && typeof AI.engineLabel === 'function') return AI.engineLabel();
+    return 'the browser built-in translator';
   }
   function withTimeout(promise, ms, message) {
     let timer = 0;
@@ -433,13 +457,21 @@
     const src = String(text == null ? '' : text);
     const lang = scriptOf(src);
     if (!lang) return romanize(src);
-    const cacheKey = lang + '\n' + src.toLowerCase();
+    const engine = engineId();
+    const cacheKey = engine + '\n' + lang + '\n' + src.toLowerCase();
     if (textCache.has(cacheKey)) return textCache.get(cacheKey);
-    if (!canTranslate()) throw new Error('This browser has no built-in translator. Use English letters instead.');
     const status = typeof onStatus === 'function' ? onStatus : function () {};
-    const tr = await translatorFor(lang, status);
-    status('Translating the name…');
-    const res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
+    let res;
+    if (engine !== 'browser') {
+      const AI = aiApi();
+      if (!AI || !canTranslate()) throw new Error('The English engine is not set up. Open Language AI… and check it, or use English letters.');
+      res = await AI.translate(src, { lang: lang, onStatus: status });
+    } else {
+      if (!canTranslate()) throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
+      const tr = await translatorFor(lang, status);
+      status('Translating the name…');
+      res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
+    }
     const out = romanize(String(res == null ? '' : res).trim()) || romanize(src);
     if (textCache.size > 3000) textCache.clear();
     textCache.set(cacheKey, out);
@@ -461,7 +493,7 @@
 
   const api = {
     MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean, planPaths, countChanges,
-    scriptOf, langName, canTranslate, translateText, englishName, englishPath,
+    scriptOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftNames = api;
