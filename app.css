@@ -138,6 +138,17 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-item-x:hover { color: var(--bad); background: var(--bad-bg); }
 .fc-item-folder .fc-item-name { font-weight: 700; }
 .fc-side-foot { margin: 10px 4px 2px; font-size: 11.5px; color: var(--dim); }
+/* Explorer: sidebar summary and inline storage chips on each row */
+.fc-side-sum { margin: -2px 4px 8px; font-size: 11px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
+.fc-item-meta .fc-tsaves { display: inline-flex; gap: 3px; max-width: none; margin-right: 4px; vertical-align: 1px; flex-wrap: nowrap; }
+.fc-item-meta .fc-tsave { margin: 0; padding: 2px 4px; font-size: 9px; }
+.fc-exp-empty { padding: 24px 26px; border: 1px dashed var(--line); border-radius: 14px; background: #fffdf8; margin-bottom: 14px; }
+.fc-exp-empty h2 { margin: 0 0 6px; font: 700 20px/1.2 var(--serif); }
+.fc-exp-empty p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); max-width: 62ch; }
+.fc-exp-empty .fc-exp-note { font-size: 12.5px; color: var(--dim); }
+.fc-exp-empty .fc-empty-actions { justify-content: flex-start; margin: 12px 0 0; }
+.fc-exp-empty .btn.ghost { color: var(--ink); border-color: var(--line); background: var(--card); }
+.fc-exp-empty .btn.ghost:hover { background: var(--paper-2); }
 /* Case files selection: checkboxes, click + Ctrl range, and Add to archive */
 .fc-selbar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 2px 8px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 11.5px; }
 .fc-selbar[hidden] { display: none; }
@@ -155,7 +166,7 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-twisty:hover { color: var(--amber-2); }
 .fc-twisty-gap { display: inline-block; cursor: default; pointer-events: none; }
 .fc-tree-row { margin-left: calc(var(--d, 0) * 12px); align-items: center; }
-.fc-tree-row .fc-item-main { padding: 6px 5px 6px 4px; gap: 7px; }
+.fc-tree-row .fc-item-main { padding: 5px 4px 5px 3px; gap: 6px; }
 .fc-tree-row .fc-item-name { font-size: 12.5px; }
 .fc-tree-row .fc-item-meta { font-size: 10.5px; }
 .fc-tree-row .fc-chip.sm { min-width: 30px; height: 22px; font-size: 9px; }
@@ -491,6 +502,13 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-dbs input { min-width: 180px; }
 .fc-lib-dbs select:focus, .fc-lib-dbs input:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
 .fc-lib-db-hint { margin: 0; font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; }
+/* Every database in this browser and what it holds */
+.fc-lib-dblist { display: grid; gap: 4px; margin-top: 8px; }
+.fc-lib-dblist:empty { display: none; }
+.fc-lib-dbrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: #fffdf8; font-size: 12px; }
+.fc-lib-dbrow.on { border-color: #d9b46a; background: #fdf6e6; }
+.fc-lib-dbrow b { font-weight: 700; }
+.fc-lib-dbcounts { color: var(--dim); font-size: 11.5px; margin-left: auto; white-space: nowrap; }
 .fc-lib-db-err { margin: 0; font-size: 12px; color: var(--bad); font-weight: 600; }
 .fc-lib-db-err:empty { display: none; }
 .fc-lib-side { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; }

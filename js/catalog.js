@@ -2936,12 +2936,46 @@
     try { if (window.localStorage) localStorage.setItem(modeDbKey(), L.db); } catch (e) { /* browser memory off */ }
     /* The database in use opens again after a page refresh. The primary (Master DB) changes only on request. */
   }
+  /* Every database and what it holds: name, tags (in use, primary, temp) and source, file and size counts. */
+  function renderDbOverview() {
+    const ov = $('fc-lib-db-list');
+    if (!ov) return;
+    const isBrowser = L.storeMode === 'browser';
+    ov.innerHTML = (L.dbs || []).map((d) => {
+      const tags = [];
+      if (d.slug === L.db) tags.push('<span class="fc-lib-usetag on">in use</span>');
+      if (isBrowser && d.isDefault) tags.push('<span class="fc-lib-usetag">primary</span>');
+      if (d.temp) tags.push('<span class="fc-lib-usetag">temp</span>');
+      const ns = Number(d.sources) || 0, nf = Number(d.files) || 0;
+      const counts = d.sources != null ? ns + ' source' + (ns === 1 ? '' : 's') + ' · ' + nf.toLocaleString('en-US') + ' file' + (nf === 1 ? '' : 's') + ' · ' + fmtBytes(d.bytes || 0) : '';
+      return '<div class="fc-lib-dbrow' + (d.slug === L.db ? ' on' : '') + '"><b>' + esc(d.name) + '</b>' + tags.join('') + (counts ? '<span class="fc-lib-dbcounts">' + counts + '</span>' : '') + '</div>';
+    }).join('');
+  }
+  /* Read fresh counts for the database list. */
+  let dbOverviewBusy = false;
+  function refreshDbOverview() {
+    if (dbOverviewBusy || L.storeMode === 'server') return;
+    dbOverviewBusy = true;
+    Promise.resolve().then(() => api('/api/databases')).then((data) => {
+      dbOverviewBusy = false;
+      if (data && Array.isArray(data.databases) && data.databases.length) {
+        L.dbs = data.databases.map(dbEntryOut);
+        renderDbOverview();
+        const sel = $('fc-lib-db');
+        if (sel) {
+          const isBrowser = L.storeMode === 'browser';
+          sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault && !d.temp ? ' · primary' : '') + (d.sources != null ? ' · ' + (Number(d.sources) || 0) + ' src · ' + (Number(d.files) || 0) + ' files · ' + fmtBytes(d.bytes || 0) : '') + '</option>').join('');
+          sel.value = dbInfo(L.db) ? L.db : ((L.dbs.find((d) => d.isDefault) || L.dbs[0] || {}).slug || '');
+        }
+      }
+    }).catch(() => { dbOverviewBusy = false; });
+  }
   function renderDatabases() {
     const sel = $('fc-lib-db');
     const cur = dbInfo(L.db);
     const isBrowser = L.storeMode === 'browser';
     if (sel) {
-      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault && !d.temp ? ' · primary' : '') + '</option>').join('');
+      sel.innerHTML = L.dbs.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + (isBrowser && d.isDefault && !d.temp ? ' · primary' : '') + (d.sources != null ? ' · ' + (Number(d.sources) || 0) + ' src · ' + (Number(d.files) || 0) + ' files · ' + fmtBytes(d.bytes || 0) : '') + '</option>').join('');
       sel.value = cur ? L.db : ((L.dbs.find((d) => d.isDefault) || L.dbs[0] || {}).slug || '');
     }
     const rm = document.querySelector('[data-action="lib-db-remove"]');
@@ -2966,6 +3000,8 @@
       ? ('Saves into database "' + cur.name + '" in this browser (' + window.FileCraftBrowser.tag() + '). Add folder loads every file it can read, also from Desktop, Documents, Downloads and the home folder. Link folder keeps the folder linked on disk (database file inside it, Clean names on disk), but this browser blocks those folders and system folders for linking.')
       : '';
     updateSelBar();
+    renderDbOverview();
+    if (L.booted) refreshDbOverview();
   }
   async function loadDatabases() {
     const data = await api('/api/databases');

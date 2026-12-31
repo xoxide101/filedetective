@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 60;
+  const BUILD = 61;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -42,6 +42,7 @@
     entries: [],
     active: null,
     home: false,
+    explorerOpen: false,
     tab: 'overview',
     seq: 0,
     renderToken: 0,
@@ -331,6 +332,19 @@
     }
     return node;
   }
+  /* Bytes of a loaded folder tree, or -1 when a part is not loaded or not readable. */
+  function nodeBytes(node) {
+    if (!node || !node.loaded) return -1;
+    let total = 0;
+    for (const f of node.files || []) { if (!f.file) return -1; total += Number(f.size) || 0; }
+    for (const d of node.dirs || []) { const sub = nodeBytes(d); if (sub < 0) return -1; total += sub; }
+    return total;
+  }
+  function folderMetaLine(node) {
+    const base = folderMetaText(node).replace(/^Folder · /, '');
+    const bytes = nodeBytes(node);
+    return node.loaded && bytes > 0 && !/empty|could not/.test(base) ? base + ' · ' + Hash.size(bytes) : base;
+  }
   function folderMetaText(node) {
     if (!node || !node.loaded) return 'Folder';
     if (node.error) return 'Folder · could not read';
@@ -522,6 +536,12 @@
     const arr = cleanSavedRecs(list);
     if (!arr.length) return showTemp ? savedBadgeHTML('', false) : '';
     return '<span class="fc-tsaves">' + arr.map((r) => savedBadgeHTML(r.name, true)).join('') + '</span>';
+  }
+  /* Inline storage chips at the start of a row's second line: Temp (not in a database) or each database with a copy. */
+  function savedChipsInline(list, showTemp) {
+    const arr = cleanSavedRecs(list);
+    if (!arr.length) return showTemp ? savedBadgeHTML('', false) + ' ' : '';
+    return '<span class="fc-tsaves">' + arr.map((r) => savedBadgeHTML(r.name, true)).join('') + '</span> ';
   }
   function itemSavedRecs(it) {
     if (!it) return [];
@@ -1145,6 +1165,7 @@
     pruneSel();
     renderDbBar();
     updateSelBar();
+    updateSideSum();
     const sbKey = state.pendingSelFocus;
     state.pendingSelFocus = '';
     if (sbKey) {
@@ -1164,6 +1185,31 @@
     if (state.selAnchor && !keep.has(state.selAnchor)) state.selAnchor = '';
     document.querySelectorAll('#fc-panel .fc-fold-row[data-key]').forEach((row) => { row.classList.toggle('sel', state.sel.has(row.dataset.key)); });
   }
+  /* Sidebar summary: item count, total size, and how many items are not in a database or have a copy in each database. */
+  function rootBytes(e) {
+    if (!e) return 0;
+    if (e.type === 'folder') { const b = nodeBytes(e.node); return b > 0 ? b : (Number(e.size) || 0); }
+    return Number(e.size) || 0;
+  }
+  function updateSideSum() {
+    const el = $('fc-side-sum');
+    if (!el) return;
+    const roots = state.entries.filter((e) => !e.hidden);
+    if (!roots.length) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    let bytes = 0, notInDb = 0;
+    const byDb = new Map();
+    for (const e of roots) {
+      bytes += rootBytes(e);
+      const list = savedList(e);
+      if (!list.length) notInDb++;
+      else for (const r of list) { const k = r.name || r.slug || 'database'; byDb.set(k, (byDb.get(k) || 0) + 1); }
+    }
+    const bits = [roots.length + ' item' + (roots.length === 1 ? '' : 's'), Hash.size(bytes)];
+    if (notInDb) bits.push('Not in a database: ' + notInDb);
+    for (const [name, n] of byDb) bits.push('In "' + name + '": ' + n);
+    el.textContent = bits.join(' · ');
+  }
   function updateTempNote() {
     const el = $('fc-temp-note');
     if (!el) return;
@@ -1174,10 +1220,10 @@
     const curName = (state.lib && state.lib.name) || '';
     if (temps.length) {
       el.className = 'fc-temp-note';
-      el.innerHTML = '<b>' + temps.length + ' temp item' + (temps.length === 1 ? '' : 's') + '</b> kept in this browser (Temp). Right-click to put ' + (temps.length === 1 ? 'it' : 'them') + ' in' + (curName && !(state.lib && state.lib.temp) ? ' a database (in use: "' + esc(curName) + '")' : ' a named database') + '.';
+      el.innerHTML = '<b>' + temps.length + ' item' + (temps.length === 1 ? '' : 's') + ' not in a database yet.</b> Kept in Temp (this browser), also when a database is in use. Right-click to put ' + (temps.length === 1 ? 'it' : 'them') + ' in' + (curName && !(state.lib && state.lib.temp) ? ' a database (in use: "' + esc(curName) + '")' : ' a named database') + '.';
     } else {
       el.className = 'fc-temp-note ok';
-      el.innerHTML = '<b>All case files are in a database.</b>' + (curName ? ' In use: "' + esc(curName) + '".' : '');
+      el.innerHTML = '<b>All case files are in a database.</b> They are also kept in Temp (this browser).' + (curName ? ' In use: "' + esc(curName) + '".' : '');
     }
   }
 
@@ -1317,9 +1363,8 @@
     const sel = state.sel.has(key);
     const on = entry.id === state.active && entry.type === 'folder' && (entry.openPath || '') === node.relPath;
     const d = Math.min(depth, 8);
-    const meta = folderMetaText(node) + ' · ' + node.path;
     const saved = depth === 0 ? savedList(entry) : mapSavedList(entry.savedPaths && entry.savedPaths.get(node.relPath));
-    const badge = savedChipsHTML(saved, depth === 0);
+    const meta = savedChipsInline(saved, depth === 0) + esc(folderMetaLine(node)) + ' · ' + esc(node.path);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + d + '">' +
       selBoxHTML(key, node.name, sel) +
@@ -1327,8 +1372,7 @@
       '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
       '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(node.name) + '</span>' +
-      '<span class="fc-item-meta">' + esc(meta) + '</span></span></button>' +
-      badge +
+      '<span class="fc-item-meta">' + meta + '</span></span></button>' +
       (depth === 0 ? '<button class="fc-item-x" data-action="remove" data-id="' + entry.id + '" title="Remove from the list" aria-label="Remove ' + esc(node.name) + '">×</button>' : '') +
       '</li>');
     if (!open) return;
@@ -1345,9 +1389,9 @@
     const on = opened && opened.id === state.active;
     const key = keyFile(folderEntry.id, node.relPath, index);
     const sel = state.sel.has(key);
-    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(fileRec.size || 0) + ' · ' + esc(node.path);
     const rel = (node.relPath ? node.relPath + '/' : '') + fileRec.name;
     const saved = mapSavedList(folderEntry.savedFiles && folderEntry.savedFiles.get(rel));
+    const meta = savedChipsInline(saved, false) + Hash.size(fileRec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
       selBoxHTML(key, fileRec.name, sel) +
@@ -1356,7 +1400,7 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(fileRec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      savedChipsHTML(saved, false) + '</li>');
+      '</li>');
   }
   function treeRootFileHTML(e) {
     const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e);
@@ -1364,8 +1408,8 @@
     const on = e.id === state.active;
     const key = keyRoot(e.id);
     const sel = state.sel.has(key);
-    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
     const saved = savedList(e);
+    const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, e.name, sel) +
@@ -1374,16 +1418,14 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      savedChipsHTML(saved, true) +
       '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button></li>';
   }
   function treeFlatRowHTML(item) {
     if (item.kind === 'folder') {
       const key = keyFolder(item.entry.id, item.node.relPath);
       const sel = state.sel.has(key);
-      const meta = folderMetaText(item.node) + ' · ' + item.node.path;
       const saved = item.node.relPath === '' ? savedList(item.entry) : mapSavedList(item.entry.savedPaths && item.entry.savedPaths.get(item.node.relPath));
-      const badge = savedChipsHTML(saved, item.node.relPath === '');
+      const meta = savedChipsInline(saved, item.node.relPath === '') + esc(folderMetaLine(item.node)) + ' · ' + esc(item.node.path);
       state.flatKeys.push(key);
       return '<li class="fc-item fc-item-folder fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         selBoxHTML(key, item.node.name, sel) +
@@ -1391,7 +1433,7 @@
         '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
         '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(item.node.name) + '</span>' +
-        '<span class="fc-item-meta">' + esc(meta) + '</span></span></button>' + badge + '</li>';
+        '<span class="fc-item-meta">' + meta + '</span></span></button>' + '</li>';
     }
     if (item.kind === 'rootfile') {
       const info = item.info, e = item.entry;
@@ -1399,7 +1441,7 @@
       const key = keyRoot(e.id);
       const sel = state.sel.has(key);
       const saved = savedList(e);
-      const meta = esc(info.family) + ' · ' + Hash.size(e.size) + ' · Case files';
+      const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
       state.flatKeys.push(key);
       return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         selBoxHTML(key, e.name, sel) +
@@ -1407,17 +1449,15 @@
         '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '" title="' + esc(e.name) + '">' +
         '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
-        '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-        savedChipsHTML(saved, true) + '</li>';
+        '<span class="fc-item-meta">' + meta + '</span></span></button>' + '</li>';
     }
     const info = item.info, rec = item.fileRec;
     const color = (Identify.KINDS[info.kind] || Identify.KINDS.other).color;
     const key = keyFile(item.folderEntry.id, item.node.relPath, item.index);
     const sel = state.sel.has(key);
-    const loc = folderOf(rec.path) || item.folderEntry.name;
-    const meta = (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + ' · ' + Hash.size(rec.size || 0) + ' · ' + esc(loc);
     const rel = (item.node.relPath ? item.node.relPath + '/' : '') + rec.name;
     const saved = mapSavedList(item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel));
+    const meta = savedChipsInline(saved, false) + Hash.size(rec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, rec.name, sel) +
@@ -1426,7 +1466,7 @@
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(rec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
-      savedChipsHTML(saved, false) + '</li>';
+      '</li>';
   }
   function collectTreeMatches(out) {
     const addFile = (folderEntry, node, fileRec, index) => {
@@ -1483,7 +1523,7 @@
     if (namesBtn) namesBtn.disabled = !roots.length;
     state.flatKeys = [];
     if (!roots.length) {
-      list.innerHTML = '';
+      list.innerHTML = '<li class="fc-tree-note">No case files yet. Use <b>Add file…</b> or <b>Add folder…</b>.</li>';
       state.sel.clear(); state.selAnchor = '';
       finishSidebar();
       return;
@@ -2819,11 +2859,11 @@
     if (txt) {
       if (state.dbAdding) txt.innerHTML = '<b>' + esc(dbAddingText()) + '</b>';
       else if (lib.temp) {
-        txt.innerHTML = '<b>Active: ' + esc(lib.name) + '</b> · this browser · ' + temps + ' temp item' + (temps === 1 ? '' : 's') + ' kept in this browser.' + (temps ? ' Right-click a case file to put it in a named database.' : ' Make a database to keep items in a named place.');
+        txt.innerHTML = '<b>Active: ' + esc(lib.name) + '</b> · this browser · ' + temps + ' case item' + (temps === 1 ? '' : 's') + ' not in a database (kept in Temp).' + (temps ? ' Right-click a case file to put it in a named database.' : ' Make a database to keep items in a named place.');
       } else {
         const tempTxt = temps
-          ? 'Temp items: ' + temps + ' (kept in this browser)'
-          : 'No temp items.';
+          ? 'Case items not in a database: ' + temps + ' (kept in Temp)'
+          : 'All case items are in a database';
         const nfiles = Number(lib.files || 0);
         txt.innerHTML = '<b>Active database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + nfiles.toLocaleString('en-US') + ' file' + (nfiles === 1 ? '' : 's') + ' · ' + Hash.size(lib.bytes || 0) + ' · ' + esc(tempTxt);
       }
@@ -3244,24 +3284,47 @@
     closeDialog();
     leaveLibrary();
     state.home = true;
+    state.explorerOpen = false;
     state.ctx = null;
     render();
     try { window.scrollTo({ top: 0 }); } catch (e) { /* ignore */ }
+  }
+  /* Explorer page: the Case files list and the report beside it. It opens also when there are no case files yet. */
+  function goExplorer() {
+    hideTreeCtx();
+    closeDialog();
+    leaveLibrary();
+    state.home = false;
+    state.explorerOpen = true;
+    state.ctx = null;
+    render();
+    try { window.scrollTo({ top: 0 }); } catch (e) { /* ignore */ }
+    refreshDbBar();
   }
   function render() {
     const has = state.entries.length > 0;
     const home = Boolean(state.home);
     const libOpen = document.body.classList.contains('lib-mode');
-    $('fc-empty').hidden = !home && (has || libOpen);
-    $('fc-app').hidden = home || !has || libOpen;
+    /* The workspace shows when there are case files, or on the Explorer page (also with no files yet). */
+    const showApp = !home && !libOpen && (has || Boolean(state.explorerOpen));
+    $('fc-app').hidden = !showApp;
+    $('fc-empty').hidden = showApp || libOpen;
     const back = $('fc-empty-back');
     if (back) {
       const n = state.entries.filter((e) => !e.hidden).length;
       back.hidden = !(home && has);
       if (home && has) back.textContent = 'Case files (' + n + ')';
     }
-    if (home) return;
+    if (!showApp) return;
     renderSidebar();
+    const expEmpty = $('fc-exp-empty');
+    if (expEmpty) expEmpty.hidden = has;
+    const tabs = document.querySelector('#fc-main .fc-tabs');
+    if (tabs) tabs.hidden = !has;
+    const verdict = $('fc-verdict');
+    if (verdict) verdict.hidden = !has;
+    const panel = $('fc-panel');
+    if (panel) panel.hidden = !has;
     if (!has) { state.active = null; return; }
     if (!activeEntry()) state.active = state.entries[0].id;
     renderMain();
@@ -3517,6 +3580,7 @@
     const entry = activeEntry();
     if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
     if (a === 'home') { goHome(); return; }
+    if (a === 'explorer') { goExplorer(); return; }
     if (a === 'workspace') { state.home = false; render(); return; }
     if (a === 'names') { openCleanNamesDialog(); return; }
     if (a === 'types') { openTypes(); return; }
@@ -3635,8 +3699,8 @@
   function init() {
     const badge = $('fc-build');
     if (badge) badge.textContent = 'Build ' + BUILD;
-    document.querySelectorAll('[data-action="open"]').forEach((b) => { if (!b.title) b.title = 'Open files in Case files to inspect them. Temp items are kept in this browser.'; });
-    document.querySelectorAll('[data-action="folder"]').forEach((b) => { if (!b.title) b.title = 'Open a folder in Case files to inspect it. Temp items are kept in this browser until you put them in a named database.'; });
+    document.querySelectorAll('[data-action="open"]').forEach((b) => { if (!b.title) b.title = 'Add files to the Explorer. They are kept in Temp (this browser), also when a database is in use. Right-click a row to put a copy in a database.'; });
+    document.querySelectorAll('[data-action="folder"]').forEach((b) => { if (!b.title) b.title = 'Add a folder to the Explorer. It is kept in Temp (this browser), also when a database is in use. Right-click a row to put a copy in a database.'; });
     $('fc-file').addEventListener('change', (e) => {
       const files = e.target.files;
       if (files && files.length) addFiles(files);

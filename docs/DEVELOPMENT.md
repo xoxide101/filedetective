@@ -581,7 +581,7 @@ Build 38 connects the file detective page to the library database.
   current database, in this browser or on the local server) and **Open
   library**.
 - **Case files** now says that it is for inspection only and that its files
-  are not in a database. The hint on **Open folder…** says the same.
+  are not in a database. The hint on **Add folder…** says the same.
 - Every folder view has an **Add folder to "<database>"** button. It saves
   all files in that folder (or the subfolder you are in) into the current
   database, shows progress in the bar, then updates the bar counts.
@@ -842,6 +842,32 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 61 adds an Explorer link, renames the add buttons and makes the Case files sidebar clearer.
+- **Explorer** is in the top bar between **Home** and **Add file…**. It opens the Case
+  files explorer: the file list on the left and the report on the right. It also opens
+  when there are no case files yet, with **Add file…**, **Add folder…** and **Try
+  sample files** in the report area and `No case files yet.` in the list.
+- **Open file…** is now **Add file…** and **Open folder…** is now **Add folder…** in the
+  top bar and on the start screen. These buttons add items to the Explorer and keep them
+  in Temp (this browser), also when a database is in use. A database gets a copy only
+  with **Put in …** in the right-click menu.
+- **Compact, clearer rows.** Each Case files row shows its storage badge and the file
+  size first, then the type, for example `Temp 32 bytes · Plain text` or `in "B43 Alpha"
+  76 bytes · Internet shortcut (URL)`. The Temp badge means the item is not in a
+  database yet; a database badge shows a database with a copy. Folder rows show their
+  folder and file counts, their size when known, and the path.
+- **Where items are stored.** A line under the Case files title gives the item count,
+  the total size and the storage split, for example `3 items · 85 bytes · Not in a
+  database: 2 · In "B43 Alpha": 1`. The temp note says `N items not in a database yet.
+  Kept in Temp (this browser), also when a database is in use.` The bar under the top
+  bar counts case items not in a database (kept in Temp).
+- **File library databases.** The Database list shows each database with its source,
+  file and size counts (`B43 Alpha · 3 src · 3 files · 40 B`). A new list under the
+  Databases row shows every database with its tags (**in use**, **primary**, **temp**)
+  and what it holds.
+- Build 60 checkboxes, Ctrl+click range select and **Add to archive** stay the same.
+  682 extensions are listed and 610 are supported. Tests: 95 pass.
+
 Build 60 adds checkboxes, click + Ctrl range select and **Add to archive** to Case files.
 - Every row in **Case files** has a checkbox: root files, folders, the files inside
   folders (in the tree and in search results). Click a checkbox to check or uncheck one
@@ -919,7 +945,7 @@ Build 57 adds custom ports for local LLMs.
   server.
 
 Build 56 opens and renames files larger than 4 GB.
-- Files over 256 MB are not loaded into memory as a whole. The main viewer (**Open file…**,
+- Files over 256 MB are not loaded into memory as a whole. The main viewer (**Add file…**,
   **Open folder**, drag and drop, File library **Open**) reads only the first 1 MB, names the
   type from that start, and shows the size from the file. **Overview** shows
   `Read: First 1.0 MB of 4.50 GB` and marks CRC32, MD5 and SHA-1 `not calculated`;

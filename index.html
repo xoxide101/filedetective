@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=60">
+<link rel="stylesheet" href="./app.css?v=61">
 </head>
 <body>
 
@@ -33,14 +33,15 @@
     <input type="file" id="fc-file" multiple hidden>
     <input type="file" id="fc-folder" webkitdirectory directory multiple hidden>
     <button class="btn ghost" id="fc-home" data-action="home" title="Go to the start screen. Case files and databases stay as they are.">Home</button>
-    <button class="btn primary" id="fc-open" data-action="open" title="Open files in Case files to inspect them. Temp items are kept in this browser.">Open file…</button>
-    <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Open a folder in Case files to inspect it. Temp items are kept in this browser until you put them in a named database.">Open folder…</button>
+    <button class="btn ghost" id="fc-explorer" data-action="explorer" title="Open the Explorer: your case files on the left and the file report on the right. New items go to Temp (this browser) until you put them in a database.">Explorer</button>
+    <button class="btn primary" id="fc-open" data-action="open" title="Add files to the Explorer. They are kept in Temp (this browser), also when a database is in use. Right-click a row to put a copy in a database.">Add file…</button>
+    <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Add a folder to the Explorer. It is kept in Temp (this browser), also when a database is in use. Right-click a row to put a copy in a database.">Add folder…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-names-btn" data-action="names" title="Make file names easy to read in English letters and safe on every system. Also cleans names inside ZIP archives. Files are not uploaded.">Clean names…</button>
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 60</span>
+    <span class="fc-build" id="fc-build">Build 61</span>
   </div>
 </header>
 
@@ -52,7 +53,7 @@
 </div>
 
 <main class="fc-empty" id="fc-empty">
-  <div class="fc-dropzone" id="fc-dropzone" role="button" tabindex="0" aria-label="Open files or drop them here">
+  <div class="fc-dropzone" id="fc-dropzone" role="button" tabindex="0" aria-label="Add files or drop them here">
     <div class="fc-bigmark" aria-hidden="true">
       <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
         <path d="M16 8h22l12 12v34a2 2 0 0 1-2 2H16a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z"></path>
@@ -63,8 +64,8 @@
     <h2>Drop a file here. Any file.</h2>
     <p>FileCraft reads the bytes, not just the name. It tells you what the file really is, shows its facts, hashes, a preview and a hex view, and converts it to something usable.</p>
     <div class="fc-empty-actions">
-      <button class="btn primary big" data-action="open">Open file…</button>
-      <button class="btn ghost big" data-action="folder">Open folder…</button>
+      <button class="btn primary big" data-action="open">Add file…</button>
+      <button class="btn ghost big" data-action="folder">Add folder…</button>
       <button class="btn ghost big" data-action="sample">Try sample files</button>
       <button class="btn ghost big" id="fc-empty-back" data-action="workspace" hidden>Back to Case files</button>
     </div>
@@ -92,6 +93,7 @@
       <span class="fc-side-title">Case files <span id="fc-count" class="fc-dim"></span></span>
       <button class="btn sm" id="fc-clear" data-action="clear">Clear all</button>
     </div>
+    <div class="fc-side-sum" id="fc-side-sum" hidden></div>
     <div class="fc-tree-tools">
       <input type="search" id="fc-tree-q" placeholder="Search name or path…" aria-label="Search case files" autocomplete="off">
       <select id="fc-tree-type" aria-label="Filter by file type"><option value="">All types</option></select>
@@ -103,9 +105,19 @@
       <button class="btn sm" type="button" id="fc-archive-btn" data-action="archive-add" disabled title="Put the checked items into a new ZIP archive called FileCraft-archive.zip, add it to Case files and save it to Downloads. Unchecked items are left out.">Add to archive</button>
     </div>
     <ul class="fc-list" id="fc-list" role="tree" aria-label="Case files tree"></ul>
-    <p class="fc-side-foot">Check boxes to pick items for Add to archive. Click one row, then Ctrl+click another row to check the range. Uncheck a row to leave it out. Temp case files are kept in this browser until you put them in a named database or delete them. Right-click an item to put it in a database. Saved copies stay in the library. Nothing is uploaded.</p>
+    <p class="fc-side-foot">A row badge shows where the item is: Temp (this browser) or a database with a copy. Check boxes for Add to archive; Ctrl+click checks a range, and an unchecked row is left out. Right-click to put an item in a database. Nothing is uploaded.</p>
   </aside>
   <section class="fc-main" id="fc-main" aria-label="File report">
+    <div class="fc-exp-empty" id="fc-exp-empty" hidden>
+      <h2>Explorer</h2>
+      <p>Your case files show on the left. Add a file or a folder to read its real type, facts, preview and copies.</p>
+      <p class="fc-exp-note">Everything you add is stored in <b>Temp</b> (this browser) — also when a database is in use. Right-click a row to put a copy in a named database.</p>
+      <div class="fc-empty-actions">
+        <button class="btn primary" type="button" data-action="open">Add file…</button>
+        <button class="btn ghost" type="button" data-action="folder">Add folder…</button>
+        <button class="btn ghost" type="button" data-action="sample">Try sample files</button>
+      </div>
+    </div>
     <div class="fc-verdict" id="fc-verdict" aria-live="polite"></div>
     <nav class="fc-tabs" role="tablist" aria-label="File views">
       <button class="fc-tab on" role="tab" data-action="tab" data-tab="overview" aria-selected="true">Overview</button>
@@ -165,6 +177,7 @@
         <button class="btn sm fc-lib-browser-only" type="button" data-action="lib-db-clear" title="Remove all sources and files from this database. The database stays. For the Temp store, this also removes Temp items from Case files.">Empty…</button>
       </div>
       <p class="fc-lib-db-hint" id="fc-lib-db-hint"></p>
+      <div class="fc-lib-dblist" id="fc-lib-db-list" aria-label="Databases in this browser and what each holds"></div>
       <p class="fc-lib-db-err" id="fc-lib-db-err" role="alert"></p>
     </section>
     <aside class="fc-lib-side">
@@ -468,17 +481,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=60"></script>
-<script src="./js/identify.js?v=60"></script>
-<script src="./js/hash.js?v=60"></script>
-<script src="./js/zip-legacy.js?v=60"></script>
-<script src="./js/zip.js?v=60"></script>
-<script src="./js/names-han.js?v=60"></script>
-<script src="./js/names.js?v=60"></script>
-<script src="./js/ai.js?v=60"></script>
-<script src="./js/tables.js?v=60"></script>
-<script src="./js/app.js?v=60"></script>
-<script src="./js/catalog-browser.js?v=60"></script>
-<script src="./js/catalog.js?v=60"></script>
+<script src="./js/types.js?v=61"></script>
+<script src="./js/identify.js?v=61"></script>
+<script src="./js/hash.js?v=61"></script>
+<script src="./js/zip-legacy.js?v=61"></script>
+<script src="./js/zip.js?v=61"></script>
+<script src="./js/names-han.js?v=61"></script>
+<script src="./js/names.js?v=61"></script>
+<script src="./js/ai.js?v=61"></script>
+<script src="./js/tables.js?v=61"></script>
+<script src="./js/app.js?v=61"></script>
+<script src="./js/catalog-browser.js?v=61"></script>
+<script src="./js/catalog.js?v=61"></script>
 </body>
 </html>
