@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 73;
+  const BUILD = 74;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1224,6 +1224,8 @@
     const tempDb = ((dbs && dbs.databases) || []).find((d) => d.temp) || null;
     const named = ((dbs && dbs.databases) || []).filter((d) => !d.temp);
     const cur = state.lib || {};
+    /* Release Temp when it is the database in use or the primary (Master DB): switch to a named database after emptying. */
+    const releaseNeeded = Boolean(tempDb && (cur.slug === tempDb.slug || cur.temp || tempDb.isDefault));
     const cfg = { title: 'Empty temp?', sub: 'Temp holds case files and folder sources kept in this browser that are not in a named database.', html: '', msg: '', buttons: [] };
     let target = null;
     const dbCounts = () => {
@@ -1257,6 +1259,16 @@
         parts.push('<p>Empty temp removes the temp items and the Temp folder sources from this browser. Files and folders on disk do not change. ' +
           (n && target ? 'To keep ' + (n === 1 ? 'a temp item' : 'the temp items') + ', put ' + (n === 1 ? 'it' : 'them') + ' in "' + esc(target.name) + '" first.' : '') + '</p>');
       }
+      if (releaseNeeded && (n || dc.any)) {
+        if (named.length) {
+          const prefer = named.find((d) => d.isDefault) || named.find((d) => (Number(d.sources) || 0) + (Number(d.files) || 0) > 0) || named[0];
+          parts.push('<p>Temp is the database in use. After emptying, FileCraft releases Temp: it uses <select id="fc-empty-temp-use" aria-label="Database to use after emptying">' +
+            named.map((d) => '<option value="' + esc(d.slug) + '"' + (d.slug === prefer.slug ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') +
+            '</select> and makes it the primary (Master DB). New folders then go there, not to Temp.</p>');
+        } else {
+          parts.push('<p>Temp is the database in use. After emptying, FileCraft releases Temp: it makes a database and uses it, so new folders do not go into Temp. Name: <input id="fc-empty-temp-new" type="text" maxlength="60" value="My files" aria-label="Name for the new database" autocomplete="off"></p>');
+        }
+      }
       cfg.html = parts.join('');
       const btns = [{ label: 'Cancel', act: closeDialog }];
       if (n && target) btns.push({ label: 'Put all in "' + target.name + '" first', act: () => putAll() });
@@ -1277,6 +1289,11 @@
       })();
     };
     const doEmpty = () => {
+      const useSel = $('fc-empty-temp-use');
+      const useSlug = useSel ? useSel.value : '';
+      const newInp = $('fc-empty-temp-new');
+      const newName = newInp ? newInp.value.trim() : '';
+      const release = releaseNeeded && Boolean(tempDb);
       closeDialog();
       (async () => {
         const temps = tempEntries();
@@ -1288,13 +1305,33 @@
         if (tempDb) {
           try { await cat.emptyDatabase(tempDb.slug, tempDb.name); dc.src = 0; dc.files = 0; dc.bytes = 0; } catch (e) { dbErr = (e && e.message) || String(e); /* temp items are already removed from the list */ }
         }
+        if (dbErr) { await refreshDbBar(); renderSidebar(); toast('Could not empty the Temp store: ' + dbErr); return; }
+        let released = '', relErr = '';
+        if (release) {
+          try {
+            if (useSlug) {
+              const out = await cat.switchDatabaseBySlug(useSlug, { makePrimary: true });
+              released = (out && out.name) || useSlug;
+            } else if (typeof cat.createDatabaseAndUse === 'function') {
+              const nm = newName || 'My files';
+              const made = await cat.createDatabaseAndUse(nm);
+              if (made && made.slug) await cat.switchDatabaseBySlug(made.slug, { makePrimary: true });
+              released = (made && made.name) || nm;
+            }
+            if (released && typeof cat.landContent === 'function') cat.landContent();
+          } catch (e) { relErr = (e && e.message) || String(e); }
+        }
         await refreshDbBar();
         renderSidebar();
-        if (dbErr) { toast('Could not empty the Temp store: ' + dbErr); return; }
         const bits = [];
         if (ids.length) bits.push(ids.length + ' item' + (ids.length === 1 ? '' : 's'));
         if (clearedSrc || clearedFiles) bits.push(clearedSrc + ' folder source' + (clearedSrc === 1 ? '' : 's') + ' (' + clearedFiles.toLocaleString('en-US') + ' file' + (clearedFiles === 1 ? '' : 's') + ')');
-        toast('Emptied temp' + (bits.length ? ': ' + bits.join(' and ') + ' removed.' : '.'));
+        let msg = 'Emptied temp' + (bits.length ? ': ' + bits.join(' and ') + ' removed.' : '.');
+        if (release && tempDb) {
+          if (released) msg += ' Temp is released: using "' + released + '" now.';
+          else msg += ' Could not release Temp' + (relErr ? ': ' + relErr : '.');
+        }
+        toast(msg);
         window.dispatchEvent(new CustomEvent('fc-library-changed'));
       })();
     };

@@ -1238,22 +1238,34 @@
   }
   async function clearData(dbSlug) {
     const { db } = await resolveDb(dbSlug);
-    for (const lib of db.libraries) {
-      const h = await handleForLib(db, lib);
-      if (!h) continue;
-      try {
-        const ok = await ensurePerm(h, 'readwrite');
-        if (!ok) continue;
-        const fh = await h.getFileHandle(lib.dbFile, { create: true });
-        const w = await fh.createWritable();
-        await w.write(JSON.stringify({ app: 'filecraft', format: 'filecraft-browser-db', version: 1, savedAt: new Date().toISOString(), browserTag: TAG, database: { slug: db.slug, name: db.name }, cleared: true }));
-        await w.close();
-      } catch (e) { /* keep browser clear */ }
-    }
+    const libs = (db.libraries || []).slice();
+    /* Clear the browser record first. A folder handle or a browser permission prompt must never keep the data. */
     db.libraries = []; db.files = []; db.folders = []; db.pulls = {};
     for (const key of Array.from(memoryFiles.keys())) if (key.indexOf(db.slug + ':') === 0) memoryFiles.delete(key);
     await deleteBytesPrefix(db.slug + ':');
     await putDb(db);
+    /* Best effort: mark the database file in a linked folder as cleared. Only write when access is already granted,
+       so no permission prompt opens during Empty temp, and never wait longer than 1.5 s for a folder. */
+    const mark = (async () => {
+      for (const lib of libs) {
+        if (!lib.dbFile) continue;
+        let h = null;
+        try { h = await handleForLib(db, lib); } catch (e) { h = null; }
+        if (!h) continue;
+        try {
+          if (typeof h.queryPermission === 'function') {
+            let s = 'prompt';
+            try { s = await h.queryPermission({ mode: 'readwrite' }); } catch (e) { s = 'prompt'; }
+            if (s !== 'granted') continue;
+          }
+          const fh = await h.getFileHandle(lib.dbFile, { create: true });
+          const w = await fh.createWritable();
+          await w.write(JSON.stringify({ app: 'filecraft', format: 'filecraft-browser-db', version: 1, savedAt: new Date().toISOString(), browserTag: TAG, database: { slug: db.slug, name: db.name }, cleared: true }));
+          await w.close();
+        } catch (e) { /* keep browser clear */ }
+      }
+    })();
+    await Promise.race([mark, new Promise((res) => setTimeout(res, 1500))]);
     return { ok: true, cleared: true };
   }
   async function setDefault(slug) {

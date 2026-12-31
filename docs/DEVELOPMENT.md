@@ -849,6 +849,19 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 74 makes **Empty temp** release Temp. Before, Empty temp cleared the data but Temp stayed the database in use and the primary (Master DB), and Temp cannot be removed, so new folders kept going into Temp; the only way out was to make a new database and use it.
+- **Empty temp releases Temp.** In the Empty temp dialog, when Temp is the database in use or the primary (Master DB),
+  the dialog says what happens next: FileCraft uses a named database and makes it the primary (Master DB). If named
+  databases exist, a pick list shows which one (it prefers the primary, then a database with files); if none exists,
+  a name box (default `My files`) makes a new database and uses it. After Empty temp, the toast names the database in
+  use (`Emptied temp: … Temp is released: using "Home Test" now.`), Temp shows no `in use` or `primary` tag, and the
+  bar shows the named database. Temp stays in the Database list as the empty `temp` store.
+- **Empty temp cannot be held up by folder handles.** `clearData` now clears the browser Temp record and its stored
+  bytes first. It then marks the database file in a linked folder as cleared only when access is already granted (no
+  permission prompt, bounded to 1.5 s), so a folder handle or a pending permission prompt can no longer keep the
+  Temp data in place.
+- Build 73 album check stays the same. 682 extensions are listed and 610 are supported. Tests: 109 pass.
+
 Build 73 adds an **album check** for audio files and folders: tags and name guesses, formatted release names, and an online lookup to double-check album names and information.
 - **Album check for an audio file (Overview tab).** A new **Album check** card reads the audio tags in the file
   (ID3v2.2/2.3/2.4 and ID3v1, FLAC and Ogg Vorbis comments, MP4/M4A, WAV/AIFF INFO), guesses artist, album, title,
