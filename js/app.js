@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 69;
+  const BUILD = 70;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1156,29 +1156,48 @@
     const cat = window.FileCraftCatalog;
     if (!cat || (typeof cat.tempDelete !== 'function' && typeof cat.tempClear !== 'function')) { toast('Temp storage is not available in this browser.'); return; }
     let dbs = null;
-    try { dbs = await cat.listDatabases(); } catch (e) { dbs = null; }
+    try { dbs = await cat.listDatabases({ fresh: true }); } catch (e) { try { dbs = await cat.listDatabases(); } catch (e2) { dbs = null; } }
     const tempName = tempDbLabel();
     const tempDb = ((dbs && dbs.databases) || []).find((d) => d.temp) || null;
     const named = ((dbs && dbs.databases) || []).filter((d) => !d.temp);
     const cur = state.lib || {};
-    const cfg = { title: 'Empty temp?', sub: 'Temp items are case files kept in this browser that are not in a named database.', html: '', msg: '', buttons: [] };
+    const cfg = { title: 'Empty temp?', sub: 'Temp holds case files and folder sources kept in this browser that are not in a named database.', html: '', msg: '', buttons: [] };
     let target = null;
+    const dbCounts = () => {
+      const src = tempDb ? (Number(tempDb.sources) || 0) : 0;
+      const files = tempDb ? (Number(tempDb.files) || 0) : 0;
+      const bytes = tempDb ? (Number(tempDb.bytes) || 0) : 0;
+      return { src: src, files: files, bytes: bytes, any: src > 0 || files > 0 || bytes > 0 };
+    };
+    const refreshTempDb = async () => {
+      try {
+        const fresh = await cat.listDatabases({ fresh: true });
+        const t = ((fresh && fresh.databases) || []).find((d) => d.temp);
+        if (t) { tempDb.sources = t.sources; tempDb.files = t.files; tempDb.bytes = t.bytes; }
+      } catch (e) { /* keep the known counts */ }
+    };
     const fill = () => {
       const temps = tempEntries();
       const n = temps.length;
+      const dc = dbCounts();
       target = named.find((d) => d.slug === cur.slug) || named[0] || null;
       const parts = [];
-      if (!n) {
-        parts.push('<p>There are no temp items left. All case files are in a database.</p>');
+      if (!n && !dc.any) {
+        parts.push('<p>There is nothing to empty in Temp. All case files and folder sources are in a named database.</p>');
       } else {
-        parts.push('<p><b>' + n + ' temp item' + (n === 1 ? '' : 's') + '</b> ' + (n === 1 ? 'is' : 'are') + ' kept in this browser only (' + esc(tempName) + ') and ' + (n === 1 ? 'is' : 'are') + ' not in a named database.</p>');
-        parts.push('<p>Empty temp removes ' + (n === 1 ? 'it' : 'them') + ' from Case files and from this browser. ' +
-          (target ? 'To keep ' + (n === 1 ? 'it' : 'them') + ', put ' + (n === 1 ? 'it' : 'them') + ' in "' + esc(target.name) + '" first.' : 'Make a database first to keep ' + (n === 1 ? 'it' : 'them') + '.') + '</p>');
+        if (n) {
+          parts.push('<p><b>' + n + ' temp item' + (n === 1 ? '' : 's') + '</b> ' + (n === 1 ? 'is' : 'are') + ' kept in this browser only (' + esc(tempName) + ') and ' + (n === 1 ? 'is' : 'are') + ' not in a named database.</p>');
+        }
+        if (dc.any) {
+          parts.push('<p>The Temp store also holds <b>' + dc.src.toLocaleString('en-US') + ' folder source' + (dc.src === 1 ? '' : 's') + '</b> (' + dc.files.toLocaleString('en-US') + ' file' + (dc.files === 1 ? '' : 's') + ', ' + Hash.size(dc.bytes) + ').</p>');
+        }
+        parts.push('<p>Empty temp removes the temp items and the Temp folder sources from this browser. Files and folders on disk do not change. ' +
+          (n && target ? 'To keep ' + (n === 1 ? 'a temp item' : 'the temp items') + ', put ' + (n === 1 ? 'it' : 'them') + ' in "' + esc(target.name) + '" first.' : '') + '</p>');
       }
       cfg.html = parts.join('');
       const btns = [{ label: 'Cancel', act: closeDialog }];
       if (n && target) btns.push({ label: 'Put all in "' + target.name + '" first', act: () => putAll() });
-      if (n) btns.push({ label: 'Empty temp', danger: true, primary: true, act: () => doEmpty() });
+      if (n || dc.any) btns.push({ label: 'Empty temp', danger: true, primary: true, act: () => doEmpty() });
       cfg.buttons = btns;
       openDialog(cfg);
     };
@@ -1199,13 +1218,21 @@
       (async () => {
         const temps = tempEntries();
         const ids = temps.map((e) => e.id);
+        const dc = dbCounts();
+        const clearedSrc = dc.src, clearedFiles = dc.files;
         for (const id of ids) removeEntry(id);
+        let dbErr = '';
         if (tempDb) {
-          try { await cat.emptyDatabase(tempDb.slug, tempDb.name); } catch (e) { /* temp items are already removed from the list */ }
+          try { await cat.emptyDatabase(tempDb.slug, tempDb.name); dc.src = 0; dc.files = 0; dc.bytes = 0; } catch (e) { dbErr = (e && e.message) || String(e); /* temp items are already removed from the list */ }
         }
         await refreshDbBar();
         renderSidebar();
-        toast('Emptied temp: ' + ids.length + ' item' + (ids.length === 1 ? '' : 's') + ' removed.');
+        if (dbErr) { toast('Could not empty the Temp store: ' + dbErr); return; }
+        const bits = [];
+        if (ids.length) bits.push(ids.length + ' item' + (ids.length === 1 ? '' : 's'));
+        if (clearedSrc || clearedFiles) bits.push(clearedSrc + ' folder source' + (clearedSrc === 1 ? '' : 's') + ' (' + clearedFiles.toLocaleString('en-US') + ' file' + (clearedFiles === 1 ? '' : 's') + ')');
+        toast('Emptied temp' + (bits.length ? ': ' + bits.join(' and ') + ' removed.' : '.'));
+        window.dispatchEvent(new CustomEvent('fc-library-changed'));
       })();
     };
     fill();

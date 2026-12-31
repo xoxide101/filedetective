@@ -849,6 +849,17 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 70 fixes Empty… for the Temp store when Temp holds folder sources.
+- **Empty temp clears folder sources too.** When Temp was the database in use and folders were added to it in the File
+  library, Empty… opened the Empty temp dialog, but the dialog counted only temp case items. With no temp case items
+  in Case files it said there was nothing to empty and showed no Empty button, so the Temp folder sources stayed.
+  The dialog now also reads the Temp database counts from a fresh database list (sources, files, size), lists them,
+  and shows Empty temp when Temp holds case items or folder sources. Empty temp removes the temp case items and
+  empties the Temp database: the folder sources and their files go from this browser only, and files and folders
+  on disk do not change. When emptying fails, the toast shows the error. (`openEmptyTempDialog` in `js/app.js`.)
+- Build 69 Shorter names option and the (FCCor) mark stay the same. 682 extensions are listed and 610 are
+  supported. Tests: 102 pass.
+
 Build 69 adds a Shorter names option, and every name FileCraft changes ends with (FCCor) before the extension.
 - **Shorter names option, off by default.** Clean names in Case files and in the File library dialog now has a
   **Shorter names** tick box. Off: a clean long name stays full, and a changed long name is cut only where it
