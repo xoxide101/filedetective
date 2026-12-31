@@ -849,6 +849,27 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 76 adds **English meanings** to the album check, so a non-English album or track name can be looked up and used for the record formats.
+- **English meaning button.** On the Overview tab of an audio file (Album check card) and on each row of the **Album names…**
+  dialog, a new **English meaning** button asks the FileCraft name translator for the English meaning of the original
+  album, artist and title (or folder name). It uses the browser built-in translator, or the free web translator (Google
+  Translate, then MyMemory). Only the name text is sent.
+- **English added in brackets.** The English meaning is added to the original name in brackets: `大遅刻 (Great moment)`,
+  `好弼 (Very good)`, `衝動買い (impulse buy)`. The Album name and Track name rows show both names and have Copy buttons,
+  for example `大遅刻 (Great moment) - 好弼 (Very good) - (ABCD-1234) - (2020)` and `03 - 大遅刻 (Great moment) - 好弼
+  (Very good) - (ABCD-1234) (2020) - 衝動買い (impulse buy) (Extended Mix)`. An **English meaning** row lists the English
+  words used (Album / Artist / Title).
+- **Lookup uses the English words.** **Look up album**, **Look up** and **Look up all** get the English meaning first when
+  the album, artist or title is not English, then search MusicBrainz (then the iTunes Search API) with the English words
+  and compare the result against them. In the Overview card the Search box changes to the English words and you can edit
+  it; text typed in the Search box is used as typed. If the translator does not answer, the lookup runs with the original
+  name.
+- **Notes.** The meaning comes from a machine translator, so a person's name can get a literal meaning (for example
+  `好弼` → `Very good`); edit the Search box to use the right name. Kanji-only names are detected as Chinese by the name
+  translator. `js/albums.js` adds `bilingual` and `withEnglish`; `formatAlbumName` and `formatTrackName` take `albumEn`,
+  `artistEn`, `albumArtistEn` and `titleEn`. `test/albums.test.js` has 12 tests. 682 extensions are listed and 610 are
+  supported. Tests: 115 pass.
+
 Build 75 adds record-style **album and track name formats** and the fields they need (label, record number, version mix).
 - **Album (record) name:** `Label - Album - Artist - (Record Number) - (Year)`. Missing parts are left out, for
   example `Sacra Music - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)` or `Albums - Sangatsu no Phantasia - (2020)`.

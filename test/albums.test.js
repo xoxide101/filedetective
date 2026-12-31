@@ -240,3 +240,25 @@ test('a plain folder name does not override the album from the track file name',
   assert.equal(h.sources.album, 'file name');
   assert.equal(Albums.formatTrackName(h), '01 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)');
 });
+
+test('English meaning is added in brackets and used in place of the original for lookup', () => {
+  assert.equal(Albums.bilingual('大遅刻', 'Great lateness'), '大遅刻 (Great lateness)');
+  assert.equal(Albums.bilingual('Blue boat', 'Blue boat'), 'Blue boat');
+  assert.equal(Albums.bilingual('大遅刻', ''), '大遅刻');
+  assert.equal(Albums.bilingual('', 'Great lateness'), 'Great lateness');
+  const en = { album: 'Great lateness', artist: 'Kohitsuji', title: 'Impulse buy' };
+  const h = { album: '大遅刻', artist: '好弼', albumArtist: '好弼', title: '衝動買い', track: '3', catno: 'ABCD-1234', year: '2020' };
+  const w = Albums.withEnglish(h, en);
+  assert.equal(w.album, 'Great lateness'); assert.equal(w.artist, 'Kohitsuji'); assert.equal(w.title, 'Impulse buy');
+  assert.equal(Albums.withEnglish({ album: 'A' }, null).album, 'A');
+  assert.equal(
+    Albums.formatAlbumName({ label: 'Sacra Music', album: h.album, albumEn: en.album, artist: h.albumArtist, artistEn: en.artist, catno: 'ABCD-1234', year: '2020' }),
+    'Sacra Music - 大遅刻 (Great lateness) - 好弼 (Kohitsuji) - (ABCD-1234) - (2020)'
+  );
+  assert.equal(
+    Albums.formatTrackName({ track: '3', album: h.album, albumEn: en.album, albumArtist: h.albumArtist, artistEn: en.artist, catno: 'ABCD-1234', year: '2020', title: h.title, titleEn: en.title, version: 'Extended Mix' }),
+    '03 - 大遅刻 (Great lateness) - 好弼 (Kohitsuji) - (ABCD-1234) (2020) - 衝動買い (Impulse buy) (Extended Mix)'
+  );
+  const ok = Albums.compare(w, { artist: 'Kohitsuji', title: 'Great lateness', year: '2020' });
+  assert.equal(ok.label, 'Matches');
+});

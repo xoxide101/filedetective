@@ -434,6 +434,23 @@
   function cleanName(s) { return collapse(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim(); }
   function year4(v) { const m = collapse(v || '').match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
   function cleanCatNo(v) { return cleanName(v).replace(/^\((.*)\)$/, '$1'); }
+  /* Original name with the English meaning added in brackets: "大遅刻 (Great lateness)". */
+  function bilingual(orig, en) {
+    const a = collapse(orig || ''), b = collapse(en || '');
+    if (!a) return b;
+    if (!b || normKey(a) === normKey(b)) return a;
+    return a + ' (' + b + ')';
+  }
+  /* Local hints with the English meaning in place of non-English album, artist and title text (for lookup and compare). */
+  function withEnglish(hints, en) {
+    const src = hints || {}, h = Object.assign({}, src), e = en || {};
+    if (e.artist) h.artist = e.artist;
+    if (e.albumArtist) h.albumArtist = e.albumArtist;
+    else if (e.artist && h.albumArtist && normKey(h.albumArtist) === normKey(src.artist)) h.albumArtist = e.artist;
+    if (e.album) h.album = e.album;
+    if (e.title) h.title = e.title;
+    return h;
+  }
   function formatRelease(r) {
     const x = r || {};
     const artist = collapse(x.artist || ''), album = collapse(x.album || x.title || '');
@@ -448,7 +465,7 @@
   /* Album (record) name: Label - Album - Artist - (Record Number) - (Year). Missing parts are left out. */
   function formatAlbumName(r) {
     const x = r || {};
-    const label = cleanName(x.label || ''), album = cleanName(x.album || x.title || ''), artist = cleanName(x.artist || '');
+    const label = cleanName(x.label || ''), album = cleanName(bilingual(x.album || x.title || '', x.albumEn || '')), artist = cleanName(bilingual(x.artist || '', x.artistEn || ''));
     const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
     const parts = [];
     if (label) parts.push(label);
@@ -464,12 +481,12 @@
     const x = r || {}, o = opts || {};
     const total = Number(x.tracks || o.tracks || 0);
     const num = trackPad(x.track, total);
-    const album = cleanName(x.album || ''), artist = cleanName(x.albumArtist || x.artist || '');
+    const album = cleanName(bilingual(x.album || '', x.albumEn || '')), artist = cleanName(bilingual(x.albumArtist || x.artist || '', x.albumArtistEn || x.artistEn || ''));
     const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
     const tv = collapse(x.title || '');
     let main = tv, ver = collapse(x.version || '');
     if (tv) { const sv = splitVersion(tv); if (sv.version) { main = sv.name; ver = sv.version; } }
-    const titlePart = cleanName(main) + (ver ? ' (' + cleanName(ver) + ')' : '');
+    const titlePart = cleanName(bilingual(main, x.titleEn || '')) + (ver ? ' (' + cleanName(ver) + ')' : '');
     const block = [catno ? '(' + catno + ')' : '', year ? '(' + year + ')' : ''].filter(Boolean).join(' ');
     const parts = [];
     if (num) parts.push(num);
@@ -617,7 +634,7 @@
 
   const api = {
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
-    compare, sameText, normKey, musicbrainzQuery, lookup,
+    bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftAlbums = api;

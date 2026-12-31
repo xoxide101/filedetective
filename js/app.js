@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 75;
+  const BUILD = 76;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1897,12 +1897,42 @@
     if (dash.length === 2 && dash[0].trim() && dash[1].trim()) return { artist: dash[0].trim(), album: dash[1].trim() };
     return { text: t };
   }
-  function albumCandidateHTML(A, hints, c, best) {
-    const cmp = A.compare(hints, c);
-    const g = hints || {};
+  /* English meaning of the original album, artist and title with the FileCraft name translator. */
+  function albumTranslatable(h) {
+    const N = window.FileCraftNames;
+    if (!N || typeof N.langOf !== 'function' || typeof N.translateText !== 'function') return false;
+    const x = h || {};
+    return [x.album, x.artist, x.albumArtist, x.title].some((v) => v && N.langOf(v));
+  }
+  async function albumEnglishFor(h) {
+    const N = window.FileCraftNames;
+    if (!N || typeof N.translateText !== 'function') throw new Error('Name tools are not loaded. Reload the page and try again.');
+    const x = h || {}, en = {};
+    let firstErr = '';
+    const items = [['album', x.album], ['artist', x.artist], ['albumArtist', x.albumArtist && x.albumArtist !== x.artist ? x.albumArtist : ''], ['title', x.title]];
+    for (const kv of items) {
+      const v = String(kv[1] == null ? '' : kv[1]).replace(/\s+/g, ' ').trim();
+      if (!v) continue;
+      if (typeof N.langOf === 'function' && !N.langOf(v)) continue;
+      try {
+        const out = String((await N.translateText(v)) || '').replace(/\s+/g, ' ').trim();
+        if (out && out.toLowerCase() !== v.toLowerCase()) en[kv[0]] = out;
+      } catch (e) { if (!firstErr) firstErr = (e && e.message) || String(e); }
+    }
+    if (!Object.keys(en).length && firstErr) throw new Error(firstErr);
+    return en;
+  }
+  function albumEnglishText(en) {
+    const e = en || {};
+    return [['Album', e.album], ['Artist', e.albumArtist || e.artist], ['Title', e.title]].filter((p) => p[1]).map((p) => p[0] + ': ' + p[1]).join(' · ');
+  }
+  function albumCandidateHTML(A, hints, c, best, en) {
+    const eh = A.withEnglish(hints, en);
+    const cmp = A.compare(eh, c);
+    const g = eh;
     const albumName = A.formatAlbumName({ label: c.label, album: c.title, artist: c.artist, catno: c.catno, year: c.year });
-    const hasTrack = Boolean(g.track || g.title);
-    const trackName = hasTrack ? A.formatTrackName({ track: g.track, tracks: c.tracks, album: c.title, albumArtist: c.artist, catno: c.catno, year: c.year, title: g.title, version: g.version }) : '';
+    const hasTrack = Boolean((hints && (hints.track || hints.title)));
+    const trackName = hasTrack ? A.formatTrackName({ track: hints.track, tracks: c.tracks, album: c.title, albumArtist: c.artist, catno: c.catno, year: c.year, title: hints.title, titleEn: en && en.title, version: hints.version }) : '';
     const pillCls = cmp.state === 'match' ? 'ok' : (cmp.state === 'differ' ? 'bad' : 'dim');
     const pillTxt = (best && cmp.state === 'match' && cmp.label === 'Matches') ? 'Best match' : cmp.label;
     const meta = [];
@@ -1930,13 +1960,15 @@
     const res = st.res;
     if (!res) return '';
     if (!res.candidates || !res.candidates.length) return '<p class="fc-dim">' + esc(res.note || 'No album was found. Try a different search text.') + '</p>';
+    const en = st.en || null;
+    const eh = A.withEnglish(hints, en);
     const list = res.candidates.slice().sort((a, b) => {
-      const sa = A.compare(hints, a).state === 'match' ? 1 : 0, sb = A.compare(hints, b).state === 'match' ? 1 : 0;
+      const sa = A.compare(eh, a).state === 'match' ? 1 : 0, sb = A.compare(eh, b).state === 'match' ? 1 : 0;
       return sb - sa || (b.score || 0) - (a.score || 0);
     });
     let out = '<p class="fc-dim">' + list.length + ' result' + (list.length === 1 ? '' : 's') + ' from ' + esc(res.source) + ' for <b>' + esc(st.query || res.query || '') + '</b>. Check against this file:</p>';
     if (res.note) out += '<p class="fc-album-note">' + esc(res.note) + '</p>';
-    list.forEach((c, i) => { out += albumCandidateHTML(A, hints, c, i === 0); });
+    list.forEach((c, i) => { out += albumCandidateHTML(A, hints, c, i === 0, en); });
     return out;
   }
   function albumCardHTML(entry) {
@@ -1944,7 +1976,9 @@
     if (!A || v.kind !== 'audio') return '';
     const tags = albumTagsOf(entry), hints = albumLocalHints(entry);
     const st = state.albums[entry.id] || null;
-    const qDefault = st && st.query ? st.query : albumQueryText(hints);
+    const en = (st && st.en) || null;
+    const eh = A.withEnglish(hints, en);
+    const qDefault = st && st.query ? st.query : albumQueryText(eh);
     const tagKeys = [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumArtist', 'Album artist'], ['year', 'Year'], ['track', 'Track'], ['disc', 'Disc'], ['label', 'Label'], ['catno', 'Record number'], ['copyright', 'Copyright'], ['genre', 'Genre']];
     let out = '<section class="fc-card fc-album" id="fc-album-card"><h3>Album check</h3><dl class="fc-facts">';
     let anyTag = false;
@@ -1958,15 +1992,21 @@
     if (hints.title) out += dlRow('Title used', esc(hints.title) + (hints.version ? ' <span class="fc-dim">· ' + esc(hints.version) + '</span>' : '') + src('title'));
     if (hints.year) out += dlRow('Year used', esc(hints.year) + src('year'));
     if (hints.track) out += dlRow('Track', esc(hints.track) + (hints.disc ? ' <span class="fc-dim">· disc ' + esc(hints.disc) + '</span>' : ''));
+    const enText = albumEnglishText(en);
+    if (enText) out += dlRow('English meaning', esc(enText) + ' <span class="fc-dim">— added in brackets to the names below</span>');
     const albumArtist = hints.albumArtist || hints.artist;
-    const albumName = A.formatAlbumName({ label: hints.label, album: hints.album, artist: albumArtist, catno: hints.catno, year: hints.year });
+    const artistEn = en && (en.albumArtist || en.artist);
+    const albumName = A.formatAlbumName({ label: hints.label, album: hints.album, albumEn: en && en.album, artist: albumArtist, artistEn: artistEn, catno: hints.catno, year: hints.year });
     if (albumName) out += dlRow('Album name', '<strong>' + esc(albumName) + '</strong>' + copyBtn(albumName));
-    const trackName = A.formatTrackName({ track: hints.track, album: hints.album, albumArtist: albumArtist, catno: hints.catno, year: hints.year, title: hints.title, version: hints.version });
+    const trackName = A.formatTrackName({ track: hints.track, album: hints.album, albumEn: en && en.album, albumArtist: albumArtist, artistEn: artistEn, catno: hints.catno, year: hints.year, title: hints.title, titleEn: en && en.title, version: hints.version });
     if (trackName) out += dlRow('Track name', '<strong>' + esc(trackName) + '</strong>' + copyBtn(trackName));
     out += '</dl>';
-    out += '<p class="fc-note">Only the search text goes to the album database (MusicBrainz, then the iTunes Search API). The file itself is not uploaded.</p>';
+    out += '<p class="fc-note">Only the search text goes to the album database (MusicBrainz, then the iTunes Search API). The file itself is not uploaded. The English meaning uses the name translator; only the name text is sent.</p>';
+    const canEn = albumTranslatable(hints);
+    const enBusy = !!(st && st.enBusy);
     out += '<div class="fc-album-bar"><label for="fc-album-q">Search</label><input type="text" id="fc-album-q" value="' + esc(qDefault) + '" placeholder="Artist and album" autocomplete="off">' +
-      '<button class="btn sm primary" type="button" data-action="album-lookup" data-id="' + entry.id + '"' + (st && st.busy ? ' disabled' : '') + '>' + (st && st.busy ? 'Looking up…' : 'Look up album') + '</button></div>';
+      '<button class="btn sm primary" type="button" data-action="album-lookup" data-id="' + entry.id + '"' + ((st && st.busy) || enBusy ? ' disabled' : '') + '>' + (st && st.busy ? 'Looking up…' : 'Look up album') + '</button>' +
+      '<button class="btn sm" type="button" data-action="album-english" data-id="' + entry.id + '"' + ((st && st.busy) || enBusy || !canEn ? ' disabled' : '') + ' title="' + (canEn ? 'Look up the English meaning of the album, artist and title with the name translator, and add it in brackets to the original name. Only the name text is sent.' : 'The album, artist and title are already in English letters.') + '">' + (enBusy ? 'Getting English…' : (en ? 'English meaning ✓' : 'English meaning')) + '</button></div>';
     out += '<div id="fc-album-results" class="fc-album-results">' + albumResultsHTML(A, hints, st) + '</div>';
     out += '</section>';
     return out;
@@ -1980,25 +2020,62 @@
     const btn = document.querySelector('[data-action="album-lookup"][data-id="' + entry.id + '"]');
     if (btn) { btn.disabled = !!(st && st.busy); btn.textContent = st && st.busy ? 'Looking up…' : 'Look up album'; }
   }
+  function refreshAlbumCard(entry) {
+    if (!entry || state.active !== entry.id || entry.type === 'folder' || state.tab !== 'overview') return;
+    const card = $('fc-album-card');
+    if (card) card.outerHTML = albumCardHTML(entry);
+  }
+  async function runAlbumEnglish(entry) {
+    const A = window.FileCraftAlbums;
+    if (!A || !entry) return;
+    const hints = albumLocalHints(entry);
+    if (!albumTranslatable(hints)) { toast('The album, artist and title are already in English letters.'); return; }
+    const st0 = state.albums[entry.id] || {};
+    if (st0.busy || st0.enBusy) return;
+    state.albums[entry.id] = Object.assign({}, st0, { busy: false, enBusy: true, error: '' });
+    refreshAlbumCard(entry);
+    let en = null, err = '';
+    try { const e = await albumEnglishFor(hints); if (Object.keys(e).length) en = e; } catch (e) { err = (e && e.message) || String(e); }
+    const st1 = state.albums[entry.id] || {};
+    const next = Object.assign({}, st1, { busy: false, enBusy: false, en: en || st1.en || null });
+    if (next.en) next.query = albumQueryText(A.withEnglish(hints, next.en));
+    state.albums[entry.id] = next;
+    refreshAlbumCard(entry);
+    if (err) toast('Could not get the English meaning: ' + err);
+    else if (next.en) toast('English meaning added in brackets to the name.');
+    else toast('The translator gave no English meaning for this name.');
+  }
   async function runAlbumLookup(entry, text) {
     const A = window.FileCraftAlbums;
     if (!A || !entry) return;
     const hints = albumLocalHints(entry);
-    const typed = String(text == null ? '' : text).trim();
-    const q = albumQueryForText(hints, typed);
+    const prev = state.albums[entry.id] || {};
+    if (prev.busy || prev.enBusy) return;
+    const typedRaw = String(text == null ? '' : text).trim();
+    const originalText = albumQueryText(hints);
+    let en = prev.en || null;
+    let typed = typedRaw;
+    if (!en && albumTranslatable(hints)) {
+      state.albums[entry.id] = Object.assign({}, prev, { busy: true, enBusy: false, error: '' });
+      refreshAlbumCard(entry);
+      try { const e = await albumEnglishFor(hints); if (Object.keys(e).length) en = e; } catch (e2) { /* look up with the original name */ }
+      if (en && (!typedRaw || typedRaw === originalText)) typed = '';
+    }
+    const eh = en ? A.withEnglish(hints, en) : hints;
+    const q = albumQueryForText(eh, typed);
     if (!q.artist && !q.album && !q.title && typed) q.text = typed;
-    if (!q.artist && !q.album && !q.title && !q.text) { toast('No artist or album text to look up. Type a search above.'); return; }
-    const query = typed || albumQueryText(hints);
-    state.albums[entry.id] = { busy: true, query: query, res: (state.albums[entry.id] || {}).res || null, error: '' };
-    refreshAlbumResult(entry);
+    if (!q.artist && !q.album && !q.title && !q.text) { state.albums[entry.id] = Object.assign({}, state.albums[entry.id] || prev, { busy: false, enBusy: false }); refreshAlbumCard(entry); toast('No artist or album text to look up. Type a search above.'); return; }
+    const query = typed || albumQueryText(eh);
+    state.albums[entry.id] = Object.assign({}, state.albums[entry.id] || prev, { busy: true, enBusy: false, query: query, res: (state.albums[entry.id] || prev).res || null, error: '', en: en });
+    refreshAlbumCard(entry);
     try {
       const res = await A.lookup(q);
-      state.albums[entry.id] = { busy: false, query: query, res: res, error: '' };
+      state.albums[entry.id] = { busy: false, enBusy: false, query: query, res: res, error: '', en: en };
       toast(res.source ? 'Album check: ' + res.candidates.length + ' result' + (res.candidates.length === 1 ? '' : 's') + ' from ' + res.source + '.' : 'Album check: ' + (res.note || 'no album was found.'));
     } catch (e) {
-      state.albums[entry.id] = { busy: false, query: query, res: null, error: (e && e.message) || String(e) };
+      state.albums[entry.id] = { busy: false, enBusy: false, query: query, res: null, error: (e && e.message) || String(e), en: en };
     }
-    refreshAlbumResult(entry);
+    refreshAlbumCard(entry);
   }
   /* Album names dialog for a Case files folder: guesses each subfolder and audio file and looks them up. */
   function albumFolderHTML() {
@@ -2007,25 +2084,33 @@
     let out = '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
+      const en = it.en || null;
       const gArtist = g.albumArtist || g.artist;
-      const albumName = A.formatAlbumName({ label: g.label, album: g.album, artist: gArtist, catno: g.catno, year: g.year });
-      const trackName = it.kind === 'file' ? A.formatTrackName({ track: g.track, album: g.album, albumArtist: gArtist, catno: g.catno, year: g.year, title: g.title, version: g.version }) : '';
+      const gArtistEn = en && (en.albumArtist || en.artist);
+      const albumName = A.formatAlbumName({ label: g.label, album: g.album, albumEn: en && en.album, artist: gArtist, artistEn: gArtistEn, catno: g.catno, year: g.year });
+      const trackName = it.kind === 'file' ? A.formatTrackName({ track: g.track, album: g.album, albumEn: en && en.album, albumArtist: gArtist, artistEn: gArtistEn, catno: g.catno, year: g.year, title: g.title, titleEn: en && en.title, version: g.version }) : '';
       const chip = it.kind === 'folder' ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
       const extra = it.kind === 'file' ? [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ') : '';
       out += '<div class="fc-album-item"><div class="fc-album-item-head"><span class="fc-chip sm" style="--k:' + (it.kind === 'folder' ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + '</div>';
-      out += '<div class="fc-album-item-guess">' + (albumName ? 'Album name: <strong>' + esc(albumName) + '</strong>' : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
-        (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' : '') + '</div>';
-      out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button></div>';
+      out += '<div class="fc-album-item-guess">' + (albumName ? 'Album name: <strong>' + esc(albumName) + '</strong>' + copyBtn(albumName) : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
+        (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' + copyBtn(trackName) : '') + '</div>';
+      const enText = albumEnglishText(en);
+      if (enText) out += '<div class="fc-album-en"><span class="fc-dim">English meaning:</span> ' + esc(enText) + ' <span class="fc-dim">— added in brackets to the name</span></div>';
+      const canEn = albumTranslatable(g);
+      out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button>' +
+        ' <button class="btn sm" type="button" data-action="album-folder-en" data-index="' + i + '"' + (it.busy || it.enBusy || !canEn ? ' disabled' : '') + ' title="' + (canEn ? 'Look up the English meaning with the name translator and add it in brackets to the original name. Only the name text is sent.' : 'The name is already in English letters.') + '">' + (it.enBusy ? 'Getting English…' : (enText ? 'English meaning ✓' : 'English meaning')) + '</button></div>';
+      if (it.enErr) out += '<div class="fc-album-err">' + esc(it.enErr) + '</div>';
       if (it.error) out += '<div class="fc-album-err">' + esc(it.error) + '</div>';
       if (it.res) {
         if (!it.res.candidates.length) out += '<div class="fc-album-res"><p class="fc-dim">' + esc(it.res.note || 'No album was found.') + '</p></div>';
         else {
+          const eh = A.withEnglish(g, it.en);
           const list = it.res.candidates.slice().sort((a, b) => {
-            const sa = A.compare(g, a).state === 'match' ? 1 : 0, sb = A.compare(g, b).state === 'match' ? 1 : 0;
+            const sa = A.compare(eh, a).state === 'match' ? 1 : 0, sb = A.compare(eh, b).state === 'match' ? 1 : 0;
             return sb - sa || (b.score || 0) - (a.score || 0);
           }).slice(0, 3);
           out += '<div class="fc-album-res"><div class="fc-dim">From ' + esc(it.res.source) + ' — top ' + list.length + ' of ' + it.res.candidates.length + ' result' + (it.res.candidates.length === 1 ? '' : 's') + ':</div>' + (it.res.note ? '<div class="fc-album-note">' + esc(it.res.note) + '</div>' : '');
-          list.forEach((c) => { out += albumCandidateHTML(A, g, c, false); });
+          list.forEach((c) => { out += albumCandidateHTML(A, g, c, false, it.en); });
           out += '</div>';
         }
       }
@@ -2039,17 +2124,38 @@
     const body = $('fc-dialog-body');
     if (body) body.innerHTML = albumFolderHTML();
   }
+  async function runAlbumFolderEnglish(i) {
+    const A = window.FileCraftAlbums, ctx = state.albumFolder;
+    if (!A || !ctx) return;
+    const it = ctx.items[i]; if (!it || it.busy || it.enBusy) return;
+    const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
+    it.guess = g;
+    if (!albumTranslatable(g)) { it.enErr = 'The name is already in English letters.'; syncAlbumFolderDialog(); return; }
+    it.enBusy = true; it.enErr = '';
+    syncAlbumFolderDialog();
+    try {
+      const e = await albumEnglishFor(g);
+      if (Object.keys(e).length) it.en = e;
+      else it.enErr = 'The translator gave no English meaning for this name.';
+    } catch (e) { it.enErr = 'Could not get the English meaning: ' + ((e && e.message) || String(e)); }
+    it.enBusy = false;
+    syncAlbumFolderDialog();
+  }
   async function runAlbumFolderLookup(i) {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
     if (!A || !ctx) return;
-    const it = ctx.items[i]; if (!it || it.busy) return;
+    const it = ctx.items[i]; if (!it || it.busy || it.enBusy) return;
     const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
     it.guess = g;
-    const q = albumQueryFor(g);
-    if (!q.artist && !q.album && !q.title && g.title) q.text = g.title;
-    if (!q.artist && !q.album && !q.title && !q.text) { it.error = 'Not enough text in this name to look up an album. Rename it to Artist - Album, or add tags to the audio file.'; syncAlbumFolderDialog(); return; }
-    it.busy = true; it.error = '';
+    it.busy = true; it.error = ''; it.enErr = '';
     syncAlbumFolderDialog();
+    if (!it.en && albumTranslatable(g)) {
+      try { const e = await albumEnglishFor(g); if (Object.keys(e).length) it.en = e; } catch (e2) { /* look up with the original name */ }
+    }
+    const eh = it.en ? A.withEnglish(g, it.en) : g;
+    const q = albumQueryFor(eh);
+    if (!q.artist && !q.album && !q.title && eh.title) q.text = eh.title;
+    if (!q.artist && !q.album && !q.title && !q.text) { it.busy = false; it.error = 'Not enough text in this name to look up an album. Rename it to Artist - Album, or add tags to the audio file.'; syncAlbumFolderDialog(); return; }
     try { it.res = await A.lookup(q); } catch (e) { it.error = (e && e.message) || String(e); it.res = null; }
     it.busy = false;
     syncAlbumFolderDialog();
@@ -4541,6 +4647,13 @@
       if (target) openAlbumFolderDialog(target);
       return;
     }
+    if (a === 'album-english') {
+      const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
+      const target = state.entries.find((x) => x.id === eid) || entry;
+      if (target) runAlbumEnglish(target);
+      return;
+    }
+    if (a === 'album-folder-en') { if (state.albumFolder) runAlbumFolderEnglish(Number(btn.dataset.index)); return; }
     if (a === 'album-folder-lookup') { if (state.albumFolder) runAlbumFolderLookup(Number(btn.dataset.index)); return; }
     if (a === 'album-folder-all') { if (state.albumFolder) runAlbumFolderLookupAll(); return; }
     if (a === 'types') { openTypes(); return; }
