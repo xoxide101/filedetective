@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download)$/i;
+  const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|compilation|compilations|various artists|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download)$/i;
   const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright'];
   const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
 
@@ -339,6 +339,8 @@
       const un = s.split('-').map((x) => x.trim()).filter(Boolean);
       if (un.length === 2 && un[0].length > 1 && un[1].length > 1) parts = un;
     }
+    /* A release type after a dash ("Song - Single", "Hana - EP") is a type, not the artist or the album name. */
+    if (parts.length >= 2 && /^(?:single|ep|compilation|mini[- ]?album|maxi[- ]?single|ost|soundtrack)$/i.test(parts[parts.length - 1])) parts = parts.slice(0, -1);
     /* Record format: pull out parenthesised "(Record Number)" and "(Year)" parts, also combined "(CatNo) (Year)". */
     let metaPulled = false;
     const keep = [];
@@ -462,14 +464,16 @@
     if (year) name += (name ? ' (' + year + ')' : year);
     return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
   }
-  /* Album (record) name: Label - Album - Artist - (Record Number) - (Year). Missing parts are left out. */
+  /* Album (record) name: Label - Album - Artist - (Record Number) - (Year). Missing parts are left out.
+     A release type (EP, Single, Compilation) is written after the album name in brackets: Album (EP). */
   function formatAlbumName(r) {
     const x = r || {};
-    const label = cleanName(x.label || ''), album = cleanName(bilingual(x.album || x.title || '', x.albumEn || '')), artist = cleanName(bilingual(x.artist || '', x.artistEn || ''));
+    const label = cleanName(bilingual(x.label || '', x.labelEn || '')), album = cleanName(bilingual(x.album || x.title || '', x.albumEn || '')), artist = cleanName(bilingual(x.artist || '', x.artistEn || ''));
+    const type = cleanName(x.type || '');
     const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
     const parts = [];
     if (label) parts.push(label);
-    if (album) parts.push(album);
+    if (album) parts.push(album + (type ? ' (' + type + ')' : ''));
     if (artist) parts.push(artist);
     if (catno) parts.push('(' + catno + ')');
     if (year) parts.push('(' + year + ')');
@@ -482,6 +486,7 @@
     const total = Number(x.tracks || o.tracks || 0);
     const num = trackPad(x.track, total);
     const album = cleanName(bilingual(x.album || '', x.albumEn || '')), artist = cleanName(bilingual(x.albumArtist || x.artist || '', x.albumArtistEn || x.artistEn || ''));
+    const type = cleanName(x.type || '');
     const catno = cleanCatNo(x.catno || ''), year = year4(x.year || '');
     const tv = collapse(x.title || '');
     let main = tv, ver = collapse(x.version || '');
@@ -490,7 +495,7 @@
     const block = [catno ? '(' + catno + ')' : '', year ? '(' + year + ')' : ''].filter(Boolean).join(' ');
     const parts = [];
     if (num) parts.push(num);
-    if (album) parts.push(album);
+    if (album) parts.push(album + (type ? ' (' + type + ')' : ''));
     if (artist) parts.push(artist);
     if (block) parts.push(block);
     if (titlePart) parts.push(titlePart);
@@ -648,18 +653,209 @@
     }
     return s;
   }
-  /* New name for an Album names dialog row: folder = album name format, file = track name format + its extension.
-     Returns '' when there is nothing to put in the name. */
-  function renameNameFor(item) {
-    const it = item || {}, g = it.guess || {}, en = it.en || null;
-    const artist = g.albumArtist || g.artist;
-    const artistEn = en && (en.albumArtist || en.artist);
-    if (it.kind === 'folder') {
-      const nm = formatAlbumName({ label: g.label, album: g.album || it.name, albumEn: en && en.album, artist: artist, artistEn: artistEn, catno: g.catno, year: g.year });
-      return safeDiskName(nm);
+  /* ---------- folder levels (stages): what a folder is and what is under it ----------
+     A level is set on a folder ("This folder is" / "Inside" in the Album names dialog) and is saved per folder in this
+     browser. The level names the folder and gives the folders and track files below it the names from above (label,
+     artist, album, record number, year) and the release type (EP, Single, Compilation). */
+  const LEVELS = [
+    { id: 'auto', label: 'Auto (guess)', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
+    { id: 'label', label: 'Record label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
+    { id: 'discography', label: 'Discography (artist)', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
+    { id: 'album', label: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
+    { id: 'album-tracks', label: 'Album and tracks', group: 'Releases', under: 'the tracks of this album', hint: 'One album with its track files directly inside.' },
+    { id: 'compilation', label: 'Compilation', group: 'Releases', under: 'tracks by different artists', tag: 'Compilation', hint: 'A compilation: one release with tracks by different artists. Each track keeps its own artist; the album artist is Various Artists.' },
+    { id: 'ep', label: 'EP', group: 'Releases', under: 'the tracks of this EP', tag: 'EP', hint: 'An EP: one release with a few tracks, named after its main song.' },
+    { id: 'single', label: 'Single', group: 'Releases', under: 'the song and its versions (remix, edit)', tag: 'Single', hint: 'A single: one song released with its versions and remixes.' },
+    { id: 'tracks', label: 'Tracks', group: 'Releases', under: 'individual tracks, no album', hint: 'A folder of individual tracks that do not belong to one album.' },
+    { id: 'record', label: 'Record (vinyl)', group: 'Media', under: 'the sides and tracks on a record', media: 'Record', hint: 'A record (vinyl or LP). Sides and tracks are inside; they use the album above.' },
+    { id: 'cd', label: 'CD', group: 'Media', under: 'the tracks on a CD', media: 'CD', hint: 'A CD. Its tracks are inside and use the album above.' },
+    { id: '8track', label: '8-track', group: 'Media', under: 'the programs and tracks on an 8-track cartridge', media: '8-track', hint: 'An 8-track cartridge. Its programs and tracks are inside and use the album above.' },
+    { id: 'cassette', label: 'Cassette', group: 'Media', under: 'the sides and tracks on a cassette', media: 'Cassette', hint: 'A cassette. Its sides and tracks are inside and use the album above.' },
+    { id: 'media', label: 'Other media', group: 'Media', under: 'the tracks on another media format', media: 'Media', hint: 'Another media format (for example MiniDisc or reel tape). Its tracks are inside and use the album above.' },
+  ];
+  const LEVEL_IDS = LEVELS.map((l) => l.id);
+  const MEDIA_WORD = /\b(?:cd\s*\d*|disc\s*\d*|disk\s*\d*|record\s*\d*|vinyl|lp|side\s*[a-d]|8[-\s]?track\s*\d*|tape\s*\d*|cassette\s*\d*|program\s*\d*|part\s*\d*|volume\s*\d*|vol\.?\s*\d*|media\s*\d*)\b/i;
+  function levelInfo(id) { for (const l of LEVELS) if (l.id === id) return l; return LEVELS[0]; }
+  function levelTag(id) { return levelInfo(id).tag || ''; }
+  function isReleaseLevel(id) { return id === 'album' || id === 'album-tracks' || id === 'compilation' || id === 'ep' || id === 'single'; }
+  function isMediaLevel(id) { return id === 'record' || id === 'cd' || id === '8track' || id === 'cassette' || id === 'media'; }
+  function levelHasRelease(id) { return id === 'auto' || isReleaseLevel(id); }
+  function mediaLabel(id) { return levelInfo(id).media || ''; }
+  /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette). */
+  function guessLevel(name) {
+    const s = collapse(name || '');
+    if (!s) return 'auto';
+    if (/\bdiscography\b/i.test(s)) return 'discography';
+    if (/\b(?:compilation|compilations|various artists)\b/i.test(s) || /(?:^|[\s._\-(\[])v\.?\s?a\.?(?=$|[\s._\-)\]])/i.test(s)) return 'compilation';
+    if (/\b8[-\s]?track\b/i.test(s)) return '8track';
+    if (/\bcd\s*\d*\b/i.test(s) || /\b(?:disc|disk)\s*\d+\b/i.test(s)) return 'cd';
+    if (/\b(?:vinyl|lp)\b/i.test(s) || /\brecord\s*\d+\b/i.test(s)) return 'record';
+    if (/\b(?:cassette|tape)\b/i.test(s)) return 'cassette';
+    if (/\bep\b/i.test(s)) return 'ep';
+    if (/\bsingle\b(?!s)/i.test(s)) return 'single';
+    return 'auto';
+  }
+  function blankContext(level) { return { level: level || 'auto', label: '', artist: '', album: '', catno: '', year: '', type: '', media: '', disc: '' }; }
+  /* Disc number of a media folder: CD1, Disc 2, Record 2, Side B, 8-track 1. */
+  function mediaDiscOf(g, name) {
+    const x = g || {};
+    if (x.disc) return String(x.disc);
+    const s = collapse(name || '');
+    const side = s.match(/\bside\s*([a-d])\b/i);
+    if (side) return String('abcd'.indexOf(side[1].toLowerCase()) + 1);
+    const clean = s.replace(/\b8[-\s]?track\b/ig, ' ').replace(/\b(?:vinyl|lp|cd|record|tape|cassette|disc|disk)\b/ig, ' ');
+    const m = clean.match(/\d+/);
+    return m ? String(Number(m[0]) || 1) : '1';
+  }
+  /* What a folder at this level tells the names below it. above = context of the folder that holds it. */
+  function levelContext(level, guess, above, name) {
+    const g = guess || {}, up = above || {}, lv = level || 'auto';
+    const out = blankContext(lv);
+    if (lv === 'label') { out.label = g.label || g.artist || g.album || ''; return out; }
+    if (lv === 'discography') {
+      out.label = g.label || up.label || '';
+      out.artist = g.albumArtist || g.artist || g.album || up.artist || '';
+      return out;
     }
+    if (isReleaseLevel(lv)) {
+      out.label = g.label || up.label || '';
+      out.artist = lv === 'compilation' ? (g.artist || up.artist || 'Various Artists') : (g.albumArtist || g.artist || up.artist || '');
+      out.album = g.album || up.album || '';
+      out.catno = g.catno || up.catno || '';
+      out.year = g.year || up.year || '';
+      out.type = levelTag(lv);
+      return out;
+    }
+    /* An auto folder whose name has an album and a year or record number in brackets ("四角運命 (2020)") is a release. */
+    if (lv === 'auto' && g.album && (g.catno || g.year)) {
+      out.label = g.label || up.label || '';
+      out.artist = g.albumArtist || g.artist || up.artist || '';
+      out.album = g.album || up.album || '';
+      out.catno = g.catno || up.catno || '';
+      out.year = g.year || up.year || '';
+      out.type = up.type || '';
+      return out;
+    }
+    out.label = up.label || ''; out.artist = up.artist || ''; out.album = up.album || '';
+    out.catno = up.catno || ''; out.year = up.year || ''; out.type = up.type || '';
+    if (isMediaLevel(lv)) { out.media = mediaLabel(lv); out.disc = mediaDiscOf(g, name); }
+    else if (lv === 'auto' || lv === 'tracks') { out.media = up.media || ''; out.disc = up.disc || ''; }
+    return out;
+  }
+  /* Resolve the levels and the context of a chain of folders from the root to the folder in view.
+     chain: [{ name, guess }] (guess = parseName(name, { folder: true })). stored: map from path key to level id.
+     A level that is not set is guessed from the folder name. */
+  function resolveLevels(chain, stored) {
+    const out = [];
+    let above = blankContext('auto');
+    (Array.isArray(chain) ? chain : []).forEach((c) => {
+      const name = c && c.name != null ? String(c.name) : '';
+      if (!name) return;
+      const prevKey = out.length ? out[out.length - 1].key : '';
+      const key = prevKey ? prevKey + ' / ' + name : name;
+      const raw = stored && typeof stored === 'object' ? stored[key] : '';
+      const own = (typeof raw === 'string' && LEVEL_IDS.indexOf(raw) >= 0 && raw !== 'auto') ? raw : 'auto';
+      const guessed = guessLevel(name);
+      const level = own !== 'auto' ? own : guessed;
+      const g = c.guess || parseName(name, { folder: true });
+      const context = levelContext(level, g, above, name);
+      out.push({ key: key, name: name, level: level, stored: own, guessed: guessed, guess: g, above: above, context: context });
+      above = context;
+    });
+    return out;
+  }
+  /* Fill the missing parts of a child folder guess from the context above it. */
+  function folderGuessWithContext(g, ctx) {
+    const c = ctx || {}, out = Object.assign({}, g || {});
+    if (!out.label && c.label) out.label = c.label;
+    if (!out.artist && c.artist) out.artist = c.artist;
+    if (!out.albumArtist && c.artist) out.albumArtist = c.artist;
+    if (!out.catno && c.catno) out.catno = c.catno;
+    if (!out.year && c.year) out.year = c.year;
+    if (!out.type && c.type) out.type = c.type;
+    return out;
+  }
+  /* Fill a track guess from the folder context. Under a release or media level the folder gives the album, the album
+     artist, the label, the record number, the year and the release type. A compilation keeps each track's own artist. */
+  function fileGuessWithContext(g, ctx) {
+    const c = ctx || {}, out = Object.assign({}, g || {});
+    const lv = c.level || 'auto';
+    const holds = isReleaseLevel(lv) || isMediaLevel(lv) || lv === 'tracks';
+    if (holds) {
+      if (c.album) out.album = c.album;
+      if (c.artist) out.albumArtist = c.type === 'Compilation' ? (out.artist || c.artist) : c.artist;
+      if (!out.albumArtist && c.artist) out.albumArtist = c.artist;
+      out.type = c.type || '';
+      if (c.label) out.label = c.label;
+      if (c.catno) out.catno = c.catno;
+      if (c.year) out.year = c.year;
+    } else {
+      if (!out.album && c.album) out.album = c.album;
+      if (!out.albumArtist && c.artist) out.albumArtist = c.artist;
+      if (!out.type && c.type) out.type = c.type;
+      if (!out.label && c.label) out.label = c.label;
+      if (!out.catno && c.catno) out.catno = c.catno;
+      if (!out.year && c.year) out.year = c.year;
+    }
+    if (!out.disc && c.disc) out.disc = c.disc;
+    return out;
+  }
+  /* Display name for a folder row with its level (not disk safe). */
+  function folderLevelName(item) {
+    const it = item || {}, g = it.guess || {}, en = it.en || null, lv = it.level || 'auto', above = it.context || {};
+    if (lv === 'label') return cleanName(g.label || g.album || g.artist || it.name);
+    if (lv === 'discography') {
+      const ar = g.albumArtist || g.artist || g.album || above.artist || it.name;
+      return cleanName(bilingual(ar, en && (en.artist || en.album)) + ' - Discography');
+    }
+    if (isMediaLevel(lv)) {
+      const nm = cleanName(it.name);
+      if (lv === 'media') return nm;
+      if (MEDIA_WORD.test(nm)) return nm;
+      return cleanName(mediaLabel(lv) + ' ' + (above.disc || g.disc || '1'));
+    }
+    if (lv === 'tracks') return cleanName(it.name);
+    const artist = lv === 'compilation' ? (g.artist || above.artist || 'Various Artists') : (g.albumArtist || g.artist || above.artist || '');
+    const artistEn = (en && (en.albumArtist || en.artist)) || '';
+    return formatAlbumName({
+      label: g.label || above.label || '', labelEn: en && en.label,
+      album: g.album || it.name, albumEn: en && en.album,
+      artist: artist, artistEn: artistEn,
+      catno: g.catno || above.catno || '', year: g.year || above.year || '',
+      type: isReleaseLevel(lv) ? levelTag(lv) : (g.type || ''),
+    });
+  }
+  /* Display album name for a file row with the folder context. */
+  function albumNameFor(item) {
+    const it = item || {}, g = it.guess || {}, en = it.en || null, c = it.context || {};
+    /* A compilation names the album with Various Artists; a track in it keeps its own artist in its track name. */
+    const artist = c.level === 'compilation' ? (c.artist || 'Various Artists') : (g.albumArtist || g.artist || c.artist || '');
+    return formatAlbumName({
+      label: g.label || c.label || '', labelEn: en && en.label,
+      album: g.album || c.album || '', albumEn: en && en.album,
+      artist: artist, artistEn: en && (en.albumArtist || en.artist),
+      catno: g.catno || c.catno || '', year: g.year || c.year || '', type: g.type || c.type || '',
+    });
+  }
+  /* Display track name for a file row with the folder context (no extension). */
+  function trackLevelName(item) {
+    const it = item || {}, g = it.guess || {}, en = it.en || null, c = it.context || {};
+    const artist = g.albumArtist || g.artist || c.artist || '';
+    return formatTrackName({
+      track: g.track, album: g.album || c.album || '', albumEn: en && en.album,
+      albumArtist: artist, artistEn: en && (en.albumArtist || en.artist),
+      catno: g.catno || c.catno || '', year: g.year || c.year || '',
+      title: g.title || '', titleEn: en && en.title, version: g.version || '',
+      type: g.type || c.type || '', tracks: g.tracks || 0,
+    });
+  }
+  /* New name for an Album names dialog row: folder = folder name for its level (album name format for a release),
+     file = track name format + its extension. Returns '' when there is nothing to put in the name. */
+  function renameNameFor(item) {
+    const it = item || {}, g = it.guess || {};
+    if (it.kind === 'folder') return safeDiskName(folderLevelName(it));
     const ext = (String(it.name || '').match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
-    const base = formatTrackName({ track: g.track, album: g.album, albumEn: en && en.album, albumArtist: artist, artistEn: artistEn, catno: g.catno, year: g.year, title: g.title, titleEn: en && en.title, version: g.version });
+    const base = trackLevelName(it);
     if (!base) return safeDiskName(String(it.name || ''));
     return safeDiskName(/\.[A-Za-z0-9]{1,8}$/.test(base) ? base : base + ext);
   }
@@ -744,6 +940,8 @@
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir,
+    LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
+    folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftAlbums = api;

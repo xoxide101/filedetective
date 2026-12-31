@@ -388,3 +388,81 @@ test('renameEntriesInDir renames files and folders, swaps names and reports conf
     assert.equal(swapDir.files.get('B.mp3'), 'a');
   }
 });
+
+test('folder levels: guess a level from a folder name', () => {
+  assert.equal(Albums.guessLevel('Sangatsu no Phantasia - Discography'), 'discography');
+  assert.equal(Albums.guessLevel('Great Hits (Compilation)'), 'compilation');
+  assert.equal(Albums.guessLevel('Various Artists - 80s'), 'compilation');
+  assert.equal(Albums.guessLevel('Hana EP'), 'ep');
+  assert.equal(Albums.guessLevel('Koi wa Kirai - Single'), 'single');
+  assert.equal(Albums.guessLevel('CD1'), 'cd');
+  assert.equal(Albums.guessLevel('Disc 2'), 'cd');
+  assert.equal(Albums.guessLevel('Record 1'), 'record');
+  assert.equal(Albums.guessLevel('8-track'), '8track');
+  assert.equal(Albums.guessLevel('Cassette'), 'cassette');
+  /* A label name that ends with Records is a label, not a record. */
+  assert.equal(Albums.guessLevel('Sacra Records'), 'auto');
+  assert.equal(Albums.guessLevel('四角運命'), 'auto');
+  assert.equal(Albums.levelInfo('ep').tag, 'EP');
+  assert.equal(Albums.levelInfo('single').tag, 'Single');
+  assert.equal(Albums.levelInfo('compilation').tag, 'Compilation');
+  assert.equal(Albums.isReleaseLevel('album'), true);
+  assert.equal(Albums.isMediaLevel('cd'), true);
+  assert.equal(Albums.levelHasRelease('label'), false);
+  assert.equal(Albums.levelHasRelease('discography'), false);
+  assert.equal(Albums.levelHasRelease('auto'), true);
+});
+
+test('folder levels give the label, artist, album, record number, year and media to the folders below', () => {
+  const albumKey = 'Music / Sangatsu no Phantasia / 四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)';
+  const stored = { 'Music': 'label', 'Music / Sangatsu no Phantasia': 'discography' };
+  stored[albumKey] = 'album';
+  const names = ['Music', 'Sangatsu no Phantasia', '四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)', 'CD1'];
+  const res = Albums.resolveLevels(names.map((name) => ({ name })), stored);
+  assert.equal(res.length, 4);
+  assert.equal(res[0].level, 'label'); assert.equal(res[0].stored, 'label'); assert.equal(res[0].context.label, 'Music');
+  assert.equal(res[1].key, 'Music / Sangatsu no Phantasia');
+  assert.equal(res[1].level, 'discography'); assert.equal(res[1].stored, 'discography');
+  assert.equal(res[1].context.artist, 'Sangatsu no Phantasia'); assert.equal(res[1].context.label, 'Music');
+  assert.equal(res[2].key, albumKey);
+  assert.equal(res[2].level, 'album');
+  assert.equal(res[2].context.album, '四角運命'); assert.equal(res[2].context.artist, 'Sangatsu no Phantasia');
+  assert.equal(res[2].context.catno, 'VVCL-1234'); assert.equal(res[2].context.year, '2020');
+  assert.equal(res[3].level, 'cd'); assert.equal(res[3].stored, 'auto'); assert.equal(res[3].guessed, 'cd');
+  assert.equal(res[3].context.media, 'CD'); assert.equal(res[3].context.disc, '1'); assert.equal(res[3].context.album, '四角運命');
+  /* Without a saved level the album folder name still gives the album, artist, record number and year. */
+  const auto = Albums.resolveLevels([{ name: 'Sangatsu no Phantasia' }, { name: '四角運命 - Sangatsu no Phantasia - (VVCL-1234) - (2020)' }, { name: 'CD2' }], { 'Sangatsu no Phantasia': 'discography' });
+  assert.equal(auto[1].level, 'auto');
+  assert.equal(auto[2].context.album, '四角運命'); assert.equal(auto[2].context.disc, '2'); assert.equal(auto[2].context.media, 'CD');
+  assert.equal(Albums.resolveLevels([{ name: 'Side B' }], { 'Side B': 'record' })[0].context.disc, '2');
+  assert.equal(Albums.resolveLevels([{ name: '8-track' }], {})[0].context.disc, '1');
+});
+
+test('folder levels name folders and tracks: label, discography, album, EP, single, compilation, media and tracks', () => {
+  const res = Albums.resolveLevels([{ name: 'Music' }, { name: 'Sangatsu no Phantasia' }], { 'Music': 'label', 'Music / Sangatsu no Phantasia': 'discography' });
+  const discCtx = res[1].context;
+  const folder = (name, level, ctx) => ({ kind: 'folder', name: name, level: level, context: ctx, en: null, guess: Albums.folderGuessWithContext(Albums.parseName(name, { folder: true }), ctx) });
+  assert.equal(Albums.folderLevelName(folder('四角運命 (2020)', 'auto', discCtx)), 'Music - 四角運命 - Sangatsu no Phantasia - (2020)');
+  assert.equal(Albums.folderLevelName(folder('四角運命 (2020)', 'album', discCtx)), 'Music - 四角運命 - Sangatsu no Phantasia - (2020)');
+  assert.equal(Albums.folderLevelName(folder('花 (EP) (2021)', 'ep', discCtx)), 'Music - 花 (EP) - Sangatsu no Phantasia - (2021)');
+  assert.equal(Albums.folderLevelName(folder('カカオ - Single (2022)', 'single', discCtx)), 'Music - カカオ (Single) - Sangatsu no Phantasia - (2022)');
+  assert.equal(Albums.folderLevelName(folder('80s Hits', 'compilation', { label: 'Music' })), 'Music - 80s Hits (Compilation) - Various Artists');
+  assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'Sacra Records', guess: Albums.parseName('Sacra Records', { folder: true }), level: 'label', context: {}, en: null }), 'Sacra Records');
+  assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'Sangatsu no Phantasia', guess: Albums.parseName('Sangatsu no Phantasia', { folder: true }), level: 'discography', context: { label: 'Sacra Music' }, en: null }), 'Sangatsu no Phantasia - Discography');
+  assert.equal(Albums.folderLevelName(folder('CD1', 'cd', { level: 'album', album: '四角運命', artist: 'Sangatsu no Phantasia' })), 'CD1');
+  assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'Bonus', guess: {}, level: 'record', context: { album: '四角運命', disc: '2' }, en: null }), 'Record 2');
+  assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'MiniDisc', guess: {}, level: 'media', context: { album: '四角運命' }, en: null }), 'MiniDisc');
+  /* Tracks use the album and artist from the level above. */
+  const track = (name, ctx) => ({ kind: 'file', name: name, context: ctx, en: null, guess: Albums.fileGuessWithContext(Albums.guessHints({ name: name, folder: 'CD1', tags: {} }), ctx) });
+  const albumCtx = { level: 'album', label: 'Music', artist: 'Sangatsu no Phantasia', album: '四角運命', catno: 'VVCL-1234', year: '2020', type: '' };
+  const tr = track('03 - Koi wa Kirai (Extended Mix).flac', albumCtx);
+  assert.equal(Albums.trackLevelName(tr), '03 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix)');
+  assert.equal(Albums.renameNameFor(tr), '03 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - Koi wa Kirai (Extended Mix).flac');
+  assert.equal(Albums.trackLevelName(track('01 - Song.mp3', { level: 'ep', artist: 'A', album: '花', year: '2021', type: 'EP' })), '01 - 花 (EP) - A - (2021) - Song');
+  const compTrack = track('05 - Other Band - Song.mp3', { level: 'compilation', album: '80s Hits', artist: 'Various Artists', type: 'Compilation', label: 'Sacra Music' });
+  assert.equal(Albums.trackLevelName(compTrack), '05 - 80s Hits (Compilation) - Other Band - Song');
+  assert.equal(Albums.albumNameFor(compTrack), 'Sacra Music - 80s Hits (Compilation) - Various Artists');
+  assert.equal(Albums.trackLevelName(track('01 - Song One.mp3', { level: 'tracks' })), '01 - Song One');
+  const cdFolder = { kind: 'folder', name: 'CD1', guess: {}, level: 'cd', context: { artist: 'Sangatsu no Phantasia', album: '四角運命', disc: '1' }, en: null };
+  assert.equal(Albums.renameNameFor(cdFolder), 'CD1');
+});

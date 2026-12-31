@@ -1029,6 +1029,14 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-album-en-edit input:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
 .fc-album-en-hint { font-size: 11.5px; margin-top: 2px; }
 .fc-album-res { margin-top: 6px; }
+.fc-album-levelbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 2px 0 6px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: #fffdf8; font-size: 12.5px; line-height: 1.45; }
+.fc-album-levelbar > label { font-weight: 600; color: var(--ink-2); }
+.fc-album-levelbar select, .fc-album-rowlevel select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: 12.5px var(--sans); max-width: 100%; }
+.fc-album-levelbar select:focus, .fc-album-rowlevel select:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
+.fc-album-above { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ink-2); margin: 2px 0 6px; }
+.fc-album-above .fc-pill { margin-left: 0; }
+.fc-album-rowlevel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--ink-2); margin: 4px 0 2px; }
+.fc-album-rowlevel label { display: inline-flex; align-items: center; gap: 4px; }
 /* ---------- album rename preview ---------- */
 .fc-rename-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
 .fc-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; line-height: 1.4; cursor: pointer; }

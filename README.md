@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 79** · 122 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 80** · 125 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,6 +849,15 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 80 adds **folder levels** (stages) to the Album names dialog, so you can tell FileCraft what a folder is and what is under it, and the names below use it.
+- **Set the level of a folder.** In the **Album names…** dialog, **This folder is** sets the level of the folder in view, and **Inside** on each folder row sets the level of that subfolder. Levels: **Record label**, **Discography (artist)**, **Album**, **Album and tracks**, **Compilation**, **EP**, **Single**, **Tracks**, **Record (vinyl)**, **CD**, **8-track**, **Cassette** and **Other media**; **Auto (guess)** reads Discography, Compilation, EP, Single, CD, vinyl (`vinyl`, `LP`, `Record 1`), 8-track and Cassette from the folder name. The list is grouped: Above the releases (Record label, Discography), Releases (Album, Album and tracks, Compilation, EP, Single, Tracks) and Media (Record, CD, 8-track, Cassette, Other media). The bar says what the level means and what is inside; **Above** shows the levels of the folders above. Levels are saved in this browser per folder path (`localStorage` key `fc.albumLevels.v1`).
+- **Names from the level above.** A **Record label** folder keeps its name and fills **Label** in the names below; a **Discography (artist)** folder is named `Artist - Discography` and fills **Artist**. An **Album**, **Album and tracks**, **Compilation**, **EP** or **Single** folder uses the record format `Label - Album - Artist - (Record Number) - (Year)` with the parts from above, and the release type in brackets after the album name for an EP, Single or Compilation (`Music - 花 (EP) - Sangatsu no Phantasia - (2021)`, `Music - 80s Hits (Compilation) - Various Artists`). A compilation keeps each track's own artist; the album name uses **Various Artists**. A folder whose name has an album and a year or record number (`四角運命 (2020)`) counts as a release even on Auto.
+- **Tracks use the folder above.** Track files under an Album, EP, Single, Compilation, media folder or Tracks folder take the album, album artist, label, record number, year and release type from the level above: `01 - 四角運命 - Sangatsu no Phantasia - (VVCL-1234) (2020) - コイワキライ (Extended Mix)`, `05 - 80s Hits (Compilation) - Other Band - Song`. A trailing `- Single` or `- EP` in a folder name is a type, not the artist.
+- **Media folders.** A **Record (vinyl)**, **CD**, **8-track**, **Cassette** or **Other media** folder keeps a name that already says CD, Disc, Side, Record, tape, 8-track and so on (`CD1`); another name becomes `CD 1`, `Record 2`, `8-track 1` or `Cassette 1` (**Other media** keeps its name). The tracks inside use the album above; the disc number comes from the name (`CD2` → 2, `Side B` → 2).
+- **Tracks folder.** A **Tracks** folder keeps its name and formats its tracks without an album (`01 - Song One`).
+- **Rename preview, Copy all names and English.** **Rename preview…**, **Copy all names** and the per-row Album name and Track name use the level names. The Edit English fields also include **Label**; a shared English word for a label or artist typed once applies below too.
+- **Notes.** Levels are saved in the browser only and are not written into files or folder names. `js/albums.js` adds `LEVELS`, `levelInfo`, `levelTag`, `isReleaseLevel`, `isMediaLevel`, `levelHasRelease`, `guessLevel`, `levelContext`, `resolveLevels`, `folderGuessWithContext`, `fileGuessWithContext`, `folderLevelName`, `albumNameFor` and `trackLevelName`; `formatAlbumName` and `formatTrackName` take `type` and `labelEn`, and `renameNameFor` uses the level names. `test/albums.test.js` has 18 tests. 682 extensions are listed and 610 are supported. Tests: 125 pass.
+
 Build 79 adds a **History** page: FileCraft remembers the folders you drop and the documents you view, and you can open them again from their folder on disk and search their content.
 - **Remembered folders.** Drag a folder into FileCraft (drop it on the window). FileCraft keeps the folder permission (a File System
   Access folder handle) and the list of documents in it (names, paths, sizes and modified times) in this browser
@@ -1648,7 +1657,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             122 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
+test/*.test.js             125 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

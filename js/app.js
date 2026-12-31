@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 79;
+  const BUILD = 80;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1936,7 +1936,7 @@
     if (!N || typeof N.translateText !== 'function') throw new Error('Name tools are not loaded. Reload the page and try again.');
     const x = h || {}, en = {};
     let firstErr = '';
-    const items = [['album', x.album], ['artist', x.artist], ['albumArtist', x.albumArtist && x.albumArtist !== x.artist ? x.albumArtist : ''], ['title', x.title]];
+    const items = [['album', x.album], ['artist', x.artist], ['albumArtist', x.albumArtist && x.albumArtist !== x.artist ? x.albumArtist : ''], ['label', x.label], ['title', x.title]];
     for (const kv of items) {
       const v = String(kv[1] == null ? '' : kv[1]).replace(/\s+/g, ' ').trim();
       if (!v) continue;
@@ -1951,7 +1951,7 @@
   }
   function albumEnglishText(en) {
     const e = en || {};
-    return [['Album', e.album], ['Artist', e.albumArtist || e.artist], ['Title', e.title]].filter((p) => p[1]).map((p) => p[0] + ': ' + p[1]).join(' · ');
+    return [['Album', e.album], ['Artist', e.albumArtist || e.artist], ['Label', e.label], ['Title', e.title]].filter((p) => p[1]).map((p) => p[0] + ': ' + p[1]).join(' · ');
   }
   /* English words edited by the user, kept per original folder or file name, and the edit fields. */
   const ALBUM_EN_KEY = 'fc.albumEn.v1';
@@ -1973,12 +1973,13 @@
     const x = g || {};
     if (field === 'album') return x.album || '';
     if (field === 'artist') return x.artist || x.albumArtist || '';
+    if (field === 'label') return x.label || '';
     if (field === 'title') return x.title || '';
     return '';
   }
   function albumEnApplyWords(g, en) {
     const x = g || {}, out = en || {};
-    [['album', x.album], ['artist', x.artist], ['albumArtist', x.albumArtist], ['title', x.title]].forEach((p) => {
+    [['album', x.album], ['artist', x.artist], ['albumArtist', x.albumArtist], ['label', x.label], ['title', x.title]].forEach((p) => {
       if (!p[1]) return;
       const w = albumEnWord(p[1]);
       if (w) out[p[0]] = w;
@@ -1997,7 +1998,7 @@
   function albumEnStore(name, en) {
     if (!name) return;
     const all = albumEnSavedAll(), clean = {};
-    ['album', 'artist', 'albumArtist', 'title'].forEach((k) => { const v = String((en && en[k]) || '').replace(/\s+/g, ' ').trim(); if (v) clean[k] = v; });
+    ['album', 'artist', 'albumArtist', 'label', 'title'].forEach((k) => { const v = String((en && en[k]) || '').replace(/\s+/g, ' ').trim(); if (v) clean[k] = v; });
     if (Object.keys(clean).length) all[name] = clean; else delete all[name];
     try { localStorage.setItem(ALBUM_EN_KEY, JSON.stringify(all)); } catch (e) { /* ignore */ }
   }
@@ -2011,6 +2012,7 @@
     const x = g || {}, e = en || {}, fields = [];
     if (x.album) fields.push(['album', 'Album']);
     if (x.artist || x.albumArtist) fields.push(['artist', 'Artist']);
+    if (x.label) fields.push(['label', 'Label']);
     if (x.title) fields.push(['title', 'Title']);
     if (!fields.length) return '';
     return '<div class="fc-album-en-edit">' + fields.map((f) => {
@@ -2129,7 +2131,7 @@
     }
     const albumArtist = hints.albumArtist || hints.artist;
     const artistEn = en && (en.albumArtist || en.artist);
-    const albumName = A.formatAlbumName({ label: hints.label, album: hints.album, albumEn: en && en.album, artist: albumArtist, artistEn: artistEn, catno: hints.catno, year: hints.year });
+    const albumName = A.formatAlbumName({ label: hints.label, labelEn: en && en.label, album: hints.album, albumEn: en && en.album, artist: albumArtist, artistEn: artistEn, catno: hints.catno, year: hints.year });
     if (albumName) out += dlRow('Album name', '<strong>' + esc(albumName) + '</strong>' + copyBtn(albumName));
     const trackName = A.formatTrackName({ track: hints.track, album: hints.album, albumEn: en && en.album, albumArtist: albumArtist, artistEn: artistEn, catno: hints.catno, year: hints.year, title: hints.title, titleEn: en && en.title, version: hints.version });
     if (trackName) out += dlRow('Track name', '<strong>' + esc(trackName) + '</strong>' + copyBtn(trackName));
@@ -2211,33 +2213,142 @@
     }
     refreshAlbumCard(entry);
   }
+  /* Folder levels for the Album names dialog: what a folder is and what is under it. Saved in this browser per folder
+     path inside the folder the dialog was opened on (localStorage fc.albumLevels.v1). */
+  const ALBUM_LEVELS_KEY = 'fc.albumLevels.v1';
+  function albumLevelsAll() { try { const raw = localStorage.getItem(ALBUM_LEVELS_KEY); const o = raw ? JSON.parse(raw) : null; return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+  function albumLevelStored(key) { const all = albumLevelsAll(), v = key ? all[key] : ''; return typeof v === 'string' && v ? v : 'auto'; }
+  function albumLevelSet(key, level) {
+    if (!key) return;
+    const all = albumLevelsAll();
+    if (!level || level === 'auto') delete all[key]; else all[key] = level;
+    try { localStorage.setItem(ALBUM_LEVELS_KEY, JSON.stringify(all)); } catch (e) { /* ignore */ }
+  }
+  function albumLevelOptionsHTML(A, selected, guessed) {
+    const sel = selected || 'auto';
+    let out = '', open = false, group = '';
+    A.LEVELS.forEach((l) => {
+      if (l.group) {
+        if (!open || group !== l.group) { if (open) out += '</optgroup>'; out += '<optgroup label="' + esc(l.group) + '">'; group = l.group; open = true; }
+      } else if (open) { out += '</optgroup>'; open = false; group = ''; }
+      const txt = l.id === 'auto' && guessed && guessed !== 'auto' ? 'Auto (guessed: ' + A.levelInfo(guessed).label + ')' : l.label;
+      out += '<option value="' + esc(l.id) + '"' + (l.id === sel ? ' selected' : '') + '>' + esc(txt) + '</option>';
+    });
+    if (open) out += '</optgroup>';
+    return out;
+  }
+  function albumFolderChainNodes(ac) {
+    const nodes = [];
+    let cur = ac.node;
+    while (cur) { nodes.unshift(cur); if (cur === ac.rootNode) break; cur = cur.parent; }
+    return nodes;
+  }
+  /* Resolve the levels and context of the folder chain (root to the folder in view) and store them on ac. */
+  function albumFolderResolve(ac) {
+    const A = window.FileCraftAlbums;
+    const nodes = albumFolderChainNodes(ac);
+    const chain = nodes.map((n) => ({ name: n.name, guess: A.parseName(n.name, { folder: true }) }));
+    const res = A.resolveLevels(chain, albumLevelsAll());
+    for (let i = 0; i < res.length; i++) res[i].node = nodes[i];
+    ac.chain = res;
+    ac.cur = res[res.length - 1] || null;
+    return res;
+  }
+  /* Build the rows of the folder in view from the level context above it. Lookup results, tags and English words of
+     rows with the same kind and name stay. */
+  function albumFolderRebuild(ac) {
+    const A = window.FileCraftAlbums;
+    if (!A || !ac) return;
+    albumFolderResolve(ac);
+    const cur = ac.cur, ctx = cur ? cur.context : { level: 'auto' }, key = cur ? cur.key : '';
+    const old = new Map();
+    (ac.items || []).forEach((it) => { if (it && it.name) old.set(it.kind + ':' + it.name, it); });
+    const items = [];
+    for (const d of ac.node.dirs || []) {
+      const k = key ? key + ' / ' + d.name : d.name;
+      const stored = albumLevelStored(k), guessed = A.guessLevel(d.name);
+      const o = old.get('folder:' + d.name);
+      const g = A.folderGuessWithContext(A.parseName(d.name, { folder: true }), ctx);
+      items.push({ kind: 'folder', name: d.name, guess: g, en: albumEnMerge(o ? o.en : null, d.name, g), level: stored !== 'auto' ? stored : guessed, stored: stored, guessed: guessed, key: k, context: ctx, res: o ? o.res : null, busy: false, error: o ? o.error : '' });
+    }
+    for (const f of ac.node.files || []) if (ALBUM_EXTS.test(f.name)) {
+      const o = old.get('file:' + f.name);
+      const raw = A.guessHints({ name: f.name, folder: ac.node.name, tags: (o && o.tags) || {} });
+      const g = A.fileGuessWithContext(raw, ctx);
+      items.push({ kind: 'file', name: f.name, file: f.file, folderName: ac.node.name, tags: o ? o.tags : undefined, guess: g, en: albumEnMerge(o ? o.en : null, f.name, g), context: ctx, res: o ? o.res : null, busy: false, error: o ? o.error : '' });
+    }
+    ac.items = items;
+    ac.node._albumItems = items;
+    albumFolderApplyWords();
+  }
+  /* Read the tags of the audio files in the dialog and set their track guesses with the folder context. */
+  async function albumFolderFillTags(ac) {
+    const A = window.FileCraftAlbums;
+    if (!A || !ac) return;
+    const node = ac.node;
+    for (const it of ac.items || []) {
+      if (it.kind !== 'file') continue;
+      if (it.tags !== undefined) { it.filling = false; continue; }
+      if (!it.file || typeof it.file.slice !== 'function') { it.tags = {}; it.filling = false; continue; }
+      try {
+        const buf = await it.file.slice(0, 1024 * 1024).arrayBuffer();
+        it.tags = A.parseTags(buf);
+      } catch (e) { it.tags = {}; }
+      it.guess = A.fileGuessWithContext(A.guessHints({ name: it.name, folder: node.name, tags: it.tags || {} }), it.context || {});
+      it.en = albumEnMerge(it.en, it.name, it.guess);
+      it.filling = false;
+      if (state.albumFolder && state.albumFolder.cfg === ac.cfg) syncAlbumFolderDialog();
+    }
+  }
+  function applyAlbumFolderLevel(sel) {
+    const A = window.FileCraftAlbums, ctx = state.albumFolder;
+    if (!A || !ctx || !sel) return;
+    const idx = Number(sel.dataset.albumLevel);
+    const key = idx === -1 ? ((ctx.cur && ctx.cur.key) || '') : ((ctx.items[idx] && ctx.items[idx].kind === 'folder') ? ctx.items[idx].key : '');
+    if (!key) return;
+    albumLevelSet(key, String(sel.value || 'auto'));
+    albumFolderRebuild(ctx);
+    syncAlbumFolderDialog();
+  }
+
   /* Album names dialog for a Case files folder: guesses each subfolder and audio file and looks them up. */
   function albumFolderHTML() {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
     if (!A || !ctx) return '';
     const upBtn = (ctx.node !== ctx.rootNode && ctx.node && ctx.node.parent) ? '<button class="btn sm" type="button" data-action="album-folder-up">← Up one folder</button>' : '';
-    let out = '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
+    const cur = ctx.cur || null, curInfo = A.levelInfo(cur ? cur.level : 'auto');
+    const chain = ctx.chain || [], aboveBits = chain.slice(0, -1).map((c) => '<b>' + esc(c.name) + '</b> <span class="fc-pill">' + esc(A.levelInfo(c.level).label) + '</span>');
+    let out = '<div class="fc-album-levelbar"><label for="fc-album-level">This folder is</label>' +
+      '<select id="fc-album-level" data-album-level="-1" title="' + esc(curInfo.hint) + '">' + albumLevelOptionsHTML(A, cur ? cur.stored : 'auto', cur ? cur.guessed : 'auto') + '</select>' +
+      '<span class="fc-dim">— <b>' + esc(curInfo.label) + '</b>: ' + esc(curInfo.hint) + ' Inside: ' + esc(curInfo.under) + '.</span></div>';
+    if (aboveBits.length) out += '<div class="fc-album-above"><span class="fc-dim">Above:</span> ' + aboveBits.join(' <span class="fc-dim">›</span> ') + '</div>';
+    out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
       '<button class="btn sm" type="button" data-action="album-folder-copyall" title="Copy every combined album and track name in this folder, one name on each line">Copy all names</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-renames" title="Show the new folder and file names. Pick the names to change, confirm, and only then FileCraft renames them on disk.">Rename preview…</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button></span></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
       const en = it.en || null;
-      const gArtist = g.albumArtist || g.artist;
-      const gArtistEn = en && (en.albumArtist || en.artist);
-      const albumName = A.formatAlbumName({ label: g.label, album: g.album, albumEn: en && en.album, artist: gArtist, artistEn: gArtistEn, catno: g.catno, year: g.year });
-      const trackName = it.kind === 'file' ? A.formatTrackName({ track: g.track, album: g.album, albumEn: en && en.album, albumArtist: gArtist, artistEn: gArtistEn, catno: g.catno, year: g.year, title: g.title, titleEn: en && en.title, version: g.version }) : '';
-      const chip = it.kind === 'folder' ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
-      const extra = it.kind === 'file' ? [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ') : '';
-      out += '<div class="fc-album-item"><div class="fc-album-item-head"><span class="fc-chip sm" style="--k:' + (it.kind === 'folder' ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + '</div>';
-      out += '<div class="fc-album-item-guess">' + (albumName ? 'Album name: <strong>' + esc(albumName) + '</strong>' + copyBtn(albumName) : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
+      const isFolder = it.kind === 'folder';
+      const lv = isFolder ? (it.level || 'auto') : '';
+      const lvInfo = isFolder ? A.levelInfo(lv) : null;
+      const releaseLike = isFolder && (lv === 'auto' || A.isReleaseLevel(lv));
+      const albumName = isFolder ? A.folderLevelName(it) : A.albumNameFor(it);
+      const trackName = isFolder ? '' : A.trackLevelName(it);
+      const nameLab = isFolder ? (releaseLike ? 'Album name' : (lv === 'label' ? 'Label name' : (lv === 'discography' ? 'Discography' : (A.isMediaLevel(lv) ? 'Media folder' : 'Folder name')))) : 'Album name';
+      const chip = isFolder ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
+      const extra = isFolder ? '' : [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ');
+      out += '<div class="fc-album-item"><div class="fc-album-item-head"><span class="fc-chip sm" style="--k:' + (isFolder ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + '</div>';
+      if (isFolder) out += '<div class="fc-album-rowlevel"><label>Inside <select data-album-level="' + i + '" title="' + esc(lvInfo.hint) + '">' + albumLevelOptionsHTML(A, it.stored || 'auto', it.guessed || 'auto') + '</select></label> <span class="fc-dim">— <b>' + esc(lvInfo.label) + '</b>: ' + esc(lvInfo.under) + '</span></div>';
+      out += '<div class="fc-album-item-guess">' + (albumName ? nameLab + ': <strong>' + esc(albumName) + '</strong>' + copyBtn(albumName) : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
         (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' + copyBtn(trackName) : '') + '</div>';
       const enText = albumEnglishText(en);
       const canEn = albumTranslatable(g);
       if (enText) out += '<div class="fc-album-en"><span class="fc-dim">English meaning:</span> ' + esc(enText) + ' <span class="fc-dim">— added in brackets to the name</span></div>';
       if (en || canEn) out += albumEnInputsHTML(g, en, 'data-album-en="folder" data-index="' + i + '"');
-      const openBtn = it.kind === 'folder' ? '<button class="btn sm" type="button" data-action="album-folder-open" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>Open folder</button>' : '';
-      out += '<div class="fc-album-item-act">' + openBtn + '<button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button>' +
+      const openBtn = isFolder ? '<button class="btn sm" type="button" data-action="album-folder-open" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>Open folder</button>' : '';
+      const lookBtn = (!isFolder || releaseLike) ? '<button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button>' : '';
+      out += '<div class="fc-album-item-act">' + openBtn + lookBtn +
         ' <button class="btn sm" type="button" data-action="album-folder-en" data-index="' + i + '"' + (it.busy || it.enBusy || !canEn ? ' disabled' : '') + ' title="' + (canEn ? 'Look up the English meaning with the name translator and add it in brackets to the original name. Only the name text is sent.' : 'The name is already in English letters.') + '">' + (it.enBusy ? 'Getting English…' : (enText ? 'English meaning ✓' : 'English meaning')) + '</button></div>';
       if (it.enErr) out += '<div class="fc-album-err">' + esc(it.enErr) + '</div>';
       if (it.error) out += '<div class="fc-album-err">' + esc(it.error) + '</div>';
@@ -2310,46 +2421,23 @@
     }
     ctx.running = false; syncAlbumFolderDialog();
   }
-  function buildAlbumFolderItems(A, node) {
-    const items = [];
-    for (const d of node.dirs || []) {
-      const guess = A.parseName(d.name, { folder: true });
-      items.push({ kind: 'folder', name: d.name, guess: guess, en: albumEnMerge(null, d.name, guess), res: null, busy: false, error: '' });
-    }
-    for (const f of node.files || []) if (ALBUM_EXTS.test(f.name)) {
-      const guess = A.guessHints({ name: f.name, folder: node.name, tags: {} });
-      items.push({ kind: 'file', name: f.name, file: f.file, folderName: node.name, tags: undefined, guess: guess, en: albumEnMerge(null, f.name, guess), res: null, busy: false, error: '', filling: true });
-    }
-    return items;
-  }
   async function openAlbumFolderDialog(entry, startNode) {
     const A = window.FileCraftAlbums;
     if (!A) return;
     const rootNode = findFolderNode(entry.node, entry.openPath) || entry.node;
     const node = startNode || rootNode;
     if (!node.loaded) { toast('Reading the folder…'); try { await loadFolderNode(node); } catch (e) { /* shown as a note below */ } }
-    const items = node._albumItems || (node._albumItems = buildAlbumFolderItems(A, node));
-    if (!items.length) { toast('This folder has no subfolders or audio files to check.'); return; }
     const names = [];
     let cur = node;
     while (cur) { names.unshift(cur.name); if (cur === rootNode) break; cur = cur.parent; }
-    const cfg = { title: 'Album names in "' + names.join(' / ') + '"', sub: 'Guessed from folder and file names. Only text goes to MusicBrainz (or iTunes); the files are not uploaded.', html: '', msg: '', buttons: [{ label: 'Close' }], wide: true };
-    state.albumFolder = { entryId: entry.id, node: node, rootNode: rootNode, items: items, cfg: cfg, running: false };
+    const cfg = { title: 'Album names in "' + names.join(' / ') + '"', sub: 'Guessed from folder and file names. Set what each folder is to tell FileCraft what is under it. Only text goes to MusicBrainz (or iTunes); the files are not uploaded.', html: '', msg: '', buttons: [{ label: 'Close' }], wide: true };
+    const ac = { entryId: entry.id, node: node, rootNode: rootNode, items: node._albumItems || [], cfg: cfg, running: false };
+    state.albumFolder = ac;
+    albumFolderRebuild(ac);
+    if (!ac.items.length) { state.albumFolder = null; toast('This folder has no subfolders or audio files to check.'); return; }
     cfg.html = albumFolderHTML();
     openDialog(cfg);
-    for (const it of items) {
-      if (it.kind !== 'file') continue;
-      if (it.tags !== undefined) { it.filling = false; continue; }
-      if (!it.file || typeof it.file.slice !== 'function') { it.tags = {}; it.filling = false; continue; }
-      try {
-        const buf = await it.file.slice(0, 1024 * 1024).arrayBuffer();
-        it.tags = A.parseTags(buf);
-      } catch (e) { it.tags = {}; }
-      it.guess = A.guessHints({ name: it.name, folder: node.name, tags: it.tags || {} });
-      it.en = albumEnMerge(it.en, it.name, it.guess);
-      it.filling = false;
-      if (state.albumFolder && state.albumFolder.cfg === cfg) syncAlbumFolderDialog();
-    }
+    albumFolderFillTags(ac);
   }
   async function runAlbumFolderOpen(i) {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
@@ -2372,12 +2460,9 @@
     if (!A || !ctx) return [];
     const out = [];
     ctx.items.forEach((it) => {
-      const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
-      const en = it.en || null, artist = g.albumArtist || g.artist, artistEn = en && (en.albumArtist || en.artist);
-      const albumName = A.formatAlbumName({ label: g.label, album: g.album || (it.kind === 'folder' ? it.name : g.album), albumEn: en && en.album, artist: artist, artistEn: artistEn, catno: g.catno, year: g.year });
       let nm = '';
-      if (it.kind === 'file' && g.title) nm = A.formatTrackName({ track: g.track, album: g.album, albumEn: en && en.album, albumArtist: artist, artistEn: artistEn, catno: g.catno, year: g.year, title: g.title, titleEn: en && en.title, version: g.version });
-      if (!nm) nm = albumName;
+      if (it.kind === 'file' && (it.guess || {}).title) nm = A.trackLevelName(it);
+      if (!nm) nm = it.kind === 'folder' ? A.folderLevelName(it) : A.albumNameFor(it);
       if (nm) out.push(nm);
     });
     return out;
@@ -2527,8 +2612,9 @@
       node.handle = handle;
       node.loaded = false; node._albumItems = null; node.error = '';
       await loadFolderNode(node);
-      ctx.items = node._albumItems || (node._albumItems = buildAlbumFolderItems(A, node));
-      albumFolderApplyWords();
+      ctx.items = [];
+      albumFolderRebuild(ctx);
+      albumFolderFillTags(ctx);
       rows = albumRenameRows(ctx);
       if (!rows.length) { toast('The folder "' + node.name + '" has no names to change. Nothing changed.'); closeDialog(); state.albumFolder = null; if (entry) await openAlbumFolderDialog(entry, node); return; }
     }
@@ -5555,6 +5641,7 @@
       }
       if (t && t.dataset && t.dataset.albumEn === 'entry') applyAlbumEntryEnglish(t);
       else if (t && t.dataset && t.dataset.albumEn === 'folder') applyAlbumFolderEnglish(t);
+      else if (t && t.tagName === 'SELECT' && t.dataset && t.dataset.albumLevel !== undefined) applyAlbumFolderLevel(t);
       else if (t && t.dataset && t.dataset.renameRow !== undefined && state.albumRename && state.albumRename.step === 'pick') {
         const row = state.albumRename.rows[Number(t.dataset.renameRow)];
         if (row) row.on = !!t.checked;
