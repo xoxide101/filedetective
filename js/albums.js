@@ -1,0 +1,514 @@
+/* FileCraft — album check. Reads audio tags from file bytes, guesses the artist, album,
+   title, year and track from file and folder names, formats release names and compares
+   them with online album databases (MusicBrainz first, then the iTunes Search API).
+   Only text is sent to the lookup services; the file itself is never uploaded. */
+(function (root) {
+  'use strict';
+
+  const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download)$/i;
+  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre'];
+  const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
+
+  function str(v) { return v == null ? '' : String(v); }
+  function collapse(s) {
+    const t = str(s);
+    const z = t.indexOf('\u0000');
+    return (z >= 0 ? t.slice(0, z) : t).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function tidyTag(v) { const s = collapse(v); return s.length > 300 ? s.slice(0, 300).trim() : s; }
+  function bytesOf(input) {
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (input && input.buffer instanceof ArrayBuffer) return new Uint8Array(input.buffer, input.byteOffset || 0, input.byteLength || 0);
+    if (Array.isArray(input)) return new Uint8Array(input);
+    return new Uint8Array(0);
+  }
+  function latin1(b, start, end) {
+    let out = '';
+    for (let i = start; i < end; i++) out += String.fromCharCode(b[i]);
+    return out;
+  }
+  function utf8Decode(b, start, end) {
+    const s = b.subarray ? b.subarray(start, end) : b.slice(start, end);
+    try { return new TextDecoder('utf-8').decode(s); } catch (e) { return latin1(b, start, end); }
+  }
+  function cleanTagValue(key, v) {
+    const s = tidyTag(v);
+    if (!s) return '';
+    if (key === 'year') { const m = s.match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
+    if (key === 'track' || key === 'disc') { const m = s.match(/\d+/); return m ? String(Number(m[0])) : ''; }
+    return s;
+  }
+
+  /* ---------- audio tag readers ---------- */
+  function decodeTextBytes(b, start, end) {
+    if (end <= start) return '';
+    const enc = b[start];
+    let p = start + 1;
+    if (enc === 0) return latin1(b, p, end);
+    if (enc === 3) return utf8Decode(b, p, end);
+    let be = false;
+    if (enc === 1) {
+      if (p + 1 < end && b[p] === 0xFF && b[p + 1] === 0xFE) p += 2;
+      else if (p + 1 < end && b[p] === 0xFE && b[p + 1] === 0xFF) { p += 2; be = true; }
+    } else if (enc === 2) be = true;
+    let out = '';
+    for (let i = p; i + 1 < end; i += 2) {
+      const c = be ? (b[i] << 8) | b[i + 1] : b[i] | (b[i + 1] << 8);
+      if (c === 0) break;
+      out += String.fromCharCode(c);
+    }
+    return out;
+  }
+  function syncSafe(b, o) { return ((b[o] & 0x7f) << 21) | ((b[o + 1] & 0x7f) << 14) | ((b[o + 2] & 0x7f) << 7) | (b[o + 3] & 0x7f); }
+  function id3v2(b, put) {
+    if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) return;
+    const ver = b[3];
+    if (ver < 2 || ver > 4) return;
+    const flags = b[5], size = syncSafe(b, 6);
+    let p = 10;
+    const end = Math.min(b.length, 10 + size);
+    if (flags & 0x40) {
+      if (ver === 4) p += syncSafe(b, p);
+      else if (p + 4 <= end) p += 4 + (((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0);
+    }
+    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre' };
+    const idLen = ver === 2 ? 3 : 4, hdrLen = ver === 2 ? 6 : 10;
+    let guard = 0;
+    while (p + hdrLen <= end && guard++ < 4000) {
+      let id = '';
+      for (let i = 0; i < idLen; i++) id += String.fromCharCode(b[p + i]);
+      if (!/^[A-Z0-9]{3,4}$/.test(id)) break;
+      let fsize;
+      if (ver === 2) fsize = (b[p + 3] << 16) | (b[p + 4] << 8) | b[p + 5];
+      else if (ver === 4) fsize = syncSafe(b, p + 4);
+      else fsize = ((b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7]) >>> 0;
+      const dstart = p + hdrLen, dend = Math.min(end, dstart + fsize);
+      if (fsize <= 0 || dend <= dstart) { p = dstart; continue; }
+      const key = MAP[id];
+      if (key) put(key, decodeTextBytes(b, dstart, dend));
+      p = dend;
+    }
+  }
+  function id3v1(b, put) {
+    const n = b.length;
+    if (n < 128) return;
+    const o = n - 128;
+    if (b[o] !== 84 || b[o + 1] !== 65 || b[o + 2] !== 71) return;
+    put('title', latin1(b, o + 3, o + 33));
+    put('artist', latin1(b, o + 33, o + 63));
+    put('album', latin1(b, o + 63, o + 93));
+    put('year', latin1(b, o + 93, o + 97));
+  }
+  function mapVorbisKey(k, v, put) {
+    const key = k.toUpperCase().replace(/[_ ]/g, '');
+    if (key === 'TITLE') put('title', v);
+    else if (key === 'ARTIST') put('artist', v);
+    else if (key === 'ALBUMARTIST' || key === 'BAND') put('albumArtist', v);
+    else if (key === 'ALBUM') put('album', v);
+    else if (key === 'DATE' || key === 'YEAR' || key === 'ORIGINALDATE') put('year', v);
+    else if (key === 'TRACKNUMBER') put('track', v);
+    else if (key === 'DISCNUMBER') put('disc', v);
+    else if (key === 'GENRE') put('genre', v);
+  }
+  function vorbisComments(b, start, end, put) {
+    let p = start;
+    if (p + 4 > end) return;
+    const vlen = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
+    p += 4;
+    if (p + vlen + 4 > end) return;
+    p += vlen;
+    const count = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
+    p += 4;
+    for (let i = 0; i < count && i < 200 && p + 4 <= end; i++) {
+      const len = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
+      p += 4;
+      if (len > end - p) break;
+      const s = utf8Decode(b, p, p + len);
+      p += len;
+      const eq = s.indexOf('=');
+      if (eq > 0) mapVorbisKey(s.slice(0, eq), s.slice(eq + 1), put);
+    }
+  }
+  function flacTags(b, put) {
+    if (b.length < 8 || b[0] !== 0x66 || b[1] !== 0x4c || b[2] !== 0x61 || b[3] !== 0x43) return;
+    let p = 4, guard = 0;
+    while (p + 4 <= b.length && guard++ < 200) {
+      const hdr = b[p], type = hdr & 0x7f;
+      const len = (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3];
+      p += 4;
+      if (p + len > b.length) break;
+      if (type === 4) vorbisComments(b, p, p + len, put);
+      p += len;
+      if (!(hdr & 0x80)) continue;
+      break;
+    }
+  }
+  function oggTags(b, put) {
+    const lim = Math.min(b.length, 512 * 1024) - 12;
+    for (let i = 0; i < lim; i++) {
+      if (b[i] === 0x4f && b[i + 1] === 0x70 && b[i + 2] === 0x75 && b[i + 3] === 0x73 && b[i + 4] === 0x54 && b[i + 5] === 0x61 && b[i + 6] === 0x67 && b[i + 7] === 0x73) {
+        vorbisComments(b, i + 8, Math.min(b.length, i + 8 + 512 * 1024), put);
+        return;
+      }
+      if (b[i] === 0x03 && b[i + 1] === 0x76 && b[i + 2] === 0x6f && b[i + 3] === 0x72 && b[i + 4] === 0x62 && b[i + 5] === 0x69 && b[i + 6] === 0x73) {
+        vorbisComments(b, i + 7, Math.min(b.length, i + 7 + 512 * 1024), put);
+        return;
+      }
+    }
+  }
+  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc' };
+  function mp4Ilst(b, start, end, put) {
+    let p = start, guard = 0;
+    while (p + 8 <= end && guard++ < 300) {
+      const size = ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+      if (size < 8) break;
+      const typ = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+      const key = MP4_KEYS[typ];
+      const ce = Math.min(end, p + size);
+      if (key) {
+        let q = p + 8, g2 = 0;
+        while (q + 16 <= ce && g2++ < 20) {
+          const dsize = ((b[q] << 24) | (b[q + 1] << 16) | (b[q + 2] << 8) | b[q + 3]) >>> 0;
+          const dtyp = String.fromCharCode(b[q + 4], b[q + 5], b[q + 6], b[q + 7]);
+          if (dsize < 8) break;
+          if (dtyp === 'data' && dsize >= 16) {
+            const dstart = q + 16, dend = Math.min(ce, q + dsize);
+            if (key === 'track' || key === 'disc') {
+              if (dstart + 4 <= dend) put(key, String((b[dstart + 2] << 8) | b[dstart + 3]));
+            } else put(key, utf8Decode(b, dstart, dend));
+          }
+          q += dsize;
+        }
+      }
+      p += size;
+    }
+  }
+  function mp4Walk(b, start, end, put, depth) {
+    let p = start, guard = 0;
+    while (p + 8 <= end && guard++ < 500) {
+      const size = ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+      if (size < 8) break;
+      const typ = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+      const cs = p + 8, ce = Math.min(end, p + size);
+      if (depth < 8) {
+        if (typ === 'moov' || typ === 'udta' || typ === 'trak' || typ === 'mdia') mp4Walk(b, cs, ce, put, depth + 1);
+        else if (typ === 'meta') { let q = cs; if (q + 4 <= ce && !b[q] && !b[q + 1] && !b[q + 2] && !b[q + 3]) q += 4; mp4Walk(b, q, ce, put, depth + 1); }
+        else if (typ === 'ilst') mp4Ilst(b, cs, ce, put);
+      }
+      p = p + size;
+    }
+  }
+  function mp4Tags(b, put) {
+    if (b.length < 12) return;
+    const typ0 = String.fromCharCode(b[4], b[5], b[6], b[7]);
+    if (typ0 !== 'ftyp' && typ0 !== 'moov' && typ0 !== 'free' && typ0 !== 'wide' && typ0 !== 'skip') return;
+    mp4Walk(b, 0, b.length, put, 0);
+  }
+  function riffTags(b, put) {
+    if (b.length < 12) return;
+    const hdr = String.fromCharCode(b[0], b[1], b[2], b[3]);
+    if (hdr !== 'RIFF' && hdr !== 'FORM') return;
+    let p = 12, guard = 0;
+    while (p + 8 <= b.length && guard++ < 300) {
+      const id = String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
+      const sz = ((b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) >>> 0);
+      const cs = p + 8, ce = Math.min(b.length, cs + sz);
+      if (id === 'LIST' && cs + 4 <= ce) {
+        const lt = String.fromCharCode(b[cs], b[cs + 1], b[cs + 2], b[cs + 3]);
+        if (lt === 'INFO') {
+          let q = cs + 4, g2 = 0;
+          while (q + 8 <= ce && g2++ < 100) {
+            const sid = String.fromCharCode(b[q], b[q + 1], b[q + 2], b[q + 3]);
+            const ssz = ((b[q + 4] | (b[q + 5] << 8) | (b[q + 6] << 16) | (b[q + 7] << 24)) >>> 0);
+            const ds = q + 8, de = Math.min(ce, ds + ssz);
+            const val = latin1(b, ds, de).replace(/\u0000+$/, '');
+            if (sid === 'INAM') put('title', val);
+            else if (sid === 'IART') put('artist', val);
+            else if (sid === 'IPRD') put('album', val);
+            else if (sid === 'ICRD') put('year', val);
+            else if (sid === 'IGNR') put('genre', val);
+            else if (sid === 'ITRK' || sid === 'IPRT') put('track', val);
+            q = ds + ssz + (ssz & 1);
+          }
+        }
+      }
+      p = cs + sz + (sz & 1);
+    }
+  }
+  function parseTags(input) {
+    const b = bytesOf(input);
+    const out = {};
+    const put = (k, v) => {
+      const key = k === 'albumartist' || k === 'album_artist' ? 'albumArtist' : k;
+      if (FIELD_KEYS.indexOf(key) < 0 || out[key]) return;
+      const val = cleanTagValue(key, v);
+      if (val) out[key] = val;
+    };
+    if (!b.length) return out;
+    try { id3v2(b, put); } catch (e) { /* not an ID3v2 tag */ }
+    try { flacTags(b, put); } catch (e) { /* not a FLAC tag */ }
+    try { oggTags(b, put); } catch (e) { /* not an Ogg tag */ }
+    try { mp4Tags(b, put); } catch (e) { /* not an MP4 tag */ }
+    try { riffTags(b, put); } catch (e) { /* not a RIFF tag */ }
+    if (!out.title && !out.artist && !out.album) { try { id3v1(b, put); } catch (e) { /* no ID3v1 tag */ } }
+    return out;
+  }
+
+  /* ---------- names: guess artist, album, title and year ---------- */
+  function baseOf(s) {
+    const t = str(s).replace(/\\/g, '/');
+    const i = t.lastIndexOf('/');
+    return i >= 0 ? t.slice(i + 1) : t;
+  }
+  function stripExt(s) { return str(s).replace(/\.[A-Za-z0-9]{1,5}$/, ''); }
+  function yearOf(s) {
+    const m = str(s).match(/(?:^|[\s._(\[{])((?:19|20)\d{2})(?=$|[\s._)\]}])/);
+    return m ? m[1] : '';
+  }
+  function cleanPart(s) {
+    let t = collapse(s);
+    for (let i = 0; i < 8; i++) {
+      const before = t;
+      t = t.replace(/\s*[\[(]\s*(?:19|20)\d{2}\s*[\])]\s*$/, '');
+      t = t.replace(/\s*[\[(]\s*([^\])]{1,40}?)\s*[\])]\s*$/, (m, inner) => {
+        const x = inner.trim();
+        return (JUNK.test(x) || /^(?:19|20)\d{2}$/.test(x) || /^(?:cd|disc|disk)\s*\d+$/i.test(x)) ? '' : m;
+      });
+      t = t.replace(/[\s._-]+(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|320|256|192|128|v0|v2|web-dl|webrip|web|bluray|b-luray|bdrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit)$/i, '');
+      t = t.replace(/[\s._-]+(?:discography)$/i, '');
+      t = t.replace(/\s*[-–—]\s*$/, '');
+      if (t === before) break;
+    }
+    return t.replace(/^[\s._\-–—]+|[\s._\-–—]+$/g, '').replace(/\s+/g, ' ').trim();
+  }
+  function parseName(name, opts) {
+    const o = opts || {};
+    let raw = baseOf(name);
+    if (!o.folder && !o.keepExt) raw = stripExt(raw);
+    let s = raw.normalize ? raw.normalize('NFKC') : raw;
+    s = s.replace(/[–—−]/g, '-').replace(/\u3000/g, ' ');
+    const out = { artist: '', album: '', title: '', year: yearOf(s), track: '', disc: '', raw: raw, discography: false, altArtist: '' };
+    const isDisc = /\bdiscography\b/i.test(s);
+    if (isDisc) {
+      out.discography = true;
+      s = s.replace(/[\s._-]*\bdiscography\b[\s._-]*/ig, ' ').trim();
+      s = s.replace(/\s*[-]\s*$/, '').trim();
+    }
+    let m = s.match(/(?:^|[\s._\-(\[])(?:cd|disc|disk)\s*0?(\d+)(?=$|[\s._\-)\]])/i);
+    if (m) { out.disc = String(Number(m[1])); s = s.replace(m[0], ' '); }
+    m = s.match(/^\s*(\d{1,3})(?:\s*[._-]\s*|\s+)(?=\S)/);
+    let lead = '';
+    if (m && !o.folder) { lead = String(Number(m[1])); s = s.slice(m[0].length); }
+    let parArtist = '';
+    m = s.match(/^\s*[(\[]\s*([^)\]]{1,80})\s*[)\]]\s*(.+)$/);
+    if (m) { parArtist = cleanPart(m[1]); s = m[2]; }
+    s = cleanPart(s);
+    if (out.discography && o.folder) {
+      if (parArtist && s) { out.artist = s; out.altArtist = parArtist; }
+      else out.artist = s || parArtist;
+      return out;
+    }
+    let parts = s.split(/\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 1 && o.folder && s.indexOf('-') >= 0) {
+      const un = s.split('-').map((x) => x.trim()).filter(Boolean);
+      if (un.length === 2 && un[0].length > 1 && un[1].length > 1) parts = un;
+    }
+    const isNum = (t) => /^\d{1,3}$/.test(t);
+    if (!o.folder && parts.length >= 4 && isNum(parts[parts.length - 2])) {
+      out.artist = parts[0]; out.album = parts.slice(1, -2).join(' - '); out.track = String(Number(parts[parts.length - 2])); out.title = parts[parts.length - 1];
+    } else if (!o.folder && parts.length >= 3 && isNum(parts[1])) {
+      out.artist = parts[0]; out.track = String(Number(parts[1])); out.title = parts.slice(2).join(' - ');
+    } else if (!o.folder && parts.length === 3) {
+      const q = parts[2].match(/^(\d{1,3})\s*[._-]?\s+(.+)$/);
+      if (q) { out.artist = parts[0]; out.album = parts[1]; out.track = String(Number(q[1])); out.title = q[2]; }
+    }
+    if (!out.title && !out.album && parts.length === 2) {
+      if (o.folder) { out.artist = parts[0]; out.album = parts[1]; }
+      else { out.artist = parts[0]; out.title = parts[1]; }
+    } else if (!out.title && !out.album && parts.length === 1) {
+      if (o.folder) out.album = parts[0]; else out.title = parts[0];
+    } else if (parts.length > 2 && !out.title && !out.album) {
+      out.artist = parts[0];
+      if (o.folder) out.album = parts.slice(1).join(' - '); else out.title = parts.slice(1).join(' - ');
+    }
+    if (lead && !out.track) out.track = lead;
+    if (parArtist && !out.artist) out.artist = parArtist;
+    return out;
+  }
+  function folderHint(path) {
+    const t = str(path).replace(/\\/g, '/').replace(/\/+$/, '');
+    const parts = t.split('/').filter(Boolean);
+    if (parts.length >= 2) return parts[parts.length - 2];
+    if (parts.length === 1 && /\.[A-Za-z0-9]{1,5}$/.test(parts[0]) && AUDIO_EXT.test(parts[0])) return '';
+    return parts.length === 1 ? parts[0] : '';
+  }
+  function guessHints(opts) {
+    const o = opts || {};
+    const tags = o.tags || {};
+    const fileGuess = o.name ? parseName(o.name, { folder: false }) : {};
+    const folderName = o.folder ? baseOf(o.folder) : '';
+    const folderGuess = folderName ? parseName(folderName, { folder: true }) : {};
+    const tagYear = cleanTagValue('year', tags.year || ''), tagTrack = cleanTagValue('track', tags.track || ''), tagDisc = cleanTagValue('disc', tags.disc || '');
+    const out = {
+      artist: collapse(tags.artist || '') || collapse(fileGuess.artist || '') || collapse(folderGuess.artist || '') || '',
+      album: collapse(tags.album || '') || collapse(folderGuess.album || '') || collapse(fileGuess.album || '') || '',
+      title: collapse(tags.title || '') || collapse(fileGuess.title || '') || '',
+      year: tagYear || collapse(fileGuess.year || '') || collapse(folderGuess.year || '') || '',
+      track: tagTrack || collapse(fileGuess.track || '') || '',
+      disc: tagDisc || collapse(fileGuess.disc || '') || '',
+      albumArtist: collapse(tags.albumArtist || '') || '',
+      genre: collapse(tags.genre || '') || '',
+      altArtist: collapse(folderGuess.altArtist || ''),
+      sources: {},
+    };
+    out.sources.artist = tags.artist ? 'tag' : (fileGuess.artist ? 'file name' : (folderGuess.artist ? 'folder name' : ''));
+    out.sources.album = tags.album ? 'tag' : (folderGuess.album ? 'folder name' : (fileGuess.album ? 'file name' : ''));
+    out.sources.year = tagYear ? 'tag' : (fileGuess.year ? 'file name' : (folderGuess.year ? 'folder name' : ''));
+    out.sources.title = tags.title ? 'tag' : (fileGuess.title ? 'file name' : '');
+    return out;
+  }
+  function formatRelease(r) {
+    const x = r || {};
+    const artist = collapse(x.artist || ''), album = collapse(x.album || x.title || '');
+    let year = collapse(x.year || '');
+    if (year && !/^\d{4}$/.test(year)) { const m = year.match(/(?:19|20)\d{2}/); year = m ? m[0] : ''; }
+    let name;
+    if (artist && album) name = artist + ' - ' + album;
+    else name = album || artist || '';
+    if (year) name += (name ? ' (' + year + ')' : year);
+    return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /* ---------- compare a local guess with an online release ---------- */
+  function normKey(s) {
+    let t = str(s);
+    if (t.normalize) t = t.normalize('NFKD');
+    t = t.replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    t = t.replace(/&/g, ' and ').replace(/['\u2018\u2019`]/g, '').replace(/[^a-z0-9\u00c0-\u024f\u0370-\u1fff\u3040-\u9fff\uac00-\ud7af]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return t;
+  }
+  function stripSuffix(x) { return x.replace(/\s+(?:single|ep|album)$/i, '').trim(); }
+  function sameText(a, b) {
+    if (!a || !b) return null;
+    const na = normKey(a), nb = normKey(b);
+    if (na && nb && (na === nb || stripSuffix(na) === nb || na === stripSuffix(nb) || stripSuffix(na) === stripSuffix(nb))) return true;
+    let ra = '', rb = '';
+    try {
+      let N = root.FileCraftNames;
+      if (!N && typeof require === 'function') { try { N = require('./names.js'); } catch (e2) { N = null; } }
+      if (N && typeof N.romanize === 'function') { ra = normKey(N.romanize(a)); rb = normKey(N.romanize(b)); }
+    } catch (e) { /* romanize is optional */ }
+    if (ra && rb && (ra === rb || stripSuffix(ra) === rb || ra === stripSuffix(rb))) return true;
+    return false;
+  }
+  function compare(local, rel) {
+    const L = local || {}, R = rel || {};
+    const fields = [];
+    const add = (key, label) => {
+      const lv = collapse(L[key] || ''), rv = collapse(R[key] || (key === 'album' ? R.title : '') || '');
+      const same = (lv && rv) ? sameText(lv, rv) : null;
+      fields.push({ key: key, label: label, local: lv, remote: rv, same: same });
+    };
+    add('artist', 'Artist');
+    add('album', 'Album');
+    add('year', 'Year');
+    const fa = fields[0], fl = fields[1], fy = fields[2];
+    let st = 'new', label = 'Not in this file';
+    if (fl.local || fa.local) {
+      if (fl.same === false) { st = 'differ'; label = 'Album differs'; }
+      else if (fa.same === false) { st = 'differ'; label = 'Artist differs'; }
+      else if (fl.same === true && fy.same === false) { st = 'differ'; label = 'Year differs'; }
+      else if (fl.same === true && (fa.same === true || fa.same === null)) { st = 'match'; label = 'Matches'; }
+      else if (fl.same === null && fa.same === true) { st = 'match'; label = 'Artist matches'; }
+      else { st = 'match'; label = 'Likely match'; }
+    }
+    return { state: st, label: label, same: st === 'match', fields: fields, diffs: fields.filter((f) => f.same === false) };
+  }
+
+  /* ---------- online lookup: MusicBrainz first, iTunes Search API as fallback ---------- */
+  let mbNextAt = 0;
+  function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+  function cleanQuery(s) { return collapse(s).replace(/["\\:]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function musicbrainzQuery(q) {
+    const x = q || {};
+    const artist = cleanQuery(x.artist), album = cleanQuery(x.album), title = cleanQuery(x.title);
+    const bits = [];
+    if (album) bits.push('release:"' + album + '"');
+    else if (!artist && title) bits.push('release:"' + title + '"');
+    if (artist) bits.push('artist:"' + artist + '"');
+    if (!bits.length && x.text) bits.push(cleanQuery(x.text));
+    return bits.join(' AND ');
+  }
+  function mbCandidate(r) {
+    const artist = (r['artist-credit'] || []).map((a) => (a.name || (a.artist && a.artist.name) || '') + (a.joinphrase || '')).join('').replace(/\s+/g, ' ').trim();
+    const rg = r['release-group'] || {};
+    const types = [rg['primary-type']].concat(rg['secondary-types'] || []).filter(Boolean);
+    const labels = [], formats = [];
+    for (const li of r['label-info'] || []) { const n = li && li.label && li.label.name; if (n && labels.indexOf(n) < 0) labels.push(n); }
+    for (const md of r.media || []) { if (md && md.format && formats.indexOf(md.format) < 0) formats.push(md.format); }
+    return {
+      id: str(r.id), title: collapse(r.title), artist: artist,
+      year: (str(r.date).match(/(?:19|20)\d{2}/) || [''])[0], date: str(r.date),
+      country: str(r.country), status: str(r.status), type: types.join(' + '),
+      tracks: Number(r['track-count']) || 0, formats: formats.join(', '), label: labels.join(', '),
+      score: Number(r.score) || 0, source: 'MusicBrainz', url: r.id ? 'https://musicbrainz.org/release/' + r.id : '',
+    };
+  }
+  function itCandidate(r) {
+    return {
+      id: r.collectionId ? 'itunes-' + r.collectionId : '', title: collapse(r.collectionName), artist: collapse(r.artistName),
+      year: (str(r.releaseDate).match(/(?:19|20)\d{2}/) || [''])[0], date: str(r.releaseDate).slice(0, 10),
+      country: str(r.country), status: '', type: collapse(r.collectionType || 'Album'),
+      tracks: Number(r.trackCount) || 0, formats: '', label: collapse(r.copyright || ''), score: 0,
+      source: 'iTunes', url: str(r.collectionViewUrl),
+    };
+  }
+  async function lookup(q, opts) {
+    const o = opts || {};
+    const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) throw new Error('This browser cannot look up albums.');
+    const x = typeof q === 'string' ? { text: q } : (q || {});
+    const limit = Math.max(1, Math.min(12, Number(o.limit) || 6));
+    let mbErr = '';
+    if (o.source !== 'itunes') {
+      const mq = musicbrainzQuery(x);
+      if (mq) {
+        try {
+          const now = Date.now();
+          if (now < mbNextAt) await sleep(mbNextAt - now);
+          mbNextAt = Date.now() + 1100;
+          const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
+          const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+          if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
+          const data = await res.json();
+          const list = (data.releases || []).map(mbCandidate).filter((c) => c.title);
+          if (list.length) return { source: 'MusicBrainz', query: mq, candidates: list, note: '' };
+        } catch (e) { mbErr = (e && e.message) || String(e); }
+      }
+    }
+    let itErr = '';
+    if (o.source !== 'musicbrainz') {
+      const term = collapse(x.artist && (x.album || x.title) ? x.artist + ' ' + (x.album || x.title) : (x.album || x.title || x.text || x.artist || ''));
+      if (term) {
+        try {
+          const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(term) + '&media=music&entity=album&limit=' + limit;
+          const res = await fetchFn(url);
+          if (!res.ok) throw new Error('iTunes answered with HTTP ' + res.status + '.');
+          const data = await res.json();
+          const list = (data.results || []).filter((r) => r && (r.wrapperType === 'collection' || r.collectionName)).map(itCandidate).filter((c) => c.title);
+          if (list.length) return { source: 'iTunes', query: term, candidates: list, note: mbErr ? 'MusicBrainz did not answer (' + mbErr + '). Results come from the iTunes Search API.' : '' };
+        } catch (e) { itErr = (e && e.message) || String(e); }
+      }
+    }
+    const msg = itErr || mbErr || 'No album was found.';
+    return { source: '', query: '', candidates: [], note: msg };
+  }
+
+  const api = {
+    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, compare, sameText, normKey,
+    musicbrainzQuery, lookup,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.FileCraftAlbums = api;
+})(typeof window !== 'undefined' ? window : globalThis);

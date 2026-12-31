@@ -849,6 +849,27 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 73 adds an **album check** for audio files and folders: tags and name guesses, formatted release names, and an online lookup to double-check album names and information.
+- **Album check for an audio file (Overview tab).** A new **Album check** card reads the audio tags in the file
+  (ID3v2.2/2.3/2.4 and ID3v1, FLAC and Ogg Vorbis comments, MP4/M4A, WAV/AIFF INFO), guesses artist, album, title,
+  year and track from the file name and its parent folder name (tags win; the card says where each value came from),
+  and shows a formatted name `Artist - Album (Year)`. Press **Look up album** (or edit the search text first) to ask
+  MusicBrainz, with the iTunes Search API as fallback. Results show `Artist - Album (Year)`, release type, tracks,
+  formats, label, country, year and the match check against this file (`Best match`, `Matches`, `Album differs`,
+  `Artist differs`, `Year differs`, with the two values shown), plus **Copy name** and **Open on MusicBrainz/iTunes**.
+  Only the search text goes out; the file is not uploaded.
+- **Album names in a folder (Case files folder panel).** A new **Album names…** button in a folder header opens a
+  dialog with one row for each subfolder and audio file in that folder: the formatted guess from the name (and the
+  audio tags for files, read from the first 1 MB), a **Look up** button on each row and **Look up all** (one request
+  at a time, MusicBrainz spaced 1 second apart). Each row then shows the top results with the same match check.
+  Folder-only guesses (no tags) show the formatted name for the folder name, and a discography folder such as
+  `(三月のパンタシア) Sangatsu no Phantasia - Discography` looks up the artist name.
+- **Formatting and helpers.** `js/albums.js` (`window.FileCraftAlbums`): `parseName`, `folderHint`, `guessHints`,
+  `parseTags`, `formatRelease`, `compare`, `sameText`, `musicbrainzQuery` and `lookup` (fetch injectable for tests);
+  new `test/albums.test.js` (6 tests).
+- Build 72 resizable panel and tighter rows stay the same. 682 extensions are listed and 610 are supported.
+  Tests: 109 pass.
+
 Build 72 makes the Case files panel resizable and the Case files tree rows much tighter.
 - **Resize the Case files panel.** A slim handle sits between the Case files panel and the file report. Drag it to
   set the panel width (200 to 900 px; the limit leaves room for the report). Double-click the handle to reset it to

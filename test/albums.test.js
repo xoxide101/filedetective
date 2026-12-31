@@ -1,0 +1,174 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Albums = require('../js/albums.js');
+
+test('guess artist, album, title, year and track from file and folder names', () => {
+  assert.deepEqual(
+    (({ artist, album, year }) => ({ artist, album, year }))(Albums.parseName('Artist Name - Album Name (2020) [FLAC]', { folder: true })),
+    { artist: 'Artist Name', album: 'Album Name', year: '2020' }
+  );
+  assert.deepEqual(
+    (({ artist, album }) => ({ artist, album }))(Albums.parseName('Artist-Album', { folder: true })),
+    { artist: 'Artist', album: 'Album' }
+  );
+  assert.deepEqual(
+    (({ artist, album }) => ({ artist, album }))(Albums.parseName('Sangatsu no Phantasia - Albums', { folder: true })),
+    { artist: 'Sangatsu no Phantasia', album: 'Albums' }
+  );
+  const tr = Albums.parseName('01 - Sangatsu no Phantasia - Koi wa Kirai.mp3');
+  assert.equal(tr.track, '1');
+  assert.equal(tr.artist, 'Sangatsu no Phantasia');
+  assert.equal(tr.title, 'Koi wa Kirai');
+  const d = Albums.parseName('(三月のパンタシア) Sangatsu no Phantasia - Discography', { folder: true });
+  assert.equal(d.discography, true);
+  assert.equal(d.artist, 'Sangatsu no Phantasia');
+  assert.equal(d.altArtist, '三月のパンタシア');
+  assert.equal(Albums.parseName('Album', { folder: true }).album, 'Album');
+  assert.equal(Albums.folderHint('/music/Sangatsu no Phantasia - Albums/01 Track.mp3'), 'Sangatsu no Phantasia - Albums');
+});
+
+test('guessHints keeps tags first and fills gaps from the folder and file name', () => {
+  const h = Albums.guessHints({ name: '01 - Track One.mp3', folder: 'Artist - Album (2020)', tags: { title: 'Real Title' } });
+  assert.equal(h.title, 'Real Title');
+  assert.equal(h.artist, 'Artist');
+  assert.equal(h.album, 'Album');
+  assert.equal(h.year, '2020');
+  assert.equal(h.track, '1');
+  assert.equal(h.sources.title, 'tag');
+  assert.equal(h.sources.album, 'folder name');
+  const t = Albums.guessHints({ name: 'x.mp3', folder: 'x', tags: { artist: 'Tag Artist', album: 'Tag Album', year: '1999-05-01' } });
+  assert.equal(t.artist, 'Tag Artist');
+  assert.equal(t.album, 'Tag Album');
+  assert.equal(t.year, '1999');
+});
+
+test('formatRelease makes a readable "Artist - Album (Year)" name', () => {
+  assert.equal(Albums.formatRelease({ artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020' }), 'Sangatsu no Phantasia - 四角運命 (2020)');
+  assert.equal(Albums.formatRelease({ album: 'Bad: Album?', year: '1999' }), 'Bad Album (1999)');
+  assert.equal(Albums.formatRelease({ artist: 'A', album: 'B' }), 'A - B');
+  assert.equal(Albums.formatRelease({ title: 'Only Album', year: '2001-03-04' }), 'Only Album (2001)');
+  assert.equal(Albums.formatRelease({}), '');
+});
+
+test('compare marks matches and differences in album, artist and year', () => {
+  const local = { artist: 'Sangatsu no Phantasia', album: 'Albums', year: '2020' };
+  const ok = Albums.compare(local, { artist: 'sangatsu no phantasia', title: 'Albums', year: '2020' });
+  assert.equal(ok.state, 'match');
+  assert.equal(ok.same, true);
+  assert.equal(ok.diffs.length, 0);
+  const year = Albums.compare(local, { artist: 'Sangatsu no Phantasia', title: 'Albums', year: '2019' });
+  assert.equal(year.state, 'differ');
+  assert.equal(year.label, 'Year differs');
+  const alb = Albums.compare(local, { artist: 'Sangatsu no Phantasia', title: 'Other', year: '2020' });
+  assert.equal(alb.state, 'differ');
+  assert.equal(alb.label, 'Album differs');
+  /* Romanized names compare equal when FileCraftNames is loaded. */
+  assert.equal(Albums.sameText('Otchyot', 'Отчёт'), true);
+  const none = Albums.compare({}, { artist: 'A', title: 'B' });
+  assert.equal(none.state, 'new');
+});
+
+function id3v23(frames) {
+  const body = [];
+  for (const [id, text] of frames) {
+    const t = Buffer.from(text, 'utf8');
+    const data = Buffer.concat([Buffer.from([3]), t]);
+    const h = Buffer.alloc(10);
+    h.write(id, 0, 'ascii');
+    h.writeUInt32BE(data.length, 4);
+    body.push(h, data);
+  }
+  const data = Buffer.concat(body);
+  const h = Buffer.alloc(10);
+  h.write('ID3', 0, 'ascii');
+  h[3] = 3;
+  const sz = data.length;
+  h[6] = (sz >> 21) & 0x7f; h[7] = (sz >> 14) & 0x7f; h[8] = (sz >> 7) & 0x7f; h[9] = sz & 0x7f;
+  return Buffer.concat([h, data]);
+}
+function flacBytes(fields) {
+  const vendor = Buffer.from('filecraft test');
+  const out = [];
+  const vh = Buffer.alloc(4); vh.writeUInt32LE(vendor.length, 0); out.push(vh, vendor);
+  const ch = Buffer.alloc(4); ch.writeUInt32LE(fields.length, 0); out.push(ch);
+  for (const s of fields) { const b = Buffer.from(s, 'utf8'); const l = Buffer.alloc(4); l.writeUInt32LE(b.length, 0); out.push(l, b); }
+  const block = Buffer.concat(out);
+  const hdr = Buffer.from([0x84, (block.length >> 16) & 0xff, (block.length >> 8) & 0xff, block.length & 0xff]);
+  return Buffer.concat([Buffer.from('fLaC'), hdr, block]);
+}
+
+test('read tags from ID3v2, FLAC and ID3v1', () => {
+  const tags = Albums.parseTags(id3v23([['TIT2', 'Koi wa Kirai'], ['TPE1', 'Sangatsu no Phantasia'], ['TALB', '四角運命'], ['TDRC', '2020'], ['TRCK', '3/12']]));
+  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '3' });
+  const f = Albums.parseTags(flacBytes(['TITLE=Koi wa Kirai', 'ARTIST=Sangatsu no Phantasia', 'ALBUM=Four-corner fate', 'DATE=2020-01-01', 'TRACKNUMBER=3', 'DISCNUMBER=1']));
+  assert.equal(f.title, 'Koi wa Kirai');
+  assert.equal(f.artist, 'Sangatsu no Phantasia');
+  assert.equal(f.album, 'Four-corner fate');
+  assert.equal(f.year, '2020');
+  assert.equal(f.track, '3');
+  assert.equal(f.disc, '1');
+  /* ID3v1 at the end of the file. */
+  const v1 = Buffer.alloc(128);
+  v1.write('TAG', 0, 'ascii');
+  v1.write('Old Title', 3, 'ascii');
+  v1.write('Old Artist', 33, 'ascii');
+  v1.write('Old Album', 63, 'ascii');
+  v1.write('1987', 93, 'ascii');
+  const one = Albums.parseTags(Buffer.concat([Buffer.alloc(64, 0xff), v1]));
+  assert.equal(one.title, 'Old Title');
+  assert.equal(one.artist, 'Old Artist');
+  assert.equal(one.album, 'Old Album');
+  assert.equal(one.year, '1987');
+  assert.deepEqual(Albums.parseTags(new Uint8Array([1, 2, 3])), {});
+});
+
+test('lookup uses MusicBrainz first and falls back to the iTunes Search API', async () => {
+  const calls = [];
+  const mbJson = {
+    releases: [{
+      id: 'mb-1', title: 'Albums', score: 100, date: '2020-04-01', country: 'JP', status: 'Official',
+      'artist-credit': [{ name: 'Sangatsu no Phantasia', joinphrase: '' }],
+      'release-group': { 'primary-type': 'Album', 'secondary-types': [] },
+      'label-info': [{ label: { name: 'Sacra Music' } }],
+      media: [{ format: 'CD' }, { format: 'CD' }], 'track-count': 12,
+    }],
+  };
+  const fake = async (url) => {
+    calls.push(url);
+    if (/musicbrainz/.test(url)) return { ok: true, status: 200, json: async () => mbJson };
+    throw new Error('iTunes should not be called');
+  };
+  const res = await Albums.lookup({ artist: 'Sangatsu no Phantasia', album: 'Albums' }, { fetch: fake });
+  assert.equal(res.source, 'MusicBrainz');
+  assert.equal(res.candidates.length, 1);
+  const c = res.candidates[0];
+  assert.equal(c.artist, 'Sangatsu no Phantasia');
+  assert.equal(c.title, 'Albums');
+  assert.equal(c.year, '2020');
+  assert.equal(c.type, 'Album');
+  assert.equal(c.tracks, 12);
+  assert.equal(c.formats, 'CD');
+  assert.equal(c.label, 'Sacra Music');
+  assert.equal(c.url, 'https://musicbrainz.org/release/mb-1');
+  assert.equal(Albums.musicbrainzQuery({ artist: 'A', album: 'B' }), 'release:"B" AND artist:"A"');
+  assert.equal(Albums.musicbrainzQuery({ artist: 'A' }), 'artist:"A"');
+  assert.equal(Albums.musicbrainzQuery({ text: 'A B' }), 'A B');
+  /* iTunes fallback when MusicBrainz returns nothing. */
+  const itJson = { results: [{ wrapperType: 'collection', collectionName: '方寸', artistName: 'Sangatsu no Phantasia', collectionId: 42, releaseDate: '2018-03-07T08:00:00Z', trackCount: 10, copyright: '2018 Sacra Music', collectionViewUrl: 'https://music.apple.com/album/42' }] };
+  const fake2 = async (url) => {
+    calls.push(url);
+    if (/musicbrainz/.test(url)) return { ok: true, status: 200, json: async () => ({ releases: [] }) };
+    return { ok: true, status: 200, json: async () => itJson };
+  };
+  const res2 = await Albums.lookup({ artist: 'Sangatsu no Phantasia' }, { fetch: fake2 });
+  assert.equal(res2.source, 'iTunes');
+  assert.equal(res2.candidates[0].title, '方寸');
+  assert.equal(res2.candidates[0].year, '2018');
+  assert.equal(res2.candidates[0].tracks, 10);
+  assert.equal(res2.candidates[0].url, 'https://music.apple.com/album/42');
+  const fail = async () => { throw new Error('offline'); };
+  const res3 = await Albums.lookup({ artist: 'X' }, { fetch: fail });
+  assert.equal(res3.candidates.length, 0);
+  assert.equal(res3.note, 'offline');
+});
