@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 44;
+  const BUILD = 45;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -812,8 +812,8 @@
     }
     const others = named.filter((d) => !cur || d.slug !== cur.slug);
     if (others.length) {
-      html += '<div class="fc-lib-ctx-sub">Switch active database</div>';
-      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '">' + esc(d.name) + dbBits(d) + '</button>';
+      html += '<div class="fc-lib-ctx-sub">Use this database · go to Home</div>';
+      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and go to the Home screen."><b>Use &quot;' + esc(d.name) + '&quot;</b>' + dbBits(d) + '</button>';
     }
     html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
     const tempNote = browser && curIsTemp
@@ -2986,8 +2986,8 @@
       (async () => {
         try {
           const db = await window.FileCraftCatalog.switchDatabaseBySlug(slug);
+          goHome();
           await refreshDbBar();
-          renderSidebar();
           toast('Using database "' + db.name + '".');
         } catch (e) { toast('Could not change database: ' + ((e && e.message) || e)); }
       })();
@@ -3766,6 +3766,7 @@
     });
     window.addEventListener('fc-library-close', () => { render(); refreshDbBar(); });
     window.addEventListener('fc-library-changed', () => { if (!document.body.classList.contains('lib-mode')) refreshDbBar(); });
+    window.addEventListener('fc-go-home', () => { goHome(); refreshDbBar(); });
     window.addEventListener('fc-db-emptied', (e) => {
       const d = (e && e.detail) || {};
       if (d.name) revertSavedFromDb(d.name, d.slug || '');

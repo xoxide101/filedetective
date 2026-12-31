@@ -612,12 +612,12 @@
       const bytes = libs.reduce((s, l) => s + (Number(l.totalBytes) || 0), 0);
       html.push('<div class="fc-lib-filecard fc-lib-filedb' + (d.slug === curSlug ? ' on' : '') + '">' +
         '<div class="fc-lib-filerow"><div class="fc-lib-filemain">' +
-          '<b>' + esc(d.name) + '</b> <span class="fc-lib-tag' + (master ? ' ok' : '') + '">' + (master ? 'MASTER DB' : 'DB') + '</span>' + (d.slug === curSlug ? ' <span class="fc-lib-tag">current</span>' : '') +
+          '<b>' + esc(d.name) + '</b> <span class="fc-lib-tag' + (master ? ' ok' : '') + '">' + (master ? 'MASTER DB' : 'DB') + '</span>' + (d.slug === curSlug ? ' <span class="fc-lib-tag ok">in use</span>' : '') +
           '<br><span class="fc-lib-path">' + (browser ? 'Saved in this browser · slug ' + esc(d.slug) : esc(d.path || d.slug)) + '</span>' +
           '<div class="fc-lib-meta"><span>' + libs.length + ' folder' + (libs.length === 1 ? '' : 's') + ' · ' + (filesCount === 1 ? '1 file' : filesCount + ' files') + ' · ' + fmtBytes(bytes) + (browser ? '' : ' · SQLite on the local server') + '</span></div>' +
         '</div><div class="fc-lib-fileacts">' +
           (browser ? '' : '<button class="btn sm" type="button" data-action="lib-fm-addfolders" data-slug="' + esc(d.slug) + '">Add folders…</button>') +
-          (d.slug === curSlug ? '' : '<button class="btn sm" type="button" data-action="lib-fm-use" data-slug="' + esc(d.slug) + '">Load / Use</button>') +
+          (d.slug === curSlug ? '' : '<button class="btn sm primary" type="button" data-action="lib-fm-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and go to the Home screen.">Use this database</button>') +
           (browser && !master ? '<button class="btn sm" type="button" data-action="lib-fm-master" data-slug="' + esc(d.slug) + '">Set as master</button>' : '') +
           '<button class="btn sm" type="button" data-action="lib-fm-rename" data-slug="' + esc(d.slug) + '">Rename</button>' +
           (browser ? '<button class="btn sm" type="button" data-action="lib-fm-copy" data-slug="' + esc(d.slug) + '">Save copy</button>' : '') +
@@ -797,6 +797,8 @@
     if (!slug || L.dbBusy) return;
     closeFilesModal();
     await switchDatabase(slug);
+    /* Use this database: leave the File library and show the Home screen with the database active. */
+    if (slug === L.db) window.dispatchEvent(new CustomEvent('fc-go-home'));
   }
   async function fmMaster(slug) {
     if (!window.FileCraftBrowser || !slug || L.dbBusy) return;
