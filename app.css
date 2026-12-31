@@ -613,6 +613,7 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-rowacts { flex: none; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .fc-lib-empty { background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius); padding: 22px 18px; color: var(--ink-2); font-size: 13.5px; }
 .fc-lib-empty b { color: var(--ink); }
+.fc-lib-emptyacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .fc-lib-more { display: flex; justify-content: center; padding: 12px 0 0; }
 .fc-lib-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
 .fc-lib-stat { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 12px; }

@@ -74,7 +74,7 @@
     bsort: 'name', fq: '', hist: [], hi: -1, selAnchorKey: '', selShift: false,
     pal: { open: false, q: '', items: [], active: 0, token: 0, timer: 0 },
     qp: { open: false, id: 0, rows: [], index: 0, url: '', token: 0 },
-    cmp: null, cmpToken: 0, clean: null,
+    cmp: null, cmpToken: 0, clean: null, landDb: false,
     dl: { items: [], settings: null, loading: false, loaded: false, timer: 0, err: '', form: { url: '', filename: '', sha256: '', target: '' } },
   };
   function modeDbKey() { return L.storeMode === 'browser' ? 'fc-lib-db-browser' : 'fc-lib-db'; }
@@ -460,14 +460,22 @@
     $('fc-lib-body').innerHTML = '<div class="fc-lib-empty">' + html + '</div>';
     $('fc-lib-more').innerHTML = '';
   }
+  function addSourceButtonsHTML() {
+    return '<div class="fc-lib-emptyacts">' +
+      (L.storeMode === 'browser'
+        ? '<button class="btn sm primary" type="button" data-action="lib-browser-add">Add folder…</button>'
+        : '<button class="btn sm primary" type="button" data-action="lib-pick-folder">Choose folder…</button>') +
+      '<button class="btn sm" type="button" data-action="lib-add-files" title="Add single files to the current database as a new source.">Add files…</button>' +
+    '</div>';
+  }
   function showNoSource() {
     setMeta('');
     renderCrumbs();
     const nm = currentDbName();
     const dbTxt = nm ? '<b>"' + esc(nm) + '"</b>' : 'this database';
     if (!L.libs.length) {
-      if (L.storeMode === 'browser') showEmpty('<b>No sources yet in ' + dbTxt + '.</b> Press <b>Add folder…</b> on the left, or drop a folder in, to save its files into this database.');
-      else showEmpty('<b>No sources yet in ' + dbTxt + '.</b> Type a folder path on the left and press <b>Scan folder</b>, or drop a folder in. The folder tree stays the same under its source.');
+      if (L.storeMode === 'browser') showEmpty('<b>No files yet in ' + dbTxt + '.</b> Add a folder or single files to this database. Its folders and files show here in the tree, ready to open, preview and search.' + addSourceButtonsHTML());
+      else showEmpty('<b>No sources yet in ' + dbTxt + '.</b> Type a folder path on the left and press <b>Scan folder</b>, or add a folder or files here. The folder tree stays the same under its source.' + addSourceButtonsHTML());
     } else showEmpty('<b>Pick a source</b> on the left to browse its folder tree, or press <b>All sources</b> and type in the search box.');
   }
   function showLoadError(message) {
@@ -484,6 +492,20 @@
     if (!L.libs.some(isBusy)) return;
     L.pollTimer = setTimeout(() => { refreshLibraries({ poll: true }); }, 1100);
   }
+  /* After a database selection: show its files in the folder tree (Browse), or the add buttons when it is empty. */
+  function landOnDatabase() {
+    const libs = L.libs || [];
+    if (!libs.length) {
+      L.activeId = 0; L.path = ''; L.tab = 'browse';
+    } else {
+      if (!(L.activeId > 0 && libs.some((l) => l.id === L.activeId))) { L.activeId = libs[0].id; L.path = ''; }
+      if (L.tab !== 'browse') L.tab = 'browse';
+    }
+    resetBrowseNav();
+    L.crumbs = []; L.folders = []; L.browseFiles = []; L.rows = []; L.totalFiles = 0; L.total = 0; L.loading = false; L.loadToken++;
+    syncTab();
+    renderSources(); renderSourceBar(); renderWorkTabs(); renderPins(); renderViewBtns(); renderProgress(); renderTabs(); renderCrumbs();
+  }
   async function refreshLibraries(opts) {
     const o = opts || {};
     let data;
@@ -497,7 +519,7 @@
     if (L.tabsKey !== tabsKey() || !L.tabs.length) {
       loadTabsFor(tabsKey());
       if (L.activeId > 0 && !L.libs.some((l) => l.id === L.activeId)) {
-        L.activeId = L.libs.length ? L.libs[0].id : 0; L.path = ''; L.tab = L.activeId > 0 ? 'browse' : 'search';
+        L.activeId = L.libs.length ? L.libs[0].id : 0; L.path = ''; L.tab = 'browse';
         syncTab();
       }
       L.needLoad = true;
@@ -506,18 +528,24 @@
     }
     if (L.pinsKey !== pinsKey()) loadPinsFor(pinsKey());
     renderSources(); renderSourceBar(); renderWorkTabs(); renderPins(); renderViewBtns(); renderProgress(); renderTabs();
+    if (L.landDb) {
+      L.landDb = false;
+      L.needLoad = true;
+      landOnDatabase();
+    }
     if (L.needLoad) {
-      L.needLoad = false;
-      if (L.activeId === 0 && L.tab !== 'downloads') { L.tab = 'search'; renderTabs(); }
-      const lib = activeLib();
-      L.activeWasBusy = lib ? isBusy(lib) : false;
-      if (L.open) await loadActive();
-    } else {
+      if (L.open) {
+        L.needLoad = false;
+        const lib = activeLib();
+        L.activeWasBusy = lib ? isBusy(lib) : false;
+        await loadActive();
+      }
+    } else if (L.open) {
       const lib = activeLib();
       const busy = isBusy(lib);
       if (lib && L.activeWasBusy && !busy) {
         L.activeWasBusy = false;
-        if (L.open) await loadActive();
+        await loadActive();
       } else if (lib) {
         L.activeWasBusy = busy;
       }
@@ -639,7 +667,7 @@
           '<div class="fc-lib-meta"><span>' + libs.length + ' folder' + (libs.length === 1 ? '' : 's') + ' · ' + (filesCount === 1 ? '1 file' : filesCount + ' files') + ' · ' + fmtBytes(bytes) + (browser ? '' : ' · SQLite on the local server') + '</span></div>' +
         '</div><div class="fc-lib-fileacts">' +
           (browser ? '' : '<button class="btn sm" type="button" data-action="lib-fm-addfolders" data-slug="' + esc(d.slug) + '">Add folders…</button>') +
-          (d.slug === curSlug ? '' : '<button class="btn sm primary" type="button" data-action="lib-fm-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and go to the Home screen.">Use this database</button>') +
+          (d.slug === curSlug ? '' : '<button class="btn sm primary" type="button" data-action="lib-fm-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and show its files in the folder tree.">Use this database</button>') +
           (browser && !master ? '<button class="btn sm" type="button" data-action="lib-fm-master" data-slug="' + esc(d.slug) + '">Set as master</button>' : '') +
           '<button class="btn sm" type="button" data-action="lib-fm-rename" data-slug="' + esc(d.slug) + '">Rename</button>' +
           (browser ? '<button class="btn sm" type="button" data-action="lib-fm-copy" data-slug="' + esc(d.slug) + '">Save copy</button>' : '') +
@@ -818,9 +846,8 @@
   async function fmUse(slug) {
     if (!slug || L.dbBusy) return;
     closeFilesModal();
+    /* Use this database: stay in the File library and show its files in the folder tree. */
     await switchDatabase(slug);
-    /* Use this database: leave the File library and show the Home screen with the database active. */
-    if (slug === L.db) window.dispatchEvent(new CustomEvent('fc-go-home'));
   }
   async function fmMaster(slug) {
     if (!window.FileCraftBrowser || !slug || L.dbBusy) return;
@@ -1136,7 +1163,7 @@
   function validateTabs() {
     for (const t of L.tabs) {
       if (t.activeId > 0 && !L.libs.some((l) => l.id === t.activeId)) { t.activeId = 0; t.path = ''; }
-      if (!t.activeId) { t.activeId = 0; t.path = ''; if (t.tab === 'browse') t.tab = 'search'; }
+      if (!t.activeId) { t.activeId = 0; t.path = ''; }
       if (['browse', 'search', 'analysis', 'storage', 'downloads'].indexOf(t.tab) < 0) t.tab = 'browse';
     }
   }
@@ -1889,7 +1916,7 @@
       if (!L.libs.length) {
         const nm = currentDbName();
         const dbTxt = nm ? '<b>"' + esc(nm) + '"</b>' : 'this database';
-        showEmpty('<b>No sources yet in ' + dbTxt + '.</b> ' + (L.storeMode === 'browser' ? 'Press <b>Add folder…</b> on the left to save a folder into this database, then search its names and text here.' : 'Add a folder on the left, then search its names and text here.'));
+        showEmpty('<b>No files yet in ' + dbTxt + '.</b> ' + (L.storeMode === 'browser' ? 'Add a folder or single files to this database, then open, preview and search them here.' : 'Add a folder or files on the left, then open, preview and search them here.') + addSourceButtonsHTML());
         return;
       }
       if (L.q) showEmpty('No files match <b>' + esc(L.q) + '</b> in ' + esc(scope) + '. Try fewer words, All words, or another source.');
@@ -2690,6 +2717,7 @@
       rememberDb(out.database.slug);
       L.dbNote = prevNote && prevNote.slug !== out.database.slug ? prevNote : null;
       if (L.booted && L.bootedMode === L.storeMode) {
+        L.landDb = true;
         await refreshAfterDbChange();
         await loadDatabases();
       } else {
@@ -2711,10 +2739,12 @@
       L.dbBusy = true;
       try {
         rememberDb(slug);
+        L.landDb = true;
         await refreshAfterDbChange();
         await loadDatabases();
       } catch (e) {
         rememberDb(old);
+        L.landDb = true;
         try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
         throw e;
       } finally { L.dbBusy = false; }
@@ -2840,12 +2870,14 @@
     L.dbNote = null;
     L.dbBusy = true;
     rememberDb(slug);
+    L.landDb = true;
     try {
       await refreshAfterDbChange();
       await loadDatabases();
-      toast('Using database "' + ((dbInfo(slug) || {}).name || slug) + '".');
+      toast('Using database "' + ((dbInfo(slug) || {}).name || slug) + '". Its files are in the file tree.');
     } catch (e) {
       rememberDb(old);
+      L.landDb = true;
       try { await refreshAfterDbChange(); await loadDatabases(); } catch (e2) { /* ignore */ }
       toast('Could not change database: ' + (e.message || e));
     } finally { L.dbBusy = false; }
@@ -2867,6 +2899,7 @@
       rememberDb(out.database.slug);
       L.dbNote = prevNote && prevNote.slug !== out.database.slug ? prevNote : null;
       if (inp) inp.value = '';
+      L.landDb = true;
       await refreshAfterDbChange();
       await loadDatabases();
       const note = dbNoteText();
@@ -3000,6 +3033,12 @@
     }
     const pick = $('fc-lib-folder'); if (pick) pick.click();
   }
+  async function addPickedFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const entries = { files: list.map((f) => ({ file: f, rel: f.name })), dirs: [] };
+    await uploadEntries('Files', entries);
+  }
   async function addBrowserFromEntries(sourceName, entries) {
     const err = $('fc-lib-add-err'); err.textContent = '';
     if (L.uploading) { toast('Wait for the current folder scan to finish.'); return; }
@@ -3110,6 +3149,7 @@
         await loadDatabases();
         renderHealth(); setupKindFilter();
         L.libs = []; L.activeId = null; L.path = ''; L.crumbs = [];
+        L.tabsKey = ''; L.landDb = true;
         await refreshLibraries();
         return;
       }
@@ -3127,6 +3167,7 @@
       await loadDatabases();
       renderHealth(); setupKindFilter();
       L.libs = []; L.activeId = null; L.path = ''; L.crumbs = [];
+      L.tabsKey = ''; L.landDb = true;
       if (h.firstRun) { if (!(await runFirstRunSetup())) await refreshLibraries(); }
       else await refreshLibraries();
     } catch (e) {
@@ -3167,6 +3208,7 @@
       return;
     }
     if (a === 'lib-pick-folder') { $('fc-lib-folder').click(); return; }
+    if (a === 'lib-add-files') { const inp = $('fc-lib-files'); if (inp) inp.click(); return; }
     if (a === 'lib-tab') { setTab(btn.dataset.ltab, true); return; }
     if (a === 'lib-crumb' || a === 'lib-folder') { loadBrowse(btn.dataset.path || '', true); return; }
     if (a === 'lib-nav-back') { navBack(); return; }
@@ -3394,6 +3436,12 @@
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (files.length) uploadFromFileList(files);
+    });
+    const filesPick = $('fc-lib-files');
+    if (filesPick) filesPick.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (files.length) addPickedFiles(files);
     });
     const dz = $('fc-lib-dropzone');
     if (dz) {

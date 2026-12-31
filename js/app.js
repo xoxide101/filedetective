@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 50;
+  const BUILD = 51;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -812,8 +812,8 @@
     }
     const others = named.filter((d) => !cur || d.slug !== cur.slug);
     if (others.length) {
-      html += '<div class="fc-lib-ctx-sub">Use this database · go to Home</div>';
-      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and go to the Home screen."><b>Use &quot;' + esc(d.name) + '&quot;</b>' + dbBits(d) + '</button>';
+      html += '<div class="fc-lib-ctx-sub">Use this database · open its files</div>';
+      for (const d of others) html += '<button type="button" role="menuitem" data-action="ctx-db-use" data-slug="' + esc(d.slug) + '" title="Make this the active database and show its files in the File library."><b>Use &quot;' + esc(d.name) + '&quot;</b>' + dbBits(d) + '</button>';
     }
     html += '<div class="fc-lib-ctx-sub">Temp · kept in this browser</div>';
     const tempNote = browser && curIsTemp
@@ -2705,6 +2705,15 @@
       if (changed && a && a.type === 'folder') renderMain();
     } catch (e) { renderDbBar(); }
   }
+  /* Show the File library screen (same view as the Library button) without changing the database. */
+  function openLibraryScreen() {
+    document.body.classList.add('lib-mode');
+    $('fc-empty').hidden = true;
+    $('fc-app').hidden = true;
+    const lib = $('fc-library');
+    if (lib) lib.hidden = false;
+    window.dispatchEvent(new CustomEvent('fc-library-open'));
+  }
   async function switchDbFromBar(slug) {
     if (!slug) return;
     if (state.dbAdding) { toast('Wait for the current add or remove to finish.'); renderDbBar(); return; }
@@ -2712,10 +2721,8 @@
     if (!cat || typeof cat.switchDatabaseBySlug !== 'function') { toast('The File library is not available.'); renderDbBar(); return; }
     try {
       const db = await cat.switchDatabaseBySlug(slug);
-      await refreshDbBar();
-      renderSidebar();
-      const cur = activeEntry(); if (cur && cur.type === 'folder') renderMain();
-      toast('Using database "' + db.name + '".');
+      openLibraryScreen();
+      toast('Using database "' + db.name + '". Its files are in the file tree.');
     } catch (e) {
       toast('Could not change database: ' + ((e && e.message) || e));
       try { await refreshDbBar(); } catch (e2) { renderDbBar(); }
@@ -3016,9 +3023,8 @@
       (async () => {
         try {
           const db = await window.FileCraftCatalog.switchDatabaseBySlug(slug);
-          goHome();
-          await refreshDbBar();
-          toast('Using database "' + db.name + '".');
+          openLibraryScreen();
+          toast('Using database "' + db.name + '". Its files are in the file tree.');
         } catch (e) { toast('Could not change database: ' + ((e && e.message) || e)); }
       })();
       return;
@@ -3453,15 +3459,7 @@
     if (a === 'types') { openTypes(); return; }
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
     if (a === 'types-close') { closeTypes(); return; }
-    if (a === 'library') {
-      document.body.classList.add('lib-mode');
-      $('fc-empty').hidden = true;
-      $('fc-app').hidden = true;
-      const lib = $('fc-library');
-      if (lib) lib.hidden = false;
-      window.dispatchEvent(new CustomEvent('fc-library-open'));
-      return;
-    }
+    if (a === 'library') { openLibraryScreen(); return; }
     if (a === 'open') { leaveLibrary(); $('fc-file').click(); return; }
     if (a === 'folder') { leaveLibrary(); $('fc-folder').click(); return; }
     if (a === 'db-menu') { openDbMenuAtButton(btn); return; }

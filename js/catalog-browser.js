@@ -9,6 +9,7 @@
   const IDB_NAME = 'filecraft-browser';
   const STORE_DBS = 'databases';
   const STORE_HANDLES = 'handles';
+  const STORE_BYTES = 'filebytes';
   const DEFAULT_KEY = 'fc-lib-default-browser';
   const TAG_KEY = 'fc-browser-tag';
   const TEXT_EXT = new Set('txt text md markdown csv tsv json jsonl xml html htm css scss js mjs cjs ts tsx jsx py rb php java c h cpp hpp cs go rs swift kt sh bash bat ps1 sql log ini cfg conf yaml yml toml env rst tex'.split(' '));
@@ -51,11 +52,12 @@
     if (!idbPromise) {
       idbPromise = new Promise((resolve, reject) => {
         let req;
-        try { req = indexedDB.open(IDB_NAME, 1); } catch (e) { reject(e); return; }
+        try { req = indexedDB.open(IDB_NAME, 2); } catch (e) { reject(e); return; }
         req.onupgradeneeded = () => {
           const d = req.result;
           if (!d.objectStoreNames.contains(STORE_DBS)) d.createObjectStore(STORE_DBS, { keyPath: 'slug' });
           if (!d.objectStoreNames.contains(STORE_HANDLES)) d.createObjectStore(STORE_HANDLES);
+          if (!d.objectStoreNames.contains(STORE_BYTES)) d.createObjectStore(STORE_BYTES);
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error || new Error('Browser storage is not available.'));
@@ -69,6 +71,7 @@
     return new Promise((resolve, reject) => {
       let req;
       try { req = fn(d.transaction(storeName, mode).objectStore(storeName)); } catch (e) { reject(e); return; }
+      if (req && typeof req.then === 'function') { req.then(resolve, reject); return; }
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error || new Error('Browser storage failed.'));
     });
@@ -80,6 +83,47 @@
   const getHandleRec = (key) => idbReq(STORE_HANDLES, 'readonly', (s) => s.get(key));
   const putHandleRec = (key, h) => idbReq(STORE_HANDLES, 'readwrite', (s) => s.put(h, key));
   const deleteHandleRec = (key) => idbReq(STORE_HANDLES, 'readwrite', (s) => s.delete(key));
+  /* Bytes of files added without a folder handle (Add files / Choose folder), so they still open after a reload. */
+  const bytesKey = (slug, id, rel) => slug + ':' + id + ':' + rel;
+  const putBytesRec = (key, buf) => idbReq(STORE_BYTES, 'readwrite', (s) => s.put(buf, key));
+  const getBytesRec = (key) => idbReq(STORE_BYTES, 'readonly', (s) => s.get(key));
+  async function deleteBytesPrefix(prefix) {
+    try {
+      await idbReq(STORE_BYTES, 'readwrite', (s) => new Promise((resolve, reject) => {
+        const req = s.openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff\uffff'));
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => { const c = req.result; if (!c) { resolve(); return; } c.delete(); c.continue(); };
+      }));
+    } catch (e) { /* bytes store not available */ }
+  }
+  async function persistLibraryBytes(db, lib, files) {
+    for (const x of files || []) {
+      try {
+        const buf = await x.file.arrayBuffer();
+        await putBytesRec(bytesKey(db.slug, lib.id, x.rel), buf);
+      } catch (e) { /* file stays in memory for this session */ }
+    }
+  }
+  async function persistedFiles(db, lib) {
+    const prefix = db.slug + ':' + lib.id + ':';
+    const out = [];
+    try {
+      await idbReq(STORE_BYTES, 'readonly', (s) => new Promise((resolve, reject) => {
+        const req = s.openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff\uffff'));
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) { resolve(); return; }
+          const rel = String(c.key).slice(prefix.length);
+          const rec = db.files.find((f) => f.libraryId === lib.id && f.relPath === rel);
+          const name = rel.slice(rel.lastIndexOf('/') + 1);
+          out.push({ file: new File([c.value], name, { type: (rec && rec.mime) || '', lastModified: (rec && rec.mtimeMs) || Date.now() }), rel });
+          c.continue();
+        };
+      }));
+    } catch (e) { /* no saved bytes */ }
+    return out;
+  }
 
   function newDbRecord(slug, name) {
     return { slug, name, createdAt: Date.now(), updatedAt: Date.now(), tag: TAG, libraries: [], files: [], folders: [], pulls: {}, snapshots: [], nextId: 1 };
@@ -296,6 +340,7 @@
       try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     } else {
       memoryFiles.set(db.slug + ':' + id, walked.files);
+      await persistLibraryBytes(db, lib, walked.files);
     }
     db.libraries.push(lib);
     await scanInto(db, lib, walked.files, walked.dirs);
@@ -313,7 +358,11 @@
       await walkHandle(handle, '', walked);
       files = walked.files; dirs = walked.dirs;
     } else {
-      const mem = memoryFiles.get(db.slug + ':' + lib.id);
+      let mem = memoryFiles.get(db.slug + ':' + lib.id);
+      if (!mem || !mem.length) {
+        const saved = await persistedFiles(db, lib);
+        if (saved.length) { mem = saved; memoryFiles.set(db.slug + ':' + lib.id, saved); }
+      }
       if (!mem) throw err(409, 'This folder was added for one session only. Add the folder again to scan it.');
       files = mem.slice(); dirs = dirsFromFiles(files);
     }
@@ -482,6 +531,9 @@
       const hit = mem.find((x) => x.rel === relPath);
       if (hit) return new Uint8Array(await hit.file.arrayBuffer());
     }
+    let saved = null;
+    try { saved = await getBytesRec(bytesKey(db.slug, lib.id, relPath)); } catch (e) { saved = null; }
+    if (saved != null) return saved instanceof Uint8Array ? saved : new Uint8Array(saved);
     throw err(404, 'This folder is not connected now. Add the folder again to open its files.');
   }
   async function readBytesDeep(db, lib, relPath, depth) {
@@ -777,6 +829,7 @@
     }
     db.libraries = []; db.files = []; db.folders = []; db.pulls = {};
     for (const key of Array.from(memoryFiles.keys())) if (key.indexOf(db.slug + ':') === 0) memoryFiles.delete(key);
+    await deleteBytesPrefix(db.slug + ':');
     await putDb(db);
     return { ok: true, cleared: true };
   }
@@ -1247,6 +1300,7 @@
         await deleteDbRecord(slug);
         for (const key of Array.from(handles.keys())) if (key.indexOf(slug + ':') === 0) { handles.delete(key); try { await deleteHandleRec(key); } catch (e) { /* ignore */ } }
         for (const key of Array.from(memoryFiles.keys())) if (key.indexOf(slug + ':') === 0) memoryFiles.delete(key);
+        await deleteBytesPrefix(slug + ':');
         const all = await allDbs();
         return { ok: true, removed: target.name, current: currentOut(db, def), databases: listDatabaseOut(all, def), switched: db.slug === slug };
       }
@@ -1367,6 +1421,7 @@
           if (db.pulls) delete db.pulls[id];
           if (lib.handleKey) { handles.delete(lib.handleKey); try { await deleteHandleRec(lib.handleKey); } catch (e) { /* ignore */ } }
           memoryFiles.delete(db.slug + ':' + id);
+          await deleteBytesPrefix(db.slug + ':' + id + ':');
           await putDb(db);
           return { ok: true, removed: name, keptFiles: true };
         }
