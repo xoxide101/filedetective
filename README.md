@@ -710,10 +710,10 @@ Build 42 adds **Clean names in linked library folders** and reads **old ZIP entr
   name (or, when the browser has no `move()`, copied as a whole and the old
   name removed) without reading the file into memory, so files over 4 GB rename
   on disk. ZIP archives whose entries change are still read, rebuilt and
-  written. Subfolder
-  names stay as they are; a new name that would match a subfolder gets
-  ` (2)`. File contents stay the same, the database file in the folder is
-  written again with the new paths, and the library rows show the new names.
+  written. Subfolder names are renamed too (Build 71); a new name that would
+  match a folder or file in the same folder gets ` (2)`. File contents stay
+  the same, the database file in the folder is written again with the new
+  paths, and the library rows show the new names.
   Server mode, pulled sources and session-only sources do not show the button.
 - Files inside ZIP archives in a library source keep their entry names here.
 
@@ -848,6 +848,23 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 71 lets Clean names rename folders too, in Case files and in linked File library folders on disk.
+- **Folders inside case folders (Case files).** Clean names now lists the subfolders of each ticked folder that
+  change in a new section `Folders inside — Case files and new ZIP (N)`, and **Rename in Case files** renames
+  those subfolders in the Case files tree and in Temp: the folder name, its path, its child paths and opened
+  entries change, and the folder panel header and breadcrumb show the new path. Subfolders follow their ticked
+  root folder; untick the root to keep its subfolders. A clean folder whose subfolders change gets a tick box and
+  shows `folders inside change`; it is ticked by default in English letters mode only. The new ZIP uses the same
+  folder names. The earlier bug where a renamed folder inside a case folder kept its old path and header is fixed.
+- **Folders on disk (File library, linked folder, browser mode).** The **Clean names…** dialog lists subfolders
+  that change as `old/ → new/` rows (planned with `Names.planTree`, shared with Case files), and files inside
+  them show their new paths. Ticked folders are renamed on disk with `move()` when the browser has it, or
+  copied to the new name and the old folder removed; files then rename inside the renamed folders, ZIP archives
+  are rebuilt with the new entry names, the stored paths and the database file in the folder are updated, and
+  the toast counts folders and files. The source folder itself keeps its name.
+- Build 70 Empty… for the Temp store stays the same. 682 extensions are listed and 610 are supported.
+  Tests: 103 pass.
 
 Build 70 fixes Empty… for the Temp store when Temp holds folder sources.
 - **Empty temp clears folder sources too.** When Temp was the database in use and folders were added to it in the File

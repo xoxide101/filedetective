@@ -410,6 +410,46 @@
     for (const r of planPaths(names, opts)) if (r.changed) n++;
     return n;
   }
+  /* Plan clean names for a folder tree: items [{ rel, dir, name?, shortened?, limit? }]. rel uses '/' with no
+     trailing slash. A folder is cleaned once and its children use the new folder name. Names in one folder
+     (folders and files together) stay unique: a clash gets a number (2), (3). Returns rows in input order. */
+  function planTree(items, opts) {
+    const list = Array.isArray(items) ? items : [];
+    const out = list.map(() => null);
+    const byRel = new Map();
+    const taken = new Map();
+    const cleanBase = (it) => {
+      if (it && it.name !== undefined && it.name !== null) return { name: String(it.name), shortened: !!it.shortened, limit: it.limit || 0 };
+      const rel = String(it && it.rel || '').replace(/^\/+|\/+$/g, '');
+      return cleanNameInfo(rel.slice(rel.lastIndexOf('/') + 1), opts);
+    };
+    const dirs = [], files = [];
+    list.forEach((it, i) => { if (it && it.dir) dirs.push(i); else files.push(i); });
+    const depth = (i) => String(list[i].rel || '').split('/').filter(Boolean).length;
+    dirs.sort((a, b) => depth(a) - depth(b) || a - b);
+    const planOne = (i) => {
+      const it = list[i] || {};
+      const oldRel = String(it.rel || '').replace(/^\/+|\/+$/g, '');
+      const slash = oldRel.lastIndexOf('/');
+      const oldParent = slash >= 0 ? oldRel.slice(0, slash) : '';
+      const info = cleanBase(it);
+      const cand = info.name || (it.dir ? 'folder' : 'file');
+      if (!taken.has(oldParent)) taken.set(oldParent, new Set());
+      const used = taken.get(oldParent);
+      let name = cand, n = 2;
+      while (used.has(name.toLowerCase())) { name = withNumber(cand, n); n++; }
+      used.add(name.toLowerCase());
+      let newParent = oldParent;
+      const p = oldParent ? byRel.get(oldParent) : -1;
+      if (p >= 0 && out[p]) newParent = out[p].newRel;
+      const newRel = newParent ? newParent + '/' + name : name;
+      out[i] = { oldRel: oldRel, newRel: newRel, dir: !!it.dir, changed: newRel !== oldRel, shortened: !!info.shortened || (info.limit || 0) > 0, limit: info.limit || 0 };
+      byRel.set(oldRel, i);
+    };
+    for (const i of dirs) planOne(i);
+    for (const i of files) planOne(i);
+    return out;
+  }
 
   /* ---------- language and English words (browser translator, on this device) ---------- */
   const LANG_NAMES = {
@@ -730,7 +770,7 @@
   async function englishPath(path, onStatus, opts) { return (await englishPathInfo(path, onStatus, opts)).path; }
 
   const api = {
-    MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, countChanges,
+    MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, planTree, countChanges,
     scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishNameInfo, englishPath, englishPathInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

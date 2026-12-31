@@ -312,3 +312,39 @@ test('englishNameInfo notes when a long translation is shortened at a word bound
     if (had) globalThis.Translator = old; else delete globalThis.Translator;
   }
 });
+
+test('planTree renames folders before their children and keeps each folder unique', () => {
+  const plan = Names.planTree([
+    { rel: '三月のパンタシア - Albums', dir: true },
+    { rel: '三月のパンタシア - Albums/Диск 2', dir: true },
+    { rel: '三月のパンタシア - Albums/Диск 2/песня.txt' },
+    { rel: '三月のパンタシア - Albums/アルバム.txt' },
+    { rel: 'Фото', dir: true },
+  ]);
+  assert.equal(plan[0].newRel, 'san getsu no pantashia - Albums (FCCor)');
+  assert.equal(plan[0].dir, true);
+  assert.equal(plan[1].newRel, 'san getsu no pantashia - Albums (FCCor)/Disk 2 (FCCor)');
+  assert.equal(plan[2].newRel, 'san getsu no pantashia - Albums (FCCor)/Disk 2 (FCCor)/pesnya (FCCor).txt');
+  assert.equal(plan[3].newRel, 'san getsu no pantashia - Albums (FCCor)/arubamu (FCCor).txt');
+  assert.equal(plan[4].newRel, 'Foto (FCCor)');
+  /* Folders are planned before their children, whatever the input order. */
+  const rev = Names.planTree([{ rel: 'a?b/x?.txt' }, { rel: 'a?b', dir: true }]);
+  assert.equal(rev[0].newRel, 'a b (FCCor)/x (FCCor).txt');
+  assert.equal(rev[1].newRel, 'a b (FCCor)');
+  assert.equal(rev[0].oldRel, 'a?b/x?.txt');
+  /* Duplicates inside one folder get a number; clean names stay the same. */
+  const dup = Names.planTree([{ rel: 'docs/Отчёт.txt' }, { rel: 'docs/Отчёт.txt' }]);
+  assert.equal(dup[0].newRel, 'docs/Otchyot (FCCor).txt');
+  assert.equal(dup[1].newRel, 'docs/Otchyot (2) (FCCor).txt');
+  assert.equal(dup[0].changed, true);
+  const dirs = Names.planTree([{ rel: 'a?b', dir: true }, { rel: 'a:b', dir: true }]);
+  assert.deepEqual(dirs.map((r) => r.newRel), ['a b (FCCor)', 'a b (2) (FCCor)']);
+  const same = Names.planTree([{ rel: 'clean', dir: true }, { rel: 'clean/ok.txt' }]);
+  assert.deepEqual(same.map((r) => r.changed), [false, false]);
+  assert.deepEqual(same.map((r) => r.newRel), ['clean', 'clean/ok.txt']);
+  /* A name given in the item is used as is (from a translation). */
+  const explicit = Names.planTree([{ rel: 'dir/x.txt', name: 'Custom name (FCCor).txt', shortened: true, limit: 120 }]);
+  assert.equal(explicit[0].newRel, 'dir/Custom name (FCCor).txt');
+  assert.equal(explicit[0].shortened, true);
+  assert.equal(explicit[0].limit, 120);
+});

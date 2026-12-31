@@ -466,7 +466,7 @@
       (lib.status === 'error' && lib.error ? '<small class="fc-lib-bad">Last scan failed: ' + esc(lib.error) + '</small>' : '') + '</div>' +
       '<div class="fc-lib-srcacts">' +
         (L.storeMode === 'browser' && !isPull && !busy && lib.dbFile && lib.handleKey && window.FileCraftNames
-          ? '<button class="btn sm" type="button" data-action="lib-clean-open" title="Rename the files in this folder to safe English names on disk">Clean names…</button>'
+          ? '<button class="btn sm" type="button" data-action="lib-clean-open" title="Rename the files and folders in this folder to safe English names on disk">Clean names…</button>'
           : '') +
         '<button class="btn sm" type="button" data-action="lib-cmp-open" title="Compare this folder with another source or folder">Compare…</button>' +
         '<button class="btn sm" type="button" data-action="lib-pin-add" title="Add this folder to Quick access">Pin folder</button>' +
@@ -1588,48 +1588,50 @@
     const force = words && !!c.force;
     if (body) body.innerHTML = '<p class="fc-lib-hint">' + (words ? (force ? 'Translating file names, also names that look English…' : 'Translating file names…') : 'Reading file names…') + '</p>';
     const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
-    const byFolder = new Map();
-    for (const f of c.files || []) {
-      const folder = f.folderRel || '';
-      if (!byFolder.has(folder)) byFolder.set(folder, []);
-      byFolder.get(folder).push(f);
-    }
-    const rows = [];
-    for (const [folder, list] of byFolder) {
-      const targets = [], limFlags = [];
-      for (const f of list) {
-        if (token !== c.token) return;
-        let t = '', lim = 0;
-        if (words) { try { const info = await Names.englishNameInfo(f.name, null, Object.assign({ force: force }, nopts || {})); t = info.name; lim = info.limit || 0; } catch (e) { t = ''; lim = 0; } }
-        if (!t) { const info = Names.cleanNameInfo(f.name, nopts); t = info.name; lim = info.limit || 0; }
-        targets.push(t); limFlags.push(lim);
-      }
+    /* Clean each folder and file name once, then plan the tree: folder names are shared by their
+       contents, and a file and folder with the same new name in one folder get (2). */
+    const cleanOne = async (name) => {
+      let t = '', lim = 0, sh = false;
+      if (words) { try { const info = await Names.englishNameInfo(name, null, Object.assign({ force: force }, nopts || {})); t = info.name; lim = info.limit || 0; sh = !!info.shortened; } catch (e) { t = ''; lim = 0; sh = false; } }
+      if (!t) { const info = Names.cleanNameInfo(name, nopts); t = info.name; lim = info.limit || 0; sh = !!info.shortened; }
+      return { name: t, shortened: sh, limit: lim };
+    };
+    const baseOf = (rel) => { const s = String(rel || ''); return s.slice(s.lastIndexOf('/') + 1); };
+    const dirsList = (c.folders || []).filter((fd) => fd && fd.relPath);
+    const filesList = c.files || [];
+    const items = [];
+    for (const fd of dirsList) {
       if (token !== c.token) return;
-      const pp = Names.planPaths(targets, nopts);
-      const taken = new Set();
-      for (const fd of c.folders || []) if ((fd.parentRel || '') === folder) taken.add(String(fd.name).toLowerCase());
-      for (let i = 0; i < list.length; i++) {
-        const f = list[i];
-        let newName = pp[i].newName;
-        if (newName !== f.name) {
-          let k = 2;
-          while (taken.has(newName.toLowerCase())) {
-            if (typeof Names.withNumber === 'function') newName = Names.withNumber(newName, k);
-            else { const parts = splitFileExt(newName); newName = parts[0] + ' (' + k + ')' + parts[1]; }
-            k++;
-          }
-        }
-        taken.add(newName.toLowerCase());
-        if (newName === f.name) continue;
-        const lim = limFlags[i] || pp[i].limit || 0;
-        rows.push({ id: f.id, oldRel: f.relPath, newRel: folder ? folder + '/' + newName : newName, checked: savedTick(f.relPath), shortened: lim > 0, cutLimit: lim });
-      }
+      const info = await cleanOne(String(fd.name || ''));
+      items.push({ rel: fd.relPath, dir: true, name: info.name, shortened: info.shortened, limit: info.limit });
+    }
+    for (const f of filesList) {
+      if (token !== c.token) return;
+      const info = await cleanOne(String(f.name || ''));
+      items.push({ rel: f.relPath, dir: false, name: info.name, shortened: info.shortened, limit: info.limit });
+    }
+    if (token !== c.token) return;
+    const tp = typeof Names.planTree === 'function' ? Names.planTree(items, nopts) : items.map((it) => ({ oldRel: it.rel, newRel: it.rel, changed: false, shortened: it.shortened, limit: it.limit }));
+    const rows = [];
+    for (let i = 0; i < dirsList.length; i++) {
+      const fd = dirsList[i], r = tp[i];
+      const newBase = baseOf(r.newRel);
+      if (newBase === String(fd.name || '')) continue;
+      rows.push({ kind: 'folder', id: fd.id, oldRel: fd.relPath, newBase: newBase, newRel: fd.relPath, changedBase: true, checked: savedTick(fd.relPath), shortened: !!r.shortened, cutLimit: r.limit || 0 });
+    }
+    const fileRowByOld = new Map();
+    for (let i = 0; i < filesList.length; i++) {
+      const f = filesList[i], r = tp[dirsList.length + i];
+      const newBase = baseOf(r.newRel);
+      if (newBase === String(f.name || '')) continue;
+      const row = { kind: 'file', id: f.id, oldRel: f.relPath, folderRel: f.folderRel || '', newBase: newBase, newRel: f.relPath, changedBase: true, checked: savedTick(f.relPath), shortened: !!r.shortened, cutLimit: r.limit || 0 };
+      rows.push(row); fileRowByOld.set(f.relPath, row);
     }
     /* ZIP archives in this folder: new entry names inside each archive. */
     c.notes = []; c.zipEntries = 0; c.zipCount = 0;
     const zip = window.FileCraftZip;
     if (zip && typeof zip.read === 'function' && window.FileCraftBrowser && typeof window.FileCraftBrowser.readFile === 'function') {
-      const rowByOld = new Map(rows.map((r) => [r.oldRel, r]));
+      const rowByOld = fileRowByOld;
       const zipFiles = (c.files || []).filter((f) => /\.zip$/i.test(f.name || '')).sort((a, b) => a.relPath.localeCompare(b.relPath));
       let lockedN = 0, skippedN = 0, bigN = 0;
       for (const f of zipFiles) {
@@ -1663,7 +1665,10 @@
         c.zipEntries += changes.length; c.zipCount++;
         const have = rowByOld.get(f.relPath);
         if (have) have.entries = changes;
-        else rows.push({ id: f.id, oldRel: f.relPath, newRel: f.relPath, entries: changes, checked: savedTick(f.relPath) });
+        else {
+          const row = { kind: 'file', id: f.id, oldRel: f.relPath, folderRel: f.folderRel || '', newBase: String(f.name || ''), newRel: f.relPath, changedBase: false, entries: changes, checked: savedTick(f.relPath) };
+          rows.push(row); rowByOld.set(f.relPath, row);
+        }
       }
       if (token !== c.token) return;
       if (lockedN) c.notes.push(lockedN + ' password-protected ZIP archive' + (lockedN === 1 ? ' keeps its' : 's keep their') + ' entry names.');
@@ -1671,38 +1676,76 @@
       if (bigN) c.notes.push(bigN + ' ZIP archive' + (bigN === 1 ? ' is' : 's are') + ' larger than 512 MB and ' + (bigN === 1 ? 'keeps its' : 'keep their') + ' entry names.');
     }
     if (token !== c.token) return;
-    rows.sort((a, b) => a.oldRel.localeCompare(b.oldRel));
+    rows.sort((a, b) => a.oldRel.localeCompare(b.oldRel) || (a.kind === 'folder' ? -1 : 1));
     c.plan = rows;
+    recalcLibClean();
     renderLibClean();
+  }
+  /* New paths follow the ticks: a ticked folder row changes its name, an unticked one keeps it.
+     A file inside a renamed folder moves with the folder. */
+  function recalcLibClean() {
+    const c = L.clean; if (!c) return;
+    const dirRows = new Map();
+    for (const r of c.plan || []) if (r.kind === 'folder') dirRows.set(r.oldRel, r);
+    const baseOf = (rel) => { const s = String(rel || ''); return s.slice(s.lastIndexOf('/') + 1); };
+    const effDir = (oldRel, depth) => {
+      if (!oldRel) return '';
+      if (depth > 40) return oldRel;
+      const slash = oldRel.lastIndexOf('/');
+      const parentOld = slash >= 0 ? oldRel.slice(0, slash) : '';
+      const base = baseOf(oldRel);
+      const r = dirRows.get(oldRel);
+      const name = (r && r.checked !== false) ? r.newBase : base;
+      const pn = effDir(parentOld, depth + 1);
+      return pn ? pn + '/' + name : name;
+    };
+    for (const r of c.plan || []) {
+      if (r.kind === 'folder') {
+        /* The row shows its planned new name (dim when unticked); children follow the ticks. */
+        const slash = r.oldRel.lastIndexOf('/');
+        const pn = effDir(slash >= 0 ? r.oldRel.slice(0, slash) : '', 0);
+        r.newRel = pn ? pn + '/' + r.newBase : r.newBase;
+      } else {
+        const pn = effDir(r.folderRel || '', 0);
+        const base = (r.checked !== false && r.changedBase) ? r.newBase : baseOf(r.oldRel);
+        r.newRel = pn ? pn + '/' + base : base;
+      }
+    }
   }
   function renderLibClean() {
     const c = L.clean; if (!c) return;
     const body = $('fc-lib-clean-body'); if (!body) return;
-    const rows = c.plan || [];
-    const total = (c.files || []).length;
+    recalcLibClean();
+    const rows = (c.plan || []).filter((r) => r.kind === 'folder' ? r.newRel !== r.oldRel : (r.newRel !== r.oldRel || (r.entries && r.entries.length)));
+    c.shown = rows;
+    const total = (c.files || []).length + (c.folders || []).length;
+    const baseOf = (rel) => { const s = String(rel || ''); return s.slice(s.lastIndexOf('/') + 1); };
     const picked = rows.filter((r) => r.checked !== false);
-    const nameRows = picked.filter((r) => r.newRel !== r.oldRel);
+    const folderRows = picked.filter((r) => r.kind === 'folder' && r.newRel !== r.oldRel);
+    const nameRows = picked.filter((r) => r.kind !== 'folder' && baseOf(r.newRel) !== baseOf(r.oldRel));
     const zipRows = picked.filter((r) => r.entries && r.entries.length);
     const zipEntries = zipRows.reduce((s, r) => s + r.entries.length, 0);
+    const actRows = picked.filter((r) => r.kind === 'folder' ? r.newRel !== r.oldRel : (baseOf(r.newRel) !== baseOf(r.oldRel) || (r.entries && r.entries.length)));
     const sum = $('fc-lib-clean-sum');
     if (sum) {
       const bits = [];
+      if (folderRows.length) bits.push(folderRows.length + ' folder name' + (folderRows.length === 1 ? '' : 's') + ' will change in the folder on disk');
       if (nameRows.length) bits.push(nameRows.length + ' file name' + (nameRows.length === 1 ? '' : 's') + ' will change in the folder on disk');
       if (zipRows.length) bits.push(zipEntries + ' name' + (zipEntries === 1 ? '' : 's') + ' inside ' + zipRows.length + ' ZIP archive' + (zipRows.length === 1 ? '' : 's') + ' will change');
       let txt;
-      if (!rows.length) txt = total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.';
+      if (!rows.length) txt = total ? 'All ' + total + ' names are already clean.' : 'This source has no files or folders.';
       else if (!picked.length) txt = 'No ticked names change. Tick a name in the table above to rename it.';
-      else txt = (bits.length ? bits.join(', and ') + '.' : 'No ticked names change.') + ' ' + picked.length + ' of ' + rows.length + ' name' + (rows.length === 1 ? '' : 's') + ' ' + (picked.length === 1 ? 'is' : 'are') + ' ticked.';
+      else txt = (bits.length ? bits.join(', and ') + '.' : 'No ticked names change.') + ' ' + actRows.length + ' of ' + rows.length + ' name' + (rows.length === 1 ? '' : 's') + ' ' + (actRows.length === 1 ? 'is' : 'are') + ' ticked.';
       if (c.notes && c.notes.length) txt += ' ' + c.notes.join(' ');
       sum.textContent = txt;
     }
     const btn = document.querySelector('[data-action="lib-clean-run"]');
     if (btn) {
-      const n = picked.length;
-      btn.disabled = !n || c.busy;
-      btn.textContent = n ? 'Rename ' + n + ' file' + (n === 1 ? '' : 's') : 'Rename files';
+      const nf = folderRows.length, nfiles = actRows.length - nf;
+      btn.disabled = !actRows.length || c.busy;
+      btn.textContent = !actRows.length ? 'Rename files' : (nf && nfiles ? 'Rename ' + nf + ' folder' + (nf === 1 ? '' : 's') + ' and ' + nfiles + ' file' + (nfiles === 1 ? '' : 's') : (nf ? 'Rename ' + nf + ' folder' + (nf === 1 ? '' : 's') : 'Rename ' + nfiles + ' file' + (nfiles === 1 ? '' : 's')));
     }
-    if (!rows.length) { body.innerHTML = '<div class="fc-lib-empty">' + (total ? 'All file names in this source are already clean: English letters and no unsafe characters.' : 'This source has no files to rename.') + '</div>'; return; }
+    if (!rows.length) { body.innerHTML = '<div class="fc-lib-empty">' + (total ? 'All names in this source are already clean: English letters and no unsafe characters.' : 'This source has no files or folders to rename.') + '</div>'; return; }
     const shown = rows.slice(0, 200);
     const dis = c.busy ? ' disabled' : '';
     const ticked = rows.filter((r) => r.checked !== false).length;
@@ -1713,7 +1756,8 @@
     for (let i = 0; i < shown.length; i++) {
       const r = shown[i];
       const on = r.checked !== false;
-      html += '<tr class="fc-clean-row' + (on ? '' : ' fc-off') + '"><td class="fc-clean-pick"><input type="checkbox" data-lib-tick="' + i + '"' + (on ? ' checked' : '') + dis + ' title="Tick to rename this item." aria-label="Select ' + esc(r.oldRel) + '"></td><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + (r.newRel !== r.oldRel && r.shortened ? cutNote(r.cutLimit) : '') + '</td></tr>';
+      const dir = r.kind === 'folder';
+      html += '<tr class="fc-clean-row' + (on ? '' : ' fc-off') + '"><td class="fc-clean-pick"><input type="checkbox" data-lib-tick="' + i + '"' + (on ? ' checked' : '') + dis + ' title="Tick to rename this item." aria-label="Select ' + esc(r.oldRel) + '"></td><td>' + esc(r.oldRel) + (dir ? '/' : '') + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + (dir ? '/' : '') + (r.newRel !== r.oldRel && r.shortened ? cutNote(r.cutLimit) : '') + '</td></tr>';
       if (on && r.entries && r.entries.length) {
         const es = r.entries.slice(0, 12);
         for (const en of es) html += '<tr class="fc-clean-sub"><td></td><td></td><td class="fc-clean-arrow" aria-hidden="true">›</td><td>' + esc(en.oldName) + ' → ' + esc(en.newName) + (en.shortened ? cutNote(en.limit) : '') + '</td></tr>';
@@ -1728,22 +1772,28 @@
   }
   async function runLibClean() {
     const c = L.clean; if (!c || c.busy) return;
-    const rows = (c.plan || []).filter((r) => r.checked !== false); if (!rows.length) return;
+    recalcLibClean();
+    const baseOf = (rel) => { const s = String(rel || ''); return s.slice(s.lastIndexOf('/') + 1); };
+    const rows = (c.plan || []).filter((r) => r.checked !== false).filter((r) => r.kind === 'folder' ? r.newRel !== r.oldRel : (baseOf(r.newRel) !== baseOf(r.oldRel) || (r.entries && r.entries.length)));
+    if (!rows.length) return;
     const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
     c.busy = true;
     const btn = document.querySelector('[data-action="lib-clean-run"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Renaming files…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Renaming…'; }
     try {
-      const res = await api('/api/libraries/' + c.libId + '/clean-names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: rows.map((r) => ({ oldRel: r.oldRel, newRel: r.newRel, entries: r.entries && r.entries.length ? r.entries : undefined })) }) });
+      const res = await api('/api/libraries/' + c.libId + '/clean-names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: rows.map((r) => ({ kind: r.kind === 'folder' ? 'folder' : 'file', oldRel: r.oldRel, newRel: r.newRel, entries: r.entries && r.entries.length ? r.entries : undefined })) }) });
       const name = c.libName, errors = res.errors || [];
       closeLibClean();
       L.activeWasBusy = false;
       await refreshLibraries();
       await loadActive();
-      const nameChanged = Number(res.nameChanged) || 0, entriesRenamed = Number(res.entriesRenamed) || 0;
-      let msg = nameChanged
-        ? 'Renamed ' + nameChanged + ' file' + (nameChanged === 1 ? '' : 's') + ' in ' + name + '.'
-        : 'Rewrote ' + (Number(res.zipCount) || 0) + ' ZIP archive' + ((Number(res.zipCount) || 0) === 1 ? '' : 's') + ' in ' + name + '.';
+      const fr = Number(res.foldersRenamed) || 0, nameChanged = Number(res.nameChanged) || 0, entriesRenamed = Number(res.entriesRenamed) || 0, zipCount = Number(res.zipCount) || 0;
+      const bits = [];
+      if (fr) bits.push(fr + ' folder' + (fr === 1 ? '' : 's'));
+      if (nameChanged) bits.push(nameChanged + ' file' + (nameChanged === 1 ? '' : 's'));
+      let msg = bits.length
+        ? 'Renamed ' + bits.join(' and ') + ' in ' + name + '.'
+        : (zipCount ? 'Rewrote ' + zipCount + ' ZIP archive' + (zipCount === 1 ? '' : 's') + ' in ' + name + '.' : 'No names changed in ' + name + '.');
       if (entriesRenamed) msg += ' Changed ' + entriesRenamed + ' name' + (entriesRenamed === 1 ? '' : 's') + ' inside the archives.';
       if (errors.length) msg += ' ' + errors.length + ' not changed: ' + errors[0];
       toast(msg);
@@ -4074,7 +4124,7 @@
         return;
       }
       if (t.dataset && t.dataset.libTick !== undefined) {
-        const r = (c.plan || [])[Number(t.dataset.libTick)];
+        const r = (c.shown || c.plan || [])[Number(t.dataset.libTick)];
         if (!r) return;
         r.checked = !!t.checked;
         rememberLibTicks();

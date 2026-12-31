@@ -667,34 +667,135 @@
     if (!handle) throw err(409, 'This source is not a linked folder now. Add the folder again to change its files.');
     if (!(await ensurePerm(handle, 'readwrite'))) throw err(403, 'Write access to the folder was not allowed. The browser asks for permission to change files in a folder.');
     const list = Array.isArray(pairs) ? pairs : [];
-    if (!list.length) throw err(400, 'No file names to change.');
-    if (list.length > 5000) throw err(400, 'Too many files to rename at once.');
+    if (!list.length) throw err(400, 'No file or folder names to change.');
+    if (list.length > 5000) throw err(400, 'Too many names to rename at once.');
     const Zip = window.FileCraftZip;
+    const Names = window.FileCraftNames;
     const byOld = new Map();
     for (const f of db.files) if (f.libraryId === lib.id) byOld.set(f.relPath, f);
+    const folderByOld = new Map();
+    for (const fo of db.folders) if (fo.libraryId === lib.id) folderByOld.set(fo.relPath, fo);
     const done = [], errors = [], used = new Set();
-    let nameChanged = 0, entriesRenamed = 0, zipCount = 0;
+    let nameChanged = 0, foldersRenamed = 0, entriesRenamed = 0, zipCount = 0;
     let savedDone = 0, savedAt = Date.now();
+    const folderMap = new Map(); /* scan-time folder rel -> its new rel after this clean */
+    const mapRel = (rel) => {
+      const s = String(rel || '');
+      if (!s) return s;
+      const entries = Array.from(folderMap.entries()).sort((a, b) => b[0].length - a[0].length);
+      for (const [o, n] of entries) {
+        if (s === o) return n;
+        if (s.indexOf(o + '/') === 0) return n + s.slice(o.length);
+      }
+      return s;
+    };
+    const safeBase = (name) => {
+      const b = String(name || '');
+      if (!b || b === '.' || b === '..') return '';
+      if (/[\\/:*?"<>|\u0000-\u001f]/.test(b)) return '';
+      if (Names && typeof Names.cleanName === 'function' && Names.cleanName(b) !== b) return '';
+      return b;
+    };
+    const noteDone = async () => {
+      if (!done.length || done.length === savedDone || done.length % 4 !== 0) return;
+      savedDone = done.length; lib.updatedAt = Date.now();
+      await putDb(db);
+      if (Date.now() - savedAt > 1500) { savedAt = Date.now(); await writeDbFile(db, lib, handle); }
+    };
+    /* Folders first, parents before children: move each folder on disk, then move the stored paths with it. */
+    const folderPairs = list.filter((p) => p && (p.kind === 'folder' || p.dir === true)).sort((a, b) => String(a.oldRel || '').split('/').length - String(b.oldRel || '').split('/').length);
+    for (const p of folderPairs) {
+      await noteDone();
+      const oldRel0 = String(p.oldRel || '').replace(/^\/+|\/+$/g, '');
+      const wantRel = String(p.newRel || '').replace(/^\/+|\/+$/g, '');
+      if (!oldRel0 || !wantRel || oldRel0 === wantRel) continue;
+      const curOld = mapRel(oldRel0);
+      const slash = curOld.lastIndexOf('/');
+      const parentPath = slash >= 0 ? curOld.slice(0, slash) : '';
+      const ni = wantRel.lastIndexOf('/');
+      const newParent = ni >= 0 ? wantRel.slice(0, ni) : '';
+      const newBase = wantRel.slice(ni + 1);
+      if (parentPath !== newParent) { errors.push(oldRel0 + ': a folder can only be renamed inside its own folder.'); continue; }
+      if (!safeBase(newBase)) { errors.push(oldRel0 + ': not a safe new folder name.'); continue; }
+      if (used.has(wantRel.toLowerCase())) { errors.push(oldRel0 + ': two folders would get the same new name.'); continue; }
+      const frec = folderByOld.get(oldRel0);
+      if (!frec) { errors.push(oldRel0 + ': not in this source now. Press Rescan.'); continue; }
+      const oldBase = curOld.slice(slash + 1);
+      try {
+        let parent = handle;
+        if (parentPath) for (const part of parentPath.split('/')) parent = await parent.getDirectoryHandle(part);
+        let exists = false;
+        try { await parent.getDirectoryHandle(newBase); exists = true; } catch (e) { exists = false; }
+        if (!exists) { try { await parent.getFileHandle(newBase); exists = true; } catch (e) { /* no file with that name */ } }
+        if (exists && newBase !== oldBase) { errors.push(oldRel0 + ': a folder or file named "' + newBase + '" already exists there.'); continue; }
+        const dh = await parent.getDirectoryHandle(oldBase);
+        let moved = false;
+        if (typeof dh.move === 'function') { try { await dh.move(newBase); moved = true; } catch (e) { moved = false; } }
+        if (!moved) {
+          /* Browsers without a folder move (or a refused move): copy the tree to the new name, then remove the old folder. */
+          const nd = await parent.getDirectoryHandle(newBase, { create: true });
+          const copyTree = async (src, dst) => {
+            for await (const [n, h] of src.entries()) {
+              if (h.kind === 'directory') { await copyTree(h, await dst.getDirectoryHandle(n, { create: true })); }
+              else {
+                const f = await h.getFile();
+                const nh = await dst.getFileHandle(n, { create: true });
+                const w = await nh.createWritable();
+                await f.stream().pipeTo(w);
+              }
+            }
+          };
+          try { await copyTree(dh, nd); }
+          catch (e) { try { await parent.removeEntry(newBase, { recursive: true }); } catch (e2) { /* nothing to remove */ } throw e; }
+          await parent.removeEntry(oldBase, { recursive: true });
+        }
+        folderMap.set(oldRel0, wantRel);
+        frec.relPath = wantRel; frec.parentRel = newParent; frec.name = newBase;
+        used.add(wantRel.toLowerCase());
+        foldersRenamed++;
+        done.push({ oldRel: oldRel0, newRel: wantRel, kind: 'folder', id: frec.id });
+      } catch (e) {
+        errors.push(oldRel0 + ': ' + (e && e.message ? e.message : String(e)));
+      }
+    }
+    if (folderMap.size) {
+      for (const f of db.files) {
+        if (f.libraryId !== lib.id) continue;
+        const np = mapRel(f.relPath);
+        if (np === f.relPath) continue;
+        f.relPath = np; f.folderRel = mapRel(f.folderRel || ''); f.name = np.slice(np.lastIndexOf('/') + 1);
+      }
+      for (const fo of db.folders) {
+        if (fo.libraryId !== lib.id) continue;
+        const np = mapRel(fo.relPath);
+        if (np === fo.relPath) continue;
+        fo.relPath = np; fo.parentRel = mapRel(fo.parentRel || ''); fo.name = np.slice(np.lastIndexOf('/') + 1);
+      }
+    }
     for (const p of list) {
+      if (!p || p.kind === 'folder' || p.dir === true) continue;
       /* Keep completed renames when the page refreshes in the middle of a long clean. */
-      if (done.length && done.length !== savedDone && done.length % 4 === 0) {
-        savedDone = done.length; lib.updatedAt = Date.now();
-        await putDb(db);
-        if (Date.now() - savedAt > 1500) { savedAt = Date.now(); await writeDbFile(db, lib, handle); }
-      }
-      const oldRel = String(p && p.oldRel || ''), newRel = String(p && p.newRel || '');
-      const wantZip = Array.isArray(p && p.entries) && p.entries.length > 0;
+      await noteDone();
+      const oldRel0 = String(p.oldRel || ''), wantRel = String(p.newRel || '');
+      const curOld = mapRel(oldRel0);
+      const wantBase = wantRel.slice(wantRel.lastIndexOf('/') + 1);
+      const wantZip = Array.isArray(p.entries) && p.entries.length > 0;
+      if (!wantBase) continue;
       let newBase = '';
-      if (oldRel === newRel && wantZip) {
-        newBase = oldRel.slice(oldRel.lastIndexOf('/') + 1);
-        if (!newBase || /[\\/:*?"<>|\u0000-\u001f]/.test(newBase)) { errors.push(oldRel + ': not a safe new name.'); continue; }
+      if (wantBase === curOld.slice(curOld.lastIndexOf('/') + 1) && wantZip) {
+        newBase = safeBase(wantBase);
+        if (!newBase) { errors.push(oldRel0 + ': not a safe new name.'); continue; }
       } else {
-        newBase = safeNewName(oldRel, newRel);
-        if (!newBase) { errors.push(oldRel + ': not a safe new name.'); continue; }
+        newBase = safeBase(wantBase);
+        if (!newBase) { errors.push(oldRel0 + ': not a safe new name.'); continue; }
+        if (newBase === curOld.slice(curOld.lastIndexOf('/') + 1) && !wantZip) continue;
       }
-      if (used.has(newRel)) { errors.push(oldRel + ': two files would get the same new name.'); continue; }
-      const rec = byOld.get(oldRel);
-      if (!rec) { errors.push(oldRel + ': not in this source now. Press Rescan.'); continue; }
+      const folder = curOld.lastIndexOf('/') >= 0 ? curOld.slice(0, curOld.lastIndexOf('/')) : '';
+      const newRel = (folder ? folder + '/' : '') + newBase;
+      if (used.has(newRel.toLowerCase())) { errors.push(oldRel0 + ': two files would get the same new name.'); continue; }
+      const rec = byOld.get(oldRel0);
+      if (!rec) { errors.push(oldRel0 + ': not in this source now. Press Rescan.'); continue; }
+      const oldRel = curOld;
       /* Entry renames inside a ZIP archive: check every new entry name first. */
       let entryMap = null;
       if (wantZip) {
@@ -741,9 +842,9 @@
           rec.relPath = newRel; rec.name = newBase;
           rec.ext = newBase.indexOf('.') > 0 ? newBase.slice(newBase.lastIndexOf('.') + 1).toLowerCase() : '';
           rec.mtimeMs = Date.now();
-          used.add(newRel);
+          used.add(newRel.toLowerCase());
           nameChanged++;
-          done.push({ oldRel, newRel, id: rec.id });
+          done.push({ oldRel: oldRel0, newRel: newRel, id: rec.id });
           continue;
         }
         const oldBytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
@@ -774,12 +875,12 @@
           rec.relPath = newRel; rec.name = newBase;
           rec.size = rebuilt.length; rec.mtimeMs = Date.now(); rec.sha256 = null;
           rec.text = ''; rec.textChars = 0; rec.textSource = 'none'; rec.textState = 'none'; rec.textNote = '';
-          used.add(newRel);
+          used.add(newRel.toLowerCase());
           let n = 0;
           for (const e of z.entries) if (entryMap.has(e.name)) n++;
           entriesRenamed += n; zipCount++;
           if (newBase !== oldBase) nameChanged++;
-          done.push({ oldRel, newRel, id: rec.id, entries: n });
+          done.push({ oldRel: oldRel0, newRel: newRel, id: rec.id, entries: n });
           continue;
         }
         throw new Error('nothing to rename.');
@@ -792,7 +893,7 @@
       await autoSaveFolderFiles(db);
       await putDb(db);
     }
-    return { ok: true, renamed: done.length, nameChanged, entriesRenamed, zipCount, changed: done, errors, library: libOut(db, lib) };
+    return { ok: true, renamed: done.length, foldersRenamed, nameChanged, entriesRenamed, zipCount, changed: done, errors, library: libOut(db, lib) };
   }
 
   async function readBytesFrom(db, lib, relPath) {
