@@ -3,7 +3,7 @@
    (Chrome or Edge, on this device), or the engine chosen in FileCraftAI: a local LLM
    (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI,
    Hugging Face) or Transformers.js in this browser. Browser and Node.
-   API: window.FileCraftNames = { MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean,
+   API: window.FileCraftNames = { MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanPath, needsClean, isClean,
      planPaths, countChanges, scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser,
      lastEngine, translateText, englishName, englishPath } */
 (function (root) {
@@ -13,7 +13,10 @@
     ? (function () { try { return require('./names-han.js'); } catch (e) { return null; } })()
     : root.FileCraftNamesHan;
 
-  const MAX_LEN = 120;
+  const MAX_LEN = 120;          /* Short-name option: stop long names at 120 characters, whole words, extension kept. */
+  const SAVE_MAX_LEN = 255;     /* Hard limit so a name can be saved on disk (cleaned names are ASCII, one byte each). */
+  const MARK = ' (FCCor)';      /* A name the system changed ends with (FCCor) before its extension(s). */
+  const MULTI_EXT = ['tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst', 'tar.lz', 'tar.lzma', 'tar.z'];
   const CREATE_TIMEOUT_MS = 60000;
   const TRANSLATE_TIMEOUT_MS = 30000;
   const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -298,25 +301,52 @@
     return t;
   }
   function splitExtOf(s) {
-    const dot = s.lastIndexOf('.');
-    if (dot > 0 && dot < s.length - 1 && /^[A-Za-z0-9]{1,12}$/.test(s.slice(dot + 1))) return { stem: s.slice(0, dot), ext: '.' + s.slice(dot + 1) };
-    return { stem: s, ext: '' };
+    const str = String(s == null ? '' : s);
+    const low = str.toLowerCase();
+    /* Multi extensions such as .tar.gz stay whole after the (FCCor) mark. */
+    for (const m of MULTI_EXT) {
+      const suffix = '.' + m;
+      if (low.length > suffix.length && low.slice(-suffix.length) === suffix) return { stem: str.slice(0, str.length - suffix.length), ext: str.slice(str.length - suffix.length) };
+    }
+    const dot = str.lastIndexOf('.');
+    if (dot > 0 && dot < str.length - 1 && /^[A-Za-z0-9]{1,12}$/.test(str.slice(dot + 1))) return { stem: str.slice(0, dot), ext: '.' + str.slice(dot + 1) };
+    return { stem: str, ext: '' };
+  }
+  function stripMark(stem) {
+    return /\(FCCor\)$/.test(stem) ? stem.replace(/ ?\(FCCor\)$/, '').replace(/[ .\-]+$/, '') : stem;
+  }
+  /* Name with a duplicate number: the number goes before the (FCCor) mark and the extension(s). */
+  function withNumber(name, n) {
+    const sp = splitExtOf(name);
+    const marked = /\(FCCor\)$/.test(sp.stem);
+    const base = marked ? stripMark(sp.stem) : sp.stem;
+    return base + ' (' + n + ')' + (marked ? MARK : '') + sp.ext;
   }
   function cleanNameInfo(name, opts) {
     opts = opts || {};
-    const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
+    const rawS = String(name == null ? '' : name).normalize('NFKC').trim();
+    const s = stripInvisible(rawS);
     const sp = splitExtOf(s);
     const ext = sp.ext;
-    let stem;
-    if (opts.stem !== undefined && opts.stem !== null) stem = tidy(opts.stem);
-    else stem = tidy(romanize(sp.stem, opts));
+    const wasMarked = /\(FCCor\)$/.test(sp.stem);
+    const origNatural = (wasMarked ? stripMark(sp.stem) : sp.stem) + ext;
+    let rawStem;
+    if (opts.stem !== undefined && opts.stem !== null) rawStem = tidy(opts.stem);
+    else rawStem = tidy(romanize(sp.stem, opts));
+    let stem = stripMark(rawStem);
     if (!stem || /^\.+$/.test(stem)) stem = 'file';
     if (RESERVED.test(stem)) stem = '_' + stem;
-    const max = opts.maxLen || MAX_LEN;
-    const room = Math.max(8, max - ext.length);
-    let shortened = false;
+    /* A name the system changed ends with (FCCor) before its extension(s); a marked name stays marked once. */
+    const changed = (stem + ext) !== origNatural || rawS !== s;
+    let keepMark = changed || wasMarked;
+    const max = opts.maxLen || (opts.short ? MAX_LEN : SAVE_MAX_LEN);
+    let room = Math.max(8, max - ext.length - (keepMark ? MARK.length : 0));
+    let limit = 0;
     if (stem.length > room) {
-      shortened = true;
+      limit = max;
+      /* A shortened name is a change by the system too, so make room for the mark. */
+      keepMark = true;
+      room = Math.max(8, max - ext.length - MARK.length);
       /* Stop at a word boundary when one is in the second half of the room, so no word is cut in two. */
       let cut = stem.slice(0, room);
       const soft = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('-'));
@@ -325,20 +355,20 @@
       if (!stem || /^\.+$/.test(stem)) stem = 'file';
       if (RESERVED.test(stem)) stem = '_' + stem;
     }
-    return { name: stem + ext, shortened: shortened };
+    return { name: stem + (keepMark ? MARK : '') + ext, shortened: limit > 0, limit: limit };
   }
   function cleanName(name, opts) { return cleanNameInfo(name, opts).name; }
   function cleanPathInfo(path, opts) {
     const parts = String(path == null ? '' : path).split('/');
     const out = [];
-    let shortened = false;
+    let limit = 0;
     for (const p of parts) {
       if (p === '') continue;
       const r = cleanNameInfo(p, opts);
-      if (r.shortened) shortened = true;
+      if (r.limit) limit = Math.max(limit, r.limit);
       out.push(r.name);
     }
-    return { path: out.join('/'), shortened: shortened };
+    return { path: out.join('/'), shortened: limit > 0, limit: limit };
   }
   function cleanPath(path, opts) { return cleanPathInfo(path, opts).path; }
   function needsClean(name) {
@@ -353,11 +383,8 @@
     const slash = body.lastIndexOf('/');
     const folder = slash >= 0 ? body.slice(0, slash + 1) : '';
     const file = slash >= 0 ? body.slice(slash + 1) : body;
-    const dot = file.lastIndexOf('.');
-    const stem = dot > 0 ? file.slice(0, dot) : file;
-    const ext = dot > 0 ? file.slice(dot) : '';
     let cand = path, n = 2;
-    while (used.has(cand.toLowerCase())) { cand = folder + stem + ' (' + n + ')' + ext + (dir ? '/' : ''); n++; }
+    while (used.has(cand.toLowerCase())) { cand = folder + withNumber(file, n) + (dir ? '/' : ''); n++; }
     used.add(cand.toLowerCase());
     return cand;
   }
@@ -374,7 +401,7 @@
       let newName = dir ? cleaned + '/' : cleaned;
       if (dir) newName = newName.replace(/\/+$/, '') + '/';
       newName = uniqueName(newName, used);
-      out.push({ oldName, newName, changed: newName !== oldName, shortened: info.shortened });
+      out.push({ oldName, newName, changed: newName !== oldName, shortened: info.shortened, limit: info.limit });
     }
     return out;
   }
@@ -684,9 +711,9 @@
     const sp = splitExtOf(s);
     const force = !!(opts && opts.force);
     const fresh = !!(opts && opts.fresh);
-    if (!langOf(sp.stem) && !force) return cleanNameInfo(s);
+    if (!langOf(sp.stem) && !force) return cleanNameInfo(s, opts);
     const tr = await translateText(sp.stem, onStatus, { force: force, fresh: fresh });
-    return cleanNameInfo(s, { stem: tr });
+    return cleanNameInfo(s, Object.assign({}, opts || {}, { stem: tr }));
   }
   async function englishName(name, onStatus, opts) { return (await englishNameInfo(name, onStatus, opts)).name; }
   async function englishPathInfo(path, onStatus, opts) {
@@ -703,7 +730,7 @@
   async function englishPath(path, onStatus, opts) { return (await englishPathInfo(path, onStatus, opts)).path; }
 
   const api = {
-    MAX_LEN, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, countChanges,
+    MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, countChanges,
     scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishNameInfo, englishPath, englishPathInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

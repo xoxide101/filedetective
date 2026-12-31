@@ -664,11 +664,16 @@ Build 41 adds **Clean names**: English letters, safe characters and names inside
   file names (`< > : " / \ | ? *`), control characters, hidden bidi and
   zero-width marks, emoji and other symbols are removed. Spaces collapse,
   trailing dots and spaces go, fullwidth letters become plain letters, and
-  Windows reserved names (`CON`, `NUL`, `COM1`…) get a `_` in front. Long
-  names stop at 120 characters (extension kept), at the last space or hyphen when
-  one is near the limit so no word is cut in two, and the row says
-  `shortened to fit the 120-character limit`; duplicate names get ` (2)`,
-  ` (3)`.
+  Windows reserved names (`CON`, `NUL`, `COM1`…) get a `_` in front. Anything
+  the system changes ends with ` (FCCor)` as the last 7 characters before the
+  extension or multi extension (`.tar.gz` and other tar formats), for example
+  `bad name (FCCor).tar.gz`; duplicate names get ` (2)`, ` (3)` before the mark:
+  `bad name (2) (FCCor).tar.gz`. With **Shorter names** on, long names stop at
+  120 characters (extension kept), at the last space or hyphen when one is near
+  the limit so no word is cut in two, and the row says
+  `shortened to fit the 120-character limit`. With it off (the default), long
+  names stay full and are cut only to fit the 255-character save limit; the row
+  then says `shortened to fit the 255-character save limit`.
 - **Rename in Case files** renames the rows in the list and their Temp
   records, so the new names come back after reload. Files and folders on disk
   keep their old names. **Save clean copies (ZIP)** saves one
@@ -843,6 +848,25 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 69 adds a Shorter names option, and every name FileCraft changes ends with (FCCor) before the extension.
+- **Shorter names option, off by default.** Clean names in Case files and in the File library dialog now has a
+  **Shorter names** tick box. Off: a clean long name stays full, and a changed long name is cut only where it
+  must be to fit a 255-character save limit (the row says `shortened to fit the 255-character save limit`).
+  On: long names stop at 120 characters at the last space or hyphen, extension kept (the row says `shortened to
+  fit the 120-character limit`). The tick is saved with the other Clean names choices (`short` in
+  `fc-clean-prefs-v1`).
+- **(FCCor) mark.** Every name the system changes ends with ` (FCCor)` as the last 7 characters before the
+  extension or multi extension (.tar.gz, .tar.bz2, .tar.xz, .tar.zst, .tar.lz, .tar.lzma, .tar.z), for example
+  `Отчёт.tar.xz` → `Otchyot (FCCor).tar.xz`. A name that needs no change stays the same, also when it already
+  ends with ` (FCCor)`, so the mark is never added twice. Duplicate numbers go before the mark and the
+  extension: `bad a (FCCor).tar.gz`, then `bad a (2) (FCCor).tar.gz`. Shortening, translation and
+  unsafe-character removal all count as changes. `Names.cleanNameInfo`, `cleanPathInfo`, `englishNameInfo` and
+  `englishPathInfo` return `{name|path, shortened, limit}`; `Names` also exports `SAVE_MAX_LEN` (255), `MARK`,
+  `splitExtOf` and `withNumber`. The library rename check accepts marked names because a marked clean name stays
+  the same.
+- Build 68 Clean names memory and cut notes stay the same. 682 extensions are listed and 610 are supported.
+  Tests: 102 pass.
 
 Build 68 makes Clean names remember your ticks and mode between runs, and marks shortened long names in the row.
 - **Clean names remembers your choices.** FileCraft keeps the mode (**English letters** or **English words**),

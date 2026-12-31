@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=68">
+<link rel="stylesheet" href="./app.css?v=69">
 </head>
 <body>
 
@@ -41,7 +41,7 @@
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 68</span>
+    <span class="fc-build" id="fc-build">Build 69</span>
   </div>
 </header>
 
@@ -345,12 +345,13 @@
       <label class="fc-clean-opt"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-letters" value="letters" checked> <b>English letters</b> <span class="fc-dim">— pinyin, romaji or letter by letter. Fast, and works offline.</span></label>
       <label class="fc-clean-opt" id="fc-lib-clean-wordswrap"><input type="radio" name="fc-lib-clean-mode" id="fc-lib-clean-words" value="words"> <b>English words</b> <span class="fc-dim">— turns the names into English with the browser translator or the engine set in Language AI….</span></label>
       <label class="fc-clean-opt fc-off" id="fc-lib-clean-forcewrap"><input type="checkbox" id="fc-lib-clean-force" disabled> <span>Also translate names that look English <span class="fc-dim">— auto-detect with the free web translator. Only the names are sent.</span></span></label>
+      <label class="fc-clean-opt" id="fc-lib-clean-shortwrap"><input type="checkbox" id="fc-lib-clean-short"> <span><b>Shorter names</b> <span class="fc-dim">— stop long names at 120 characters (whole words, extension kept). Off: keep the full name and shorten only to fit a 255-character save limit.</span></span></label>
       <p class="fc-clean-note" id="fc-lib-clean-note"></p>
     </div>
     <p class="fc-clean-sum" id="fc-lib-clean-sum"></p>
     <div id="fc-lib-clean-body" class="fc-lib-cleanbody"></div>
     <p class="fc-clean-err" id="fc-lib-clean-err" role="alert"></p>
-    <p class="fc-lib-hint fc-lib-cleanhint">Tick the names to change in the table, then press Rename files. Only the ticked files change: unticked rows keep their old names and stay out of any ZIP archive changes. Only the file names change. Subfolders keep their names. ZIP archives in the folder get clean entry names too (up to the 512 MB unpack limit; password-protected archives stay unchanged). When you press Rename, the browser asks for permission to change files in the folder. The database file in the folder is updated too.</p>
+    <p class="fc-lib-hint fc-lib-cleanhint">Tick the names to change in the table, then press Rename files. Only the ticked files change: unticked rows keep their old names and stay out of any ZIP archive changes. New names changed by FileCraft end with (FCCor) before their extension(s). Only the file names change. Subfolders keep their names. ZIP archives in the folder get clean entry names too (up to the 512 MB unpack limit; password-protected archives stay unchanged). When you press Rename, the browser asks for permission to change files in the folder. The database file in the folder is updated too.</p>
     <div class="fc-lib-cleanacts">
       <button class="btn sm" type="button" data-action="lib-clean-close">Cancel</button>
       <button class="btn sm primary" type="button" data-action="lib-clean-run" disabled>Rename files</button>
@@ -498,17 +499,17 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=68"></script>
-<script src="./js/identify.js?v=68"></script>
-<script src="./js/hash.js?v=68"></script>
-<script src="./js/zip-legacy.js?v=68"></script>
-<script src="./js/zip.js?v=68"></script>
-<script src="./js/names-han.js?v=68"></script>
-<script src="./js/names.js?v=68"></script>
-<script src="./js/ai.js?v=68"></script>
-<script src="./js/tables.js?v=68"></script>
-<script src="./js/app.js?v=68"></script>
-<script src="./js/catalog-browser.js?v=68"></script>
-<script src="./js/catalog.js?v=68"></script>
+<script src="./js/types.js?v=69"></script>
+<script src="./js/identify.js?v=69"></script>
+<script src="./js/hash.js?v=69"></script>
+<script src="./js/zip-legacy.js?v=69"></script>
+<script src="./js/zip.js?v=69"></script>
+<script src="./js/names-han.js?v=69"></script>
+<script src="./js/names.js?v=69"></script>
+<script src="./js/ai.js?v=69"></script>
+<script src="./js/tables.js?v=69"></script>
+<script src="./js/app.js?v=69"></script>
+<script src="./js/catalog-browser.js?v=69"></script>
+<script src="./js/catalog.js?v=69"></script>
 </body>
 </html>

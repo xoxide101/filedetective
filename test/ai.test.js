@@ -243,7 +243,7 @@ test('Names uses FileCraftAI when another engine is selected', async () => {
   assert.equal(Names.canTranslate(), true);
   assert.equal(Names.engineLabel(), 'Ollama (qwen2.5:3b) at http://127.0.0.1:11434');
   const out = await Names.englishName('請求書 2024.pdf');
-  assert.equal(out, 'Invoice 2024.pdf');
+  assert.equal(out, 'Invoice 2024 (FCCor).pdf');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'http://127.0.0.1:11434/v1/chat/completions');
   assert.equal(calls[0].body.model, 'qwen2.5:3b');
