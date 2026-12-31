@@ -1931,9 +1931,8 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
 
 - Build 47 (file explorer tools in File library Browse): preview browser,
   Chromium on a static host, browser mode, Temp database, source `B42 Folder`
-  (folders `bao gao.txt` with `inner.txt`, `資料` with `notes.txt`, `shuo ming
-  1.txt`; files `bao gao (2).txt`, `cafe resume.txt`, `ok.txt`, `qing qiu shu
-  2024 nian 3 yue.txt`). The row under the folder path had `← Back`, `Forward
+  (folders `bao gao.txt` with `inner.txt`, `資料` with `notes.txt`; files `bao
+  gao (2).txt`, `cafe resume.txt`, `ok.txt`, `qing qiu shu 2024 nian 3 yue.txt`). The row under the folder path had `← Back`, `Forward
   →`, `Up ↑` (all disabled at the source root), `Filter in this folder`, the
   sort list (`name`, `name-desc`, `size`, `size-asc`, `newest`, `oldest`,
   `type`, value `name`) and `Select all shown`. Sort `Name Z–A` gave folders
