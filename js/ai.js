@@ -167,6 +167,7 @@
   function httpError(status, data, text, label) {
     const msg = apiMessage(data, text);
     if (label === 'Hugging Face' && status === 402) return new Error('Hugging Face needs credits or PRO for Inference Providers (HTTP 402). For a free engine, use Transformers.js in this browser or a local LLM.');
+    if (label === 'Google Gemini' && status === 400 && /api[_ ]key (not valid|invalid|expired)|API_KEY_INVALID/i.test(msg)) return new Error('Google Gemini did not accept the API key (HTTP 400). Get a key at https://aistudio.google.com/apikey and paste it in Language AI…, then press Test engine. ' + msg);
     if (status === 401 || status === 403) return new Error('The key was not accepted by ' + label + ' (HTTP ' + status + '). Check the key or token in Language AI….' + (msg ? ' ' + msg : ''));
     if (status === 404) return new Error(label + ' could not find the server or model (HTTP 404). Check the address and model name in Language AI….' + (msg ? ' ' + msg : ''));
     if (status === 429) return new Error(label + ' is busy or the free allowance is used up (HTTP 429). Try again later.');
@@ -457,6 +458,20 @@
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+  /* Link that opens the key or download page in a new tab. */
+  function linkOut(href, label) {
+    return '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">' + esc(label || href) + '</a>';
+  }
+  const LOCAL_HOME = {
+    ollama: ['https://ollama.com/download', 'Download Ollama'],
+    lmstudio: ['https://lmstudio.ai/download', 'Download LM Studio'],
+    llamacpp: ['https://github.com/ggml-org/llama.cpp/releases', 'Download llama.cpp server'],
+  };
+  const KEY_LINKS = {
+    gemini: ['https://aistudio.google.com/apikey', 'Get a Gemini API key at aistudio.google.com/apikey'],
+    cloudflare: ['https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens', 'Create a Cloudflare API token'],
+    huggingface: ['https://huggingface.co/settings/tokens/new', 'Create a Hugging Face token'],
+  };
   function initUi() {
     if (ui || typeof document === 'undefined') return ui;
     const modal = document.getElementById('fc-aimodal');
@@ -538,14 +553,14 @@
         inp('fc-ai-' + id + '-url', 'Address (host:port)', u[id].url, 'text', 'http://127.0.0.1:' + defPort) +
         inp('fc-ai-' + id + '-model', 'Model', u[id].model, 'text', f && f.ok && f.models[0] ? f.models[0] : (id === 'ollama' ? 'llama3.2:3b' : 'the model loaded in ' + LOCAL_NAME[id])) +
         dl +
-        '<p class="fc-ai-hint">Any port works: type <b>' + defPort + '</b> or <b>http://127.0.0.1:' + defPort + '</b>' + (id === 'llamacpp' ? '; for a server started with <code>llama-server --port 9931</code> type <b>9931</b>' : '') + '. ' + esc(LOCAL_NAME[id]) + ' runs on this computer. Nothing in the request leaves the computer.</p>' +
+        '<p class="fc-ai-hint">Any port works: type <b>' + defPort + '</b> or <b>http://127.0.0.1:' + defPort + '</b>' + (id === 'llamacpp' ? '; for a server started with <code>llama-server --port 9931</code> type <b>9931</b>' : '') + '. ' + esc(LOCAL_NAME[id]) + ' runs on this computer (' + linkOut(LOCAL_HOME[id][0], LOCAL_HOME[id][1]) + '). Nothing in the request leaves the computer.</p>' +
       '</div>';
     }
     if (id === 'gemini') {
       return '<div class="fc-ai-fields">' +
         inp('fc-ai-gemini-key', 'API key (Google AI Studio)', u.gemini.key, 'password', 'Paste your key') +
         inp('fc-ai-gemini-model', 'Model', u.gemini.model) +
-        '<p class="fc-ai-hint">Free tier: yes, with a Google AI Studio key and no billing account. Google may use free-tier prompts to improve its products.</p>' +
+        '<p class="fc-ai-hint">Get a key: ' + linkOut(KEY_LINKS.gemini[0], KEY_LINKS.gemini[1]) + ' → Create API key → copy it here. Free tier: yes, with a Google AI Studio key and no billing account. Google may use free-tier prompts to improve its products.</p>' +
       '</div>';
     }
     if (id === 'cloudflare') {
@@ -553,14 +568,14 @@
         inp('fc-ai-cloudflare-account', 'Account ID', u.cloudflare.account) +
         inp('fc-ai-cloudflare-token', 'API token (Workers AI permission)', u.cloudflare.token, 'password', 'Paste your token') +
         inp('fc-ai-cloudflare-model', 'Model', u.cloudflare.model) +
-        '<p class="fc-ai-hint">Free allowance: 10,000 Neurons a day on the Workers Free plan. Cloudflare does not allow browser pages to call its API (no CORS), so FileCraft cannot use this engine directly from the page. Use Google Gemini, a local LLM or Transformers.js instead.</p>' +
+        '<p class="fc-ai-hint">Get a token: ' + linkOut(KEY_LINKS.cloudflare[0], KEY_LINKS.cloudflare[1]) + ' with Workers AI - Read and Edit. Your Account ID is on the Workers AI page (' + linkOut('https://developers.cloudflare.com/workers-ai/get-started/rest-api/', 'step-by-step guide') + '). Free allowance: 10,000 Neurons a day on the Workers Free plan. Cloudflare does not allow browser pages to call its API (no CORS), so FileCraft cannot use this engine directly from the page. Use Google Gemini, a local LLM or Transformers.js instead.</p>' +
       '</div>';
     }
     if (id === 'huggingface') {
       return '<div class="fc-ai-fields">' +
         inp('fc-ai-huggingface-token', 'Access token', u.huggingface.token, 'password', 'Paste your token (hf_…)') +
         inp('fc-ai-huggingface-model', 'Model', u.huggingface.model) +
-        '<p class="fc-ai-hint">Hugging Face Inference Providers need PRO or bought credits now; free accounts have no monthly inference credit. For a free engine, use Transformers.js in this browser or a local LLM. Model files on Hugging Face are still free to download.</p>' +
+        '<p class="fc-ai-hint">Get a token: ' + linkOut(KEY_LINKS.huggingface[0], KEY_LINKS.huggingface[1]) + ' (role Read is enough for downloads; Inference Providers need a token with "Make calls to Inference Providers"). Hugging Face Inference Providers need PRO or bought credits now; free accounts have no monthly inference credit. For a free engine, use Transformers.js in this browser or a local LLM. Model files on Hugging Face are still free to download.</p>' +
       '</div>';
     }
     if (id === 'transformers') {

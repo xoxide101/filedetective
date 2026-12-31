@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 57** · 95 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 58** · 95 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -836,6 +836,15 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 58 adds links to get each key or token.
+- **Language AI…** shows a link in each key hint: Google Gemini —
+  `https://aistudio.google.com/apikey` (`Get a Gemini API key`); Cloudflare Workers AI —
+  the Cloudflare API tokens page and the Workers AI REST API guide (for the Account ID);
+  Hugging Face — `https://huggingface.co/settings/tokens/new`. The local LLM rows link to
+  their download pages (Ollama, LM Studio, llama.cpp releases). Links open in a new tab.
+- A Google Gemini HTTP 400 "API key not valid" error now says that Google Gemini did not
+  accept the API key and points to `https://aistudio.google.com/apikey`.
 
 Build 57 adds custom ports for local LLMs.
 - In **Language AI…**, the **Address (host:port)** and **Model** boxes for Ollama, LM
@@ -2226,6 +2235,25 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   the toast `Opened notes.txt in FileCraft`. Screenshot viewed:
   `shots/filecraft-101-build53-add-folder-all-files-1280.png`.
 
+- Build 58 (links to get each API key): `npm test` 95 pass (no new unit tests; the
+  error-message test now checks the new Gemini HTTP 400 text); `check-types` 682 / 610 /
+  72 / 0. Preview browser: **Language AI…** showed `Download Ollama`
+  (https://ollama.com/download), `Download LM Studio` (https://lmstudio.ai/download) and
+  `Download llama.cpp server` (https://github.com/ggml-org/llama.cpp/releases) on the
+  local rows; with Google Gemini selected: `Get a Gemini API key at
+  aistudio.google.com/apikey` (https://aistudio.google.com/apikey); Cloudflare Workers AI:
+  `Create a Cloudflare API token` (https://dash.cloudflare.com/?to=
+  /:account/settings/profile/api-tokens) and `step-by-step guide`
+  (https://developers.cloudflare.com/workers-ai/get-started/rest-api/); Hugging Face:
+  `Create a Hugging Face token` (https://huggingface.co/settings/tokens/new); every link
+  had target `_blank` and rel `noopener noreferrer`. With a made `fetch` returning
+  Google's HTTP 400 `API key not valid` body, **Test engine** showed `Google Gemini did
+  not accept the API key (HTTP 400). Get a key at https://aistudio.google.com/apikey and
+  paste it in Language AI…, then press Test engine. API key not valid. Please pass a
+  valid API key.` Config reset afterwards. Screenshot viewed:
+  `shots/filecraft-109-build58-api-links-1280.png`. Not checked (Build 58): opening the
+  links in a real browser and creating a real key on each site; the link targets were
+  read from the page only.
 - Build 57 (custom ports for local LLMs): `npm test` 95 pass (1 new test in
   `test/ai.test.js`: bare port `9931` and `:9931` become `http://127.0.0.1:9931`, a
   custom llama.cpp address `9931` is probed and found, a bad saved Ollama port falls back

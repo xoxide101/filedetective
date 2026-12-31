@@ -900,6 +900,8 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-ai-fields label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
 .fc-ai-fields input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: 12.5px var(--sans); width: 100%; }
 .fc-ai-hint { margin: 0 0 4px; font-size: 11.5px; color: var(--dim); line-height: 1.45; }
+.fc-ai-hint a { color: var(--amber-2, #b45309); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.fc-ai-hint a:hover { color: var(--ink); }
 .fc-ai-foot { margin-top: 10px; }
 .fc-ai-status { font-size: 11.5px; color: var(--dim); margin: 2px 0 2px 22px; line-height: 1.4; overflow-wrap: anywhere; }
 .fc-ai-status.ok { color: var(--ok); }
