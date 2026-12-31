@@ -1397,6 +1397,7 @@
     tempList, tempPut, tempUpdate, tempDelete, tempClear,
     tempDbName: tempName,
     defaultSlug: () => lsGet(DEFAULT_KEY, ''),
+    setDefaultSync: (slug) => { const s = String(slug || ''); if (!s) return false; lsSet(DEFAULT_KEY, s); return true; },
     tag: () => TAG,
   };
 })();

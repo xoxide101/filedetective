@@ -83,6 +83,11 @@
     L.storeMode = savedMode === 'server' ? 'server' : 'browser';
     const savedDb = window.localStorage && localStorage.getItem(modeDbKey());
     L.db = savedDb || (L.storeMode === 'browser' ? '' : 'default');
+    /* Browser open: the Master DB becomes the active database. */
+    if (L.storeMode === 'browser' && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
+      const master = window.FileCraftBrowser.defaultSlug();
+      if (master) L.db = master;
+    }
     if (localStorage.getItem('fc-lib-view') === 'grid') L.view = 'grid';
     const savedSort = localStorage.getItem('fc-lib-bsort');
     if (savedSort && BROWSE_SORTS.some((s) => s[0] === savedSort)) L.bsort = savedSort;
@@ -2701,6 +2706,12 @@
     L.db = slug || (L.storeMode === 'browser' ? '' : 'default');
     try { if (window.localStorage) localStorage.setItem(modeDbKey(), L.db); } catch (e) { /* browser memory off */ }
   }
+  function saveMasterOnClose() {
+    /* Browser close: the database in use becomes the Master DB for the next open. */
+    if (L.storeMode !== 'browser' || !L.db) return;
+    if (L.dbs.length && !L.dbs.some((d) => d.slug === L.db)) return;
+    try { if (window.FileCraftBrowser && typeof window.FileCraftBrowser.setDefaultSync === 'function') window.FileCraftBrowser.setDefaultSync(L.db); } catch (e) { /* ignore */ }
+  }
   function renderDatabases() {
     const sel = $('fc-lib-db');
     const cur = dbInfo(L.db);
@@ -2900,6 +2911,10 @@
     let saved = '';
     try { saved = localStorage.getItem(modeDbKey()) || ''; } catch (e) { saved = ''; }
     L.db = saved || (mode === 'browser' ? '' : 'default');
+    if (mode === 'browser' && window.FileCraftBrowser && window.FileCraftBrowser.defaultSlug) {
+      const master = window.FileCraftBrowser.defaultSlug();
+      if (master) L.db = master;
+    }
     applyModeUI();
     await openLibrary();
   }
@@ -3274,6 +3289,8 @@
     }
     window.addEventListener('resize', hideCtx);
     window.addEventListener('scroll', hideCtx, true);
+    window.addEventListener('pagehide', saveMasterOnClose);
+    window.addEventListener('beforeunload', saveMasterOnClose);
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;
       const tag = (e.target && e.target.tagName) || '';
