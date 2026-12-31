@@ -842,6 +842,27 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 64 makes Try an English name work when the browser built-in translator cannot start.
+- **Free web translator as backup.** The browser built-in translator needs its language
+  model. In some browsers or setups the model download does not start
+  (`availability` says downloadable, but nothing happens). Before Build 64 the row stayed
+  on "Trying an English name…" and then stopped with "The English model did not
+  finish", so there was no English name. Now FileCraft waits 5 seconds for the built-in
+  model to start or show download progress. If nothing happens, it asks a free web
+  translator that needs no key: Google's public translate endpoint, then MyMemory. The
+  row shows "Translating the name with the free web translator…" and the result names
+  the engine that answered: "— English words from the free web translator (Google
+  Translate)". The free web translator is also used when the browser has no built-in
+  translator at all (Firefox, Safari), so Try an English name works there too. Later
+  clicks for the same language go straight to the free web translator in that page.
+- **Privacy.** Only the name text is sent, not the file. Language AI… and the English
+  name row say that the browser translator uses the free web translator as backup. An
+  engine chosen in Language AI… (local LLM, Google Gemini, Hugging Face,
+  Transformers.js) is used as before and does not fall back to the web translator;
+  Transformers.js in this browser stays the fully local option.
+- Build 63 Latin-script names and Build 62 English name row and Full path stay the same.
+  682 extensions are listed and 610 are supported. Tests: 95 pass.
+
 Build 63 turns Latin-script names (French, German, Spanish and more) into English words too.
 - **Try an English name works for French and other Latin-script names.** Before Build 63 it
   ran only for names in another script (Russian, Japanese and so on), so a French name

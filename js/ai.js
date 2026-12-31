@@ -596,7 +596,7 @@
     const row = (id) => {
       const e = ENGINES.find((x) => x.id === id);
       const desc = {
-        browser: 'Chrome or Edge, on this device. No key and no download in FileCraft.',
+        browser: 'Chrome or Edge, on this device. No key and no download in FileCraft. If the built-in model does not start, FileCraft uses a free web translator and sends only the name text.',
         ollama: 'local LLM at ' + u.ollama.url,
         lmstudio: 'local LLM at ' + u.lmstudio.url,
         llamacpp: 'local LLM at ' + u.llamacpp.url,
@@ -615,7 +615,7 @@
       row('ollama') + row('lmstudio') + row('llamacpp');
     html += '<h4>Free APIs — key stays in this browser</h4>' + row('gemini') + row('cloudflare') + row('huggingface');
     html += '<h4>Model in this browser</h4>' + row('transformers');
-    html += '<p class="fc-ai-hint fc-ai-foot">Keys stay in this browser only. Files are not uploaded: only the text you translate goes to the engine you pick. OCR in the File library uses Tesseract.js on the local server.</p>';
+    html += '<p class="fc-ai-hint fc-ai-foot">Keys stay in this browser only. Files are not uploaded: only the text you translate goes to the engine you pick. The browser translator uses a free web translator (Google Translate, then MyMemory) when the browser model does not start. OCR in the File library uses Tesseract.js on the local server.</p>';
     const body = document.getElementById('fc-ai-body');
     if (body) body.innerHTML = html;
     const msg = document.getElementById('fc-ai-msg');
@@ -701,7 +701,7 @@
     }
     saveConfig(draft);
     closeDialog();
-    uiToast(draft.engine === 'browser' ? 'Language AI saved: English words use the browser built-in translator.' : 'Language AI saved: English words use ' + engineLabel(draft) + '.');
+    uiToast(draft.engine === 'browser' ? 'Language AI saved: English words use the browser built-in translator, or the free web translator when the browser model does not start.' : 'Language AI saved: English words use ' + engineLabel(draft) + '.');
   }
 
   /* ---------- test hooks ---------- */

@@ -4,7 +4,8 @@
    (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI,
    Hugging Face) or Transformers.js in this browser. Browser and Node.
    API: window.FileCraftNames = { MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean,
-     planPaths, countChanges, scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath } */
+     planPaths, countChanges, scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser,
+     lastEngine, translateText, englishName, englishPath } */
 (function (root) {
   'use strict';
 
@@ -464,8 +465,11 @@
   function canTranslate() {
     const AI = aiApi();
     if (AI && engineId() !== 'browser') return typeof AI.canTranslate === 'function' ? !!AI.canTranslate() : false;
-    return typeof Translator !== 'undefined' && !!Translator && typeof Translator.create === 'function';
+    if (typeof Translator !== 'undefined' && !!Translator && typeof Translator.create === 'function') return true;
+    /* No built-in translator: the free web translator still works from a browser page with fetch. */
+    return typeof window !== 'undefined' && typeof fetch === 'function';
   }
+  function engineIsBrowser() { return engineId() === 'browser'; }
   function engineLabel() {
     const AI = aiApi();
     if (AI && engineId() !== 'browser' && typeof AI.engineLabel === 'function') return AI.engineLabel();
@@ -478,7 +482,13 @@
   }
   const translators = new Map();
   const textCache = new Map();
+  const browserStalled = new Set();
+  const BROWSER_STALL_MS = 5000;
+  let lastEngineUsed = '';
+  function lastEngine() { return lastEngineUsed; }
   function translatorFor(lang, status) {
+    if (browserStalled.has(lang)) return Promise.reject(new Error('The browser translator is not ready.'));
+    if (typeof Translator === 'undefined' || !Translator || typeof Translator.create !== 'function') return Promise.reject(new Error('This browser has no built-in translator.'));
     if (!translators.has(lang)) {
       const p = (async () => {
         let avail = 'unavailable';
@@ -487,20 +497,70 @@
         } catch (e) { avail = 'unavailable'; }
         if (avail === 'unavailable') throw new Error('The built-in translator has no ' + langName(lang) + ' to English model.');
         let lastPct = -1;
+        let lastMove = Date.now();
+        const started = Date.now();
         const monitor = (m) => {
           try {
             m.addEventListener('downloadprogress', (e) => {
+              lastMove = Date.now();
               const pct = Math.max(0, Math.min(100, Math.round((Number(e.loaded) || 0) * 100)));
               if (pct !== lastPct) { lastPct = pct; if (typeof status === 'function') status('Getting the ' + langName(lang) + ' English model: ' + pct + '%'); }
             });
           } catch (err) { /* ignore */ }
         };
-        return withTimeout(Promise.resolve().then(() => Translator.create({ sourceLanguage: lang, targetLanguage: 'en', monitor })), CREATE_TIMEOUT_MS, 'The English model did not finish. Check the internet connection and try again, or use English letters.');
+        const work = Promise.resolve().then(() => Translator.create({ sourceLanguage: lang, targetLanguage: 'en', monitor }));
+        /* A ready model answers quickly and a model download shows progress. With no progress the built-in
+           translator cannot start here (for example a browser that blocks the model download), so stop
+           waiting and let the free web translator answer. */
+        const stallMs = avail === 'available' ? 15000 : BROWSER_STALL_MS;
+        let timer = 0;
+        const stall = new Promise((_, reject) => {
+          timer = setInterval(() => {
+            if (Date.now() - lastMove > stallMs) {
+              clearInterval(timer);
+              if (avail !== 'available') browserStalled.add(lang);
+              reject(new Error('The browser translator is not ready (the model download did not start).'));
+            } else if (Date.now() - started > CREATE_TIMEOUT_MS) {
+              clearInterval(timer);
+              reject(new Error('The English model did not finish. Check the internet connection and try again, or use English letters.'));
+            }
+          }, 400);
+        });
+        return Promise.race([work, stall]).finally(() => clearInterval(timer));
       })();
       p.catch(() => { translators.delete(lang); });
       translators.set(lang, p);
     }
     return translators.get(lang);
+  }
+  /* Free web translators that work from a browser page with no key and no setup: Google's public
+     translate endpoint, then MyMemory. Only the name text is sent. */
+  const MY_MEMORY_CODES = { zh: 'zh-CN', he: 'iw' };
+  async function webTranslate(src, lang, status) {
+    if (typeof fetch !== 'function') return null;
+    if (typeof status === 'function') status('Translating the name with the free web translator…');
+    try {
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + encodeURIComponent(lang) + '&tl=en&dt=t&q=' + encodeURIComponent(src);
+      const res = await withTimeout(Promise.resolve().then(() => fetch(url)), 12000, 'The free web translator did not answer.');
+      if (res && res.ok) {
+        const j = await res.json();
+        if (Array.isArray(j) && Array.isArray(j[0])) {
+          const out = j[0].map((row) => (Array.isArray(row) && typeof row[0] === 'string' ? row[0] : '')).join('').trim();
+          if (out) return { text: out, engine: 'Google Translate' };
+        }
+      }
+    } catch (e) { /* try the next one */ }
+    try {
+      const lp = (MY_MEMORY_CODES[lang] || lang) + '|en';
+      const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(src) + '&langpair=' + encodeURIComponent(lp);
+      const res = await withTimeout(Promise.resolve().then(() => fetch(url)), 12000, 'The free web translator did not answer.');
+      if (res && res.ok) {
+        const j = await res.json();
+        const out = j && j.responseData && typeof j.responseData.translatedText === 'string' ? j.responseData.translatedText.trim() : '';
+        if (out && Number(j.responseStatus) === 200) return { text: out, engine: 'MyMemory' };
+      }
+    } catch (e) { /* none worked */ }
+    return null;
   }
   async function translateText(text, onStatus) {
     const src = String(text == null ? '' : text);
@@ -509,7 +569,12 @@
     if (!lang) return romanize(src);
     const engine = engineId();
     const cacheKey = engine + '\n' + lang + '\n' + src.toLowerCase();
-    if (textCache.has(cacheKey)) return textCache.get(cacheKey);
+    if (textCache.has(cacheKey)) {
+      const hit = textCache.get(cacheKey);
+      lastEngineUsed = (hit && hit.engine) || '';
+      return (hit && hit.out !== undefined) ? hit.out : hit;
+    }
+    lastEngineUsed = '';
     const status = typeof onStatus === 'function' ? onStatus : function () {};
     let res;
     if (engine !== 'browser') {
@@ -519,18 +584,32 @@
         throw new Error('The English engine is not set up. Open Language AI… and check it, or use English letters.');
       }
       res = await AI.translate(src, { lang: lang, onStatus: status });
+      lastEngineUsed = engineLabel();
     } else {
       if (!canTranslate()) {
         if (!nonLatin) return romanize(src);
         throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
       }
-      const tr = await translatorFor(lang, status);
-      status('Translating the name…');
-      res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
+      let builtinErr = null;
+      try {
+        const tr = await translatorFor(lang, status);
+        status('Translating the name…');
+        res = await withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
+        lastEngineUsed = 'the browser built-in translator';
+      } catch (e) {
+        builtinErr = e;
+        const w = await webTranslate(src, lang, status);
+        if (!w) {
+          if (!nonLatin) return romanize(src);
+          throw new Error((builtinErr && builtinErr.message ? builtinErr.message + ' ' : '') + 'The free web translator did not answer either. Check the internet connection and try again, or use English letters.');
+        }
+        res = w.text;
+        lastEngineUsed = 'the free web translator (' + w.engine + ')';
+      }
     }
     const out = romanize(String(res == null ? '' : res).trim()) || romanize(src);
     if (textCache.size > 3000) textCache.clear();
-    textCache.set(cacheKey, out);
+    textCache.set(cacheKey, { out: out, engine: lastEngineUsed });
     return out;
   }
   async function englishName(name, onStatus) {
@@ -549,7 +628,7 @@
 
   const api = {
     MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean, planPaths, countChanges,
-    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, translateText, englishName, englishPath,
+    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishPath,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftNames = api;

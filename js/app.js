@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 63;
+  const BUILD = 64;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1611,11 +1611,12 @@
     if (typeof Names.englishName !== 'function') return html;
     const ready = typeof Names.canTranslate === 'function' && Names.canTranslate();
     const eng = (ready && Names.engineLabel) ? Names.engineLabel() : '';
+    const browserEngine = !!(Names.engineIsBrowser && Names.engineIsBrowser());
     if (st && st.busy) return html + '<div class="fc-en-row"><span class="fc-dim">' + esc(st.status || ('Trying an English name with ' + (st.engine || 'the English engine') + '…')) + '</span></div>';
     if (st && st.text) return html + '<div class="fc-en-row"><b>' + esc(st.text) + '</b>' + copyBtn(st.text) + ' <span class="fc-dim">— English words from ' + esc(st.engine || 'the engine') + '</span> <button class="fc-mini" type="button" data-action="en-name-try" data-id="' + entry.id + '">Try again</button></div>';
     html += '<div class="fc-en-row">' + (st && st.err ? '<span class="fc-mis">' + esc(st.err) + '</span> ' : '') +
-      '<button class="fc-mini" type="button" data-action="en-name-try" data-id="' + entry.id + '" title="' + esc(ready ? 'Turn the name into English words with ' + eng + '. Only the name goes to the engine.' : 'No English engine yet. Opens Language AI… to pick one.') + '">Try an English name</button>' +
-      (ready ? ' <span class="fc-dim">English words with ' + esc(eng) + '.</span>' : ' <span class="fc-dim">Needs an engine: press the button to open Language AI….</span>') + '</div>';
+      '<button class="fc-mini" type="button" data-action="en-name-try" data-id="' + entry.id + '" title="' + esc(ready ? 'Turn the name into English words with ' + eng + (browserEngine ? ' (the built-in model, or a free web translator if the built-in model does not start)' : '') + '. Only the name goes to the engine.' : 'No English engine yet. Opens Language AI… to pick one.') + '">Try an English name</button>' +
+      (ready ? ' <span class="fc-dim">English words with ' + esc(eng) + (browserEngine ? ' (the free web translator as backup)' : '') + '. Only the name is sent.</span>' : ' <span class="fc-dim">Needs an engine: press the button to open Language AI….</span>') + '</div>';
     return html;
   }
   async function tryEnglishName(entry) {
@@ -1640,7 +1641,8 @@
         const now = Date.now();
         if (now - last > 250) { last = now; const a = activeEntry(); if (a && a.id === entry.id) renderMain(); }
       });
-      state.enName[entry.id] = { text: res, engine: eng };
+      const used = (typeof Names.lastEngine === 'function' && Names.lastEngine()) || eng;
+      state.enName[entry.id] = { text: res, engine: used };
       toast('English name: ' + res);
     } catch (e) {
       state.enName[entry.id] = { err: (e && e.message) || String(e) };
