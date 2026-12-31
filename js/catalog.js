@@ -74,7 +74,7 @@
     bsort: 'name', fq: '', hist: [], hi: -1, selAnchorKey: '', selShift: false,
     pal: { open: false, q: '', items: [], active: 0, token: 0, timer: 0 },
     qp: { open: false, id: 0, rows: [], index: 0, url: '', token: 0 },
-    cmp: null, cmpToken: 0, clean: null, landDb: false,
+    cmp: null, cmpToken: 0, clean: null, landDb: false, rmPending: 0,
     dl: { items: [], settings: null, loading: false, loaded: false, timer: 0, err: '', form: { url: '', filename: '', sha256: '', target: '' } },
   };
   function modeDbKey() { return L.storeMode === 'browser' ? 'fc-lib-db-browser' : 'fc-lib-db'; }
@@ -153,6 +153,54 @@
       html += '<div class="fc-lib-ctx-sub">Make a second database in the Databases section first.</div>';
     }
     el.innerHTML = html;
+    el.hidden = false;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    el.style.left = Math.max(8, Math.min(x, vw - rect.width - 8)) + 'px';
+    el.style.top = Math.max(8, Math.min(y, vh - rect.height - 8)) + 'px';
+  }
+  /* Right-click menu for a source in the Sources list (and for All sources). */
+  function showSourceCtx(x, y, lib) {
+    const el = $('fc-lib-ctx'); if (!el) return;
+    let html = '';
+    if (!lib) {
+      L.ctx = { kind: 'source', libId: 0 };
+      html += '<div class="fc-lib-ctx-head">All sources</div>';
+      html += '<button type="button" role="menuitem" data-action="lib-sctx-search" data-id="0" title="Search the files of every source in this database."><b>Search all sources</b><small>Search names and text in every source</small></button>';
+    } else {
+      L.ctx = { kind: 'source', libId: lib.id };
+      const isPull = lib.source === 'pull';
+      const count = Number(lib.fileCount || 0).toLocaleString('en-US');
+      html += '<div class="fc-lib-ctx-head">' + esc(lib.name) + '</div>';
+      html += '<div class="fc-lib-ctx-sub">Source · ' + count + ' file' + (lib.fileCount === 1 ? '' : 's') + ' · ' + fmtBytes(lib.totalBytes) + '</div>';
+      html += '<button type="button" role="menuitem" data-action="lib-sctx-open" data-id="' + lib.id + '" title="Show the folders and files of this source."><b>Open source</b><small>Show its folders and files</small></button>';
+      html += '<button type="button" role="menuitem" data-action="lib-sctx-search" data-id="' + lib.id + '" title="Search the files of this source only."><b>Search this source</b><small>Search names and text in this source</small></button>';
+      html += isPull
+        ? '<button type="button" role="menuitem" data-action="lib-sctx-pull" data-id="' + lib.id + '"><b>Pull again</b><small>Copy the latest files from the first database</small></button>'
+        : '<button type="button" role="menuitem" data-action="lib-sctx-rescan" data-id="' + lib.id + '"><b>Rescan source</b><small>Read the folder again</small></button>';
+      if (!isPull) html += '<button type="button" role="menuitem" data-action="lib-sctx-pin" data-id="' + lib.id + '"><b>Pin to Quick access</b><small>Keep this source at hand</small></button>';
+      html += '<div class="fc-lib-ctx-sep" role="separator"></div>';
+      html += '<button type="button" role="menuitem" class="fc-danger" data-action="lib-sctx-remove" data-id="' + lib.id + '" title="Remove this source from this database. You must confirm first."><b>Remove from here…</b><small>Ask first, then remove this source</small></button>';
+    }
+    el.innerHTML = html;
+    el.hidden = false;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    el.style.left = Math.max(8, Math.min(x, vw - rect.width - 8)) + 'px';
+    el.style.top = Math.max(8, Math.min(y, vh - rect.height - 8)) + 'px';
+  }
+  /* Right-click menu for a Quick access pin. */
+  function showPinCtx(x, y, pinRow) {
+    const el = $('fc-lib-ctx'); if (!el) return;
+    const btn = pinRow.querySelector('.fc-lib-pin');
+    const id = btn ? btn.dataset.id : '';
+    const pin = L.pins.find((p) => p.id === id);
+    if (!pin) return;
+    L.ctx = { kind: 'pin', id };
+    el.innerHTML = '<div class="fc-lib-ctx-head">' + esc(pin.name || 'Pinned folder') + '</div>' +
+      '<button type="button" role="menuitem" data-action="lib-pin-open" data-id="' + esc(id) + '"><b>Open pinned folder</b></button>' +
+      '<div class="fc-lib-ctx-sep" role="separator"></div>' +
+      '<button type="button" role="menuitem" class="fc-danger" data-action="lib-pin-del" data-id="' + esc(id) + '"><b>Remove pin</b><small>Takes it off Quick access only</small></button>';
     el.hidden = false;
     const rect = el.getBoundingClientRect();
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -2264,23 +2312,118 @@
       await refreshLibraries();
     } catch (e) { toast('Could not start OCR: ' + (e.message || e)); }
   }
-  async function removeActive() {
+  function removeActive() {
     const lib = activeLib(); if (!lib) return;
-    const msg = L.storeMode === 'browser'
-      ? 'Remove "' + lib.name + '" from this browser database? The folder and its database file stay where they are.'
-      : (lib.source === 'upload'
-        ? 'Remove "' + lib.name + '" and delete its copied files inside FileCraft? Your original folder is not touched.'
-        : 'Remove "' + lib.name + '" from the library? Files in ' + lib.rootPath + ' stay where they are.');
-    if (!window.confirm(msg)) return;
+    askRemoveSource(lib.id);
+  }
+  /* Show the validation dialog before a source is removed. The Remove button and the right-click menu both use it. */
+  function askRemoveSource(id) {
+    const lib = L.libs.find((l) => l.id === Number(id));
+    if (!lib) { toast('That source is no longer in this database.'); return; }
+    if (L.dbBusy) return;
+    L.rmPending = lib.id;
+    const dbName = currentDbName() || L.db || 'this database';
+    const one = lib.fileCount === 1;
+    const files = Number(lib.fileCount || 0).toLocaleString('en-US') + ' file' + (one ? '' : 's');
+    const leave = one ? 'leaves' : 'leave';
+    const busy = isBusy(lib);
+    let text, hint;
+    if (L.storeMode === 'browser') {
+      text = 'Remove "' + lib.name + '" from this browser database? Its ' + files + ' ' + leave + ' the list and search. The folder and its database file stay where they are.';
+      hint = 'This cannot be undone in FileCraft. You can add the folder or files again later.';
+    } else if (lib.source === 'upload') {
+      text = 'Remove "' + lib.name + '" and delete its copied files inside FileCraft? Its ' + files + (one ? ' is' : ' are') + ' deleted from FileCraft. Your original folder is not touched.';
+      hint = 'This cannot be undone.';
+    } else if (lib.source === 'pull') {
+      text = 'Remove the pulled copy "' + lib.name + '"? Its ' + files + ' ' + leave + ' this database. The first database is not changed.';
+      hint = 'Files stay on disk.';
+    } else {
+      text = 'Remove "' + lib.name + '" from the library? Its ' + files + ' ' + leave + ' the list and search. Files in ' + (lib.rootPath || 'the folder') + ' stay where they are.';
+      hint = 'This cannot be undone in FileCraft. You can scan the folder again later.';
+    }
+    $('fc-lib-rm-title').textContent = 'Remove "' + lib.name + '"?';
+    $('fc-lib-rm-sub').textContent = (busy ? 'This source is busy now. ' : '') + 'Database: ' + dbName + ' · ' + files;
+    $('fc-lib-rm-text').textContent = text;
+    $('fc-lib-rm-hint').textContent = hint;
+    $('fc-lib-rm-err').textContent = '';
+    const ok = $('fc-lib-rm-confirm'); ok.disabled = false; ok.textContent = 'Remove source';
+    const m = $('fc-lib-rmmodal'); m.hidden = false;
+    ok.focus();
+  }
+  function closeRemoveModal() {
+    const m = $('fc-lib-rmmodal'); if (m) m.hidden = true;
+    L.rmPending = 0;
+  }
+  async function doRemoveSource() {
+    const lib = L.libs.find((l) => l.id === L.rmPending);
+    if (!lib) { closeRemoveModal(); return; }
+    if (L.dbBusy) return;
+    const ok = $('fc-lib-rm-confirm'), err = $('fc-lib-rm-err');
+    L.dbBusy = true;
+    if (ok) { ok.disabled = true; ok.textContent = 'Removing…'; }
+    if (err) err.textContent = '';
     try {
       await api('/api/libraries/' + lib.id, { method: 'DELETE' });
-      toast('Removed ' + lib.name + '.');
-      L.activeId = null;
+      const wasActive = L.activeId === lib.id;
+      const name = lib.name;
+      closeRemoveModal();
+      toast('Removed ' + name + '.');
+      if (wasActive) { L.activeId = null; L.path = ''; }
       resetSelection();
       await refreshLibraries();
-      if (L.activeId === null) L.activeId = L.libs.length ? L.libs[0].id : 0;
-      await selectLibrary(L.activeId);
-    } catch (e) { toast('Could not remove the source: ' + (e.message || e)); }
+      if (wasActive) {
+        if (L.activeId === null) L.activeId = L.libs.length ? L.libs[0].id : 0;
+        if (L.activeId > 0) await selectLibrary(L.activeId);
+        else { L.activeId = 0; L.tab = 'browse'; syncTab(); renderSources(); renderSourceBar(); renderWorkTabs(); renderTabs(); await loadActive(); }
+      } else if (L.tab !== 'browse') await loadActive();
+    } catch (e) {
+      if (err) err.textContent = e.message || String(e);
+      toast('Could not remove the source: ' + (e.message || e));
+      if (ok) { ok.disabled = false; ok.textContent = 'Remove source'; }
+    } finally { L.dbBusy = false; }
+  }
+  async function openSource(id) {
+    const n = Number(id) || 0;
+    if (n > 0 && !L.libs.some((l) => l.id === n)) { toast('That source is no longer in this database.'); return; }
+    await selectLibrary(n);
+  }
+  async function searchSource(id) {
+    const n = Number(id) || 0;
+    if (n > 0 && !L.libs.some((l) => l.id === n)) { toast('That source is no longer in this database.'); return; }
+    L.activeId = n; L.path = '';
+    resetSelection();
+    renderSources(); renderSourceBar(); renderWorkTabs(); renderPins();
+    setTab('search', true);
+  }
+  async function rescanSource(id) {
+    const lib = L.libs.find((l) => l.id === Number(id)); if (!lib) return;
+    if (L.uploading) { toast('Wait for the current folder copy to finish.'); return; }
+    try {
+      await api('/api/libraries/' + lib.id + '/rescan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: false }) });
+      if (L.activeId === lib.id) L.activeWasBusy = true;
+      toast('Scanning ' + lib.name + '…');
+      await refreshLibraries();
+    } catch (e) { toast('Could not scan the source: ' + (e.message || e)); }
+  }
+  async function pullSource(id) {
+    const lib = L.libs.find((l) => l.id === Number(id)); if (!lib) return;
+    if (L.dbBusy) return;
+    if (L.uploading || L.libs.some(isBusy)) { toast('Wait for the current scan or OCR job to finish before you pull again.'); return; }
+    L.dbBusy = true;
+    try {
+      const out = await api('/api/libraries/' + lib.id + '/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      toast('Pulled again from "' + (out.from ? out.from.name : 'the first database') + '": ' + (out.files || 0) + ' file' + (out.files === 1 ? '' : 's') + '.');
+      if (L.activeId === lib.id) L.activeWasBusy = false;
+      await refreshLibraries();
+      if (L.activeId === lib.id) await loadActive();
+    } catch (e) { toast('Could not pull again: ' + (e.message || e)); }
+    finally { L.dbBusy = false; renderDatabases(); }
+  }
+  function pinSource(id) {
+    const lib = L.libs.find((l) => l.id === Number(id)); if (!lib) return;
+    if (L.pins.some((p) => p.libraryId === lib.id && p.path === '')) { toast('This source is already pinned.'); return; }
+    L.pins.unshift({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), libraryId: lib.id, path: '', name: lib.name });
+    savePins(); renderPins(); toast('Pinned "' + lib.name + '".');
   }
 
   /* ---------- copy a dropped folder into the library ---------- */
@@ -3224,7 +3367,7 @@
     if (a === 'lib-wtab-pin') { togglePinTab(btn.dataset.tab); return; }
     if (a === 'lib-pin-add') { pinCurrent(); return; }
     if (a === 'lib-pin-open') { openPin(btn.dataset.id); return; }
-    if (a === 'lib-pin-del') { delPin(btn.dataset.id); return; }
+    if (a === 'lib-pin-del') { hideCtx(); delPin(btn.dataset.id); return; }
     if (a === 'lib-view') { setView(btn.dataset.view); return; }
     if (a === 'lib-qp') { openPreviewFor(Number(btn.dataset.id)); return; }
     if (a === 'lib-qp-close') { qpClose(); return; }
@@ -3245,6 +3388,14 @@
     if (a === 'lib-rescan') { rescanActive(false); return; }
     if (a === 'lib-ocr') { ocrActive(); return; }
     if (a === 'lib-remove') { removeActive(); return; }
+    if (a === 'lib-sctx-open') { hideCtx(); openSource(btn.dataset.id); return; }
+    if (a === 'lib-sctx-search') { hideCtx(); searchSource(btn.dataset.id); return; }
+    if (a === 'lib-sctx-rescan') { hideCtx(); rescanSource(btn.dataset.id); return; }
+    if (a === 'lib-sctx-pull') { hideCtx(); pullSource(btn.dataset.id); return; }
+    if (a === 'lib-sctx-pin') { hideCtx(); pinSource(btn.dataset.id); return; }
+    if (a === 'lib-sctx-remove') { hideCtx(); askRemoveSource(btn.dataset.id); return; }
+    if (a === 'lib-rm-close') { closeRemoveModal(); return; }
+    if (a === 'lib-rm-confirm') { doRemoveSource(); return; }
     if (a === 'lib-retry') { loadActive(); return; }
     if (a === 'lib-close') { closeLibrary(); return; }
     if (a === 'lib-db-new') { createDatabase(); return; }
@@ -3365,6 +3516,15 @@
     if (libRoot) {
       libRoot.addEventListener('contextmenu', (e) => {
         if (!L.open) return;
+        const src = e.target.closest && e.target.closest('#fc-lib-sources button.fc-lib-src');
+        if (src) {
+          e.preventDefault();
+          const id = Number(src.dataset.id) || 0;
+          showSourceCtx(e.clientX, e.clientY, id > 0 ? L.libs.find((l) => l.id === id) || null : null);
+          return;
+        }
+        const pinRow = e.target.closest && e.target.closest('#fc-lib-pins .fc-lib-pinrow');
+        if (pinRow) { e.preventDefault(); showPinCtx(e.clientX, e.clientY, pinRow); return; }
         const row = e.target.closest && e.target.closest('.fc-lib-row[data-lib-id]');
         if (!row) return;
         e.preventDefault();
@@ -3398,6 +3558,8 @@
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
       const libOpen = Boolean(L.open && $('fc-library') && !$('fc-library').hidden);
       if (e.key === 'Escape') {
+        const rmEl = $('fc-lib-rmmodal');
+        if (rmEl && !rmEl.hidden) { closeRemoveModal(); return; }
         const ctxEl = $('fc-lib-ctx');
         if (ctxEl && !ctxEl.hidden) { hideCtx(); return; }
         if (!libOpen) return;
@@ -3508,6 +3670,7 @@
     const qpModal = $('fc-lib-qp'); if (qpModal) qpModal.addEventListener('mousedown', (e) => { if (e.target === qpModal) qpClose(); });
     const cmpModal = $('fc-lib-cmpmodal'); if (cmpModal) cmpModal.addEventListener('mousedown', (e) => { if (e.target === cmpModal) closeCompareModal(); });
     const cleanModal = $('fc-lib-cleanmodal'); if (cleanModal) cleanModal.addEventListener('mousedown', (e) => { if (e.target === cleanModal) closeLibClean(); });
+    const rmModal = $('fc-lib-rmmodal'); if (rmModal) rmModal.addEventListener('mousedown', (e) => { if (e.target === rmModal) closeRemoveModal(); });
     document.querySelectorAll('input[name="fc-lib-clean-mode"]').forEach((r) => r.addEventListener('change', () => { if (L.clean && r.checked) { L.clean.mode = r.value === 'words' ? 'words' : 'letters'; L.clean.plan = []; planLibClean(); } }));
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;

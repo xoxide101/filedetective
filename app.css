@@ -555,6 +555,14 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-ctx button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 7px; border-radius: 6px; cursor: pointer; font: 12.5px var(--sans); color: var(--ink); }
 .fc-lib-ctx button:hover, .fc-lib-ctx button:focus { background: #f6ead2; outline: none; }
 .fc-lib-ctx button b { font-weight: 700; }
+.fc-lib-ctx button small { display: block; font-weight: 400; color: var(--dim); font-size: 11px; margin-top: 1px; line-height: 1.3; }
+.fc-lib-ctx-sep { height: 1px; background: var(--line-2); margin: 4px 2px; }
+.fc-lib-ctx button.fc-danger { color: var(--bad); font-weight: 600; }
+.fc-lib-ctx button.fc-danger:hover, .fc-lib-ctx button.fc-danger:focus { background: var(--bad-bg); }
+.fc-lib-rmbox { width: min(560px, 100%); }
+.fc-lib-rmbody { padding: 4px 18px 0; overflow: auto; }
+.fc-lib-rmbody p { margin: 0 0 8px; line-height: 1.5; font-size: 13.5px; }
+.fc-lib-rmbody .fc-lib-hint { margin-bottom: 2px; }
 .fc-ctx { z-index: 95; }
 .fc-ctx-note { font-size: 11.5px; color: var(--dim); padding: 4px 7px; line-height: 1.35; }
 .fc-item.sel { background: #f3e6ca; }
