@@ -849,6 +849,27 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 77 makes the English words editable, tightens the match label, and adds album folder browsing.
+- **Edit English words.** In the Album check card (Overview) and in each row of the **Album names…** dialog, the English
+  words for Album, Artist and Title are edit fields (a row "Edit English"). Type the English words you want (for example
+  `好弼` → `Kohitsuji`, `大遅刻` → `Great lateness`). The Album name and Track name in brackets, the
+  **English meaning** line and the lookup text change at once. Edited words are saved in this browser per original
+  folder or file name, so they stay after a reload, and the name translator does not replace them. Clear a field to go
+  back to the translator words.
+- **Tighter match label.** **Matches** (green, **Best match** for the first result) is only shown when the album name
+  and the artist name both match the lookup result. If the artist is not known (for example a folder-only name), the
+  label is **Album name matches** (amber); **Artist name matches** (amber) when only the artist matches; **Likely
+  match** (grey) when neither does. Full matches sort first, then partial matches, then the rest.
+- **Browse album folders.** In the Album names dialog each folder row has an **Open folder** button. It opens that
+  subfolder in the same dialog (the title shows the path, for example `Album names in "好弼 / 大遅刻"`), so you can go
+  into an album folder and check its audio files. **← Up one folder** goes back. Lookup results and edited English
+  words stay with each folder while the dialog is open.
+- **Notes.** Edited English words are saved in the browser only (`localStorage` key `fc.albumEn.v1`); they are not
+  written into the files or folder names. Kanji-only names are detected as Chinese by the name translator, so type the
+  right English words when the meaning is wrong. `js/albums.js` `compare` returns `Matches` / `Album name matches` /
+  `Artist name matches` / `Likely match`; `test/albums.test.js` has 13 tests. 682 extensions are listed and 610 are
+  supported. Tests: 116 pass.
+
 Build 76 adds **English meanings** to the album check, so a non-English album or track name can be looked up and used for the record formats.
 - **English meaning button.** On the Overview tab of an audio file (Album check card) and on each row of the **Album names…**
   dialog, a new **English meaning** button asks the FileCraft name translator for the English meaning of the original

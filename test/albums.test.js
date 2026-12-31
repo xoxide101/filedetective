@@ -262,3 +262,18 @@ test('English meaning is added in brackets and used in place of the original for
   const ok = Albums.compare(w, { artist: 'Kohitsuji', title: 'Great lateness', year: '2020' });
   assert.equal(ok.label, 'Matches');
 });
+
+test('Matches is only shown when the album name and the artist name both match', () => {
+  const full = Albums.compare({ artist: 'Kohitsuji', album: 'Great lateness' }, { artist: 'Kohitsuji', title: 'Great lateness' });
+  assert.equal(full.label, 'Matches'); assert.equal(full.state, 'match');
+  const albumOnly = Albums.compare({ album: 'Great lateness' }, { artist: 'David Fray', title: 'Great lateness' });
+  assert.equal(albumOnly.label, 'Album name matches'); assert.equal(albumOnly.state, 'match');
+  const artistOnly = Albums.compare({ artist: 'Kohitsuji' }, { artist: 'Kohitsuji', title: 'Other album' });
+  assert.equal(artistOnly.label, 'Artist name matches');
+  const weak = Albums.compare({ artist: 'Kohitsuji' }, { artist: '', title: 'Great lateness' });
+  assert.equal(weak.label, 'Likely match');
+  const differ = Albums.compare({ album: 'Other' }, { artist: 'David Fray', title: 'Great lateness' });
+  assert.equal(differ.label, 'Album differs'); assert.equal(differ.state, 'differ');
+  const yearOnly = Albums.compare({ album: 'Great lateness', year: '2020' }, { artist: 'David Fray', title: 'Great lateness', year: '2024' });
+  assert.equal(yearOnly.label, 'Year differs'); assert.equal(yearOnly.state, 'differ');
+});

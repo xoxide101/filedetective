@@ -540,8 +540,9 @@
       else if (fl.same === true && fy.same === false) { st = 'differ'; label = 'Year differs'; }
       else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && flb.same === false) { st = 'differ'; label = 'Label differs'; }
       else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && fc.same === false) { st = 'differ'; label = 'Record number differs'; }
-      else if (fl.same === true && (fa.same === true || fa.same === null)) { st = 'match'; label = 'Matches'; }
-      else if (fl.same === null && fa.same === true) { st = 'match'; label = 'Artist matches'; }
+      else if (fl.same === true && fa.same === true) { st = 'match'; label = 'Matches'; }
+      else if (fl.same === true && fa.same === null) { st = 'match'; label = 'Album name matches'; }
+      else if (fl.same === null && fa.same === true) { st = 'match'; label = 'Artist name matches'; }
       else { st = 'match'; label = 'Likely match'; }
     }
     return { state: st, label: label, same: st === 'match', fields: fields, diffs: fields.filter((f) => f.same === false) };
