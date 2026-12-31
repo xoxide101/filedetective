@@ -109,6 +109,56 @@ for (const c of NAME_CASES) {
   });
 }
 
+/* One ZIP with raw (no UTF-8 flag) name bytes for each entry; names are patched in order. */
+function rawNamesZip(list) {
+  return Zip.make(list.map((b) => ({ name: 'a'.repeat(b.length), data: enc('x') }))).then((zip) => {
+    const out = new Uint8Array(zip);
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    let p = 0, k = 0;
+    while (p + 4 <= out.length && k < list.length) {
+      if (out[p] === 0x50 && out[p + 1] === 0x4b && out[p + 2] === 3 && out[p + 3] === 4) {
+        const nlen = view.getUint16(p + 26, true), extra = view.getUint16(p + 28, true), comp = view.getUint32(p + 18, true);
+        view.setUint16(p + 6, view.getUint16(p + 6, true) & ~0x800, true);
+        out.set(list[k], p + 30);
+        p += 30 + nlen + extra + comp;
+        while (p + 4 <= out.length && !(out[p] === 0x50 && out[p + 1] === 0x4b)) p++;
+      } else if (out[p] === 0x50 && out[p + 1] === 0x4b && out[p + 2] === 1 && out[p + 3] === 2) {
+        const nlen = view.getUint16(p + 28, true), extra = view.getUint16(p + 30, true), cmt = view.getUint16(p + 32, true);
+        view.setUint16(p + 8, view.getUint16(p + 8, true) & ~0x800, true);
+        out.set(list[k], p + 46);
+        p += 46 + nlen + extra + cmt; k++;
+      } else p++;
+    }
+    return out;
+  });
+}
+
+const SHORT_CASES = [
+  { text: 'ｶﾀｶﾅ.txt', bytes: [182, 192, 182, 197, 46, 116, 120, 116] },  // half-width katakana (CP932)
+  { text: 'ｶﾀ.txt', bytes: [182, 192, 46, 116, 120, 116] },
+  { text: '차.txt', bytes: [194, 247, 46, 116, 120, 116] },                // EUC-KR C2 F7
+  { text: '小.txt', bytes: [208, 161, 46, 116, 120, 116] },                // GBK D0 A1 is also UTF-8 for С
+];
+for (const c of SHORT_CASES) {
+  test('short legacy ZIP name: ' + c.text, async () => {
+    const z = Zip.read(await rawNameZip(c.bytes));
+    assert.equal(z.entries.length, 1);
+    assert.equal(z.entries[0].name, c.text);
+  });
+}
+
+const SHORT_ARCHIVES = [
+  { names: ['ｶﾀｶﾅ.txt', '写真.txt'], bytes: [[182, 192, 182, 197, 46, 116, 120, 116], [142, 202, 144, 94, 46, 116, 120, 116]] },
+  { names: ['뭐.txt', '사진/파일.txt'], bytes: [[185, 185, 46, 116, 120, 116], [187, 231, 193, 248, 47, 198, 196, 192, 207, 46, 116, 120, 116]] },
+  { names: ['独独.txt', '说明.txt'], bytes: [[182, 192, 182, 192, 46, 116, 120, 116], [203, 181, 195, 247, 46, 116, 120, 116]] },
+];
+for (const a of SHORT_ARCHIVES) {
+  test('short legacy ZIP names follow the archive encoding: ' + a.names.join(', '), async () => {
+    const z = Zip.read(await rawNamesZip(a.bytes));
+    assert.deepEqual(z.entries.map((e) => e.name), a.names);
+  });
+}
+
 test('legacy ZIP folder and file entries keep both names in one archive', async () => {
   const a = [142, 202, 144, 94, 47];                     // 写真/ in Shift-JIS
   const b = [142, 202, 144, 94, 47, 131, 116, 131, 64, 131, 67, 131, 139, 32, 49, 46, 116, 120, 116];

@@ -337,6 +337,20 @@
     if (Names && typeof Names.cleanName === 'function' && Names.cleanName(base) !== base) return null;
     return base;
   }
+  /* A safe name for an entry inside a ZIP archive (folders end with a slash). */
+  function safeEntryName(oldName, newName) {
+    const o = String(oldName == null ? '' : oldName), n = String(newName == null ? '' : newName);
+    if (!n || n.length > 1024 || n.charAt(0) === '/') return null;
+    if (/\\/.test(n) || /[<>:"|?*\u0000-\u001f]/.test(n)) return null;
+    const parts = n.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) { if (i !== parts.length - 1) return null; continue; }
+      if (part === '.' || part === '..') return null;
+    }
+    if (/\/$/.test(o) && !/\/$/.test(n)) return null;
+    return n;
+  }
   async function cleanLibraryNames(db, lib, pairs) {
     if (lib.source === 'pull') throw err(400, 'Pulled sources follow the first database. Clean the names in the first database instead.');
     const handle = await handleForLib(db, lib);
@@ -345,36 +359,98 @@
     const list = Array.isArray(pairs) ? pairs : [];
     if (!list.length) throw err(400, 'No file names to change.');
     if (list.length > 5000) throw err(400, 'Too many files to rename at once.');
+    const Zip = window.FileCraftZip;
     const byOld = new Map();
     for (const f of db.files) if (f.libraryId === lib.id) byOld.set(f.relPath, f);
     const done = [], errors = [], used = new Set();
+    let nameChanged = 0, entriesRenamed = 0, zipCount = 0;
     for (const p of list) {
       const oldRel = String(p && p.oldRel || ''), newRel = String(p && p.newRel || '');
-      const newBase = safeNewName(oldRel, newRel);
-      if (!newBase) { errors.push(oldRel + ': not a safe new name.'); continue; }
+      const wantZip = Array.isArray(p && p.entries) && p.entries.length > 0;
+      let newBase = '';
+      if (oldRel === newRel && wantZip) {
+        newBase = oldRel.slice(oldRel.lastIndexOf('/') + 1);
+        if (!newBase || /[\\/:*?"<>|\u0000-\u001f]/.test(newBase)) { errors.push(oldRel + ': not a safe new name.'); continue; }
+      } else {
+        newBase = safeNewName(oldRel, newRel);
+        if (!newBase) { errors.push(oldRel + ': not a safe new name.'); continue; }
+      }
       if (used.has(newRel)) { errors.push(oldRel + ': two files would get the same new name.'); continue; }
       const rec = byOld.get(oldRel);
       if (!rec) { errors.push(oldRel + ': not in this source now. Press Rescan.'); continue; }
+      /* Entry renames inside a ZIP archive: check every new entry name first. */
+      let entryMap = null;
+      if (wantZip) {
+        entryMap = new Map();
+        const seen = new Set();
+        let bad = '';
+        for (const en of p.entries) {
+          const o = String(en && en.oldName || ''), n = safeEntryName(o, en && en.newName);
+          if (o === '' || n === null) { bad = o || '?'; break; }
+          if (seen.has(n)) { bad = n; break; }
+          seen.add(n);
+          entryMap.set(o, n);
+        }
+        if (bad) { errors.push(oldRel + ': not a safe name inside the archive (' + bad + ').'); continue; }
+      }
       try {
         const oi = oldRel.lastIndexOf('/');
         const folder = oi >= 0 ? oldRel.slice(0, oi) : '';
         const oldBase = oldRel.slice(oi + 1);
         let dir = handle;
         if (folder) for (const part of folder.split('/')) dir = await dir.getDirectoryHandle(part);
-        let exists = true;
-        try { await dir.getFileHandle(newBase); } catch (e) { exists = false; }
-        if (exists) { errors.push(oldRel + ': a file named "' + newBase + '" already exists there.'); continue; }
+        if (newBase !== oldBase) {
+          let exists = true;
+          try { await dir.getFileHandle(newBase); } catch (e) { exists = false; }
+          if (exists) { errors.push(oldRel + ': a file named "' + newBase + '" already exists there.'); continue; }
+        }
         const fh = await dir.getFileHandle(oldBase);
-        const bytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+        const oldBytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+        if (wantZip) {
+          /* Rewrite the archive with the new entry names, then write it under its new name. */
+          if (!Zip || typeof Zip.read !== 'function' || typeof Zip.make !== 'function') throw new Error('the ZIP tools are not loaded. Reload the page and try again.');
+          const z = Zip.read(oldBytes);
+          if ((z.entries || []).some((e) => e.encrypted)) throw new Error('it has password-protected entries.');
+          if (!z.entries.length) throw new Error('the archive has no entries.');
+          const inner = [];
+          let sum = 0;
+          const limit = Math.min(Zip.MAX_TOTAL || 512 * 1024 * 1024, 512 * 1024 * 1024);
+          const entryLimit = Math.min(Zip.MAX_ENTRY || 200 * 1024 * 1024, 200 * 1024 * 1024);
+          for (const e of z.entries) {
+            const nm = entryMap.has(e.name) ? entryMap.get(e.name) : e.name;
+            if (e.dir) { inner.push({ name: /\/$/.test(nm) ? nm : nm + '/', data: new Uint8Array(0) }); continue; }
+            const data = await Zip.extract(oldBytes, e, entryLimit);
+            sum += data.length;
+            if (sum > limit) throw new Error('the unpacked files are larger than the ' + Math.round(limit / 1048576) + ' MB limit.');
+            inner.push({ name: nm, data: data });
+          }
+          const rebuilt = await Zip.make(inner, { deflate: true });
+          const out = await dir.getFileHandle(newBase, { create: true });
+          const w = await out.createWritable();
+          try { await w.write(rebuilt); await w.close(); }
+          catch (e) { if (newBase !== oldBase) { try { await out.remove(); } catch (e2) { /* ignore */ } } throw e; }
+          if (newBase !== oldBase) await dir.removeEntry(oldBase);
+          rec.relPath = newRel; rec.name = newBase;
+          rec.size = rebuilt.length; rec.mtimeMs = Date.now(); rec.sha256 = null;
+          rec.text = ''; rec.textChars = 0; rec.textSource = 'none'; rec.textState = 'none'; rec.textNote = '';
+          used.add(newRel);
+          let n = 0;
+          for (const e of z.entries) if (entryMap.has(e.name)) n++;
+          entriesRenamed += n; zipCount++;
+          if (newBase !== oldBase) nameChanged++;
+          done.push({ oldRel, newRel, id: rec.id, entries: n });
+          continue;
+        }
         const out = await dir.getFileHandle(newBase, { create: true });
         const w = await out.createWritable();
-        try { await w.write(bytes); await w.close(); }
+        try { await w.write(oldBytes); await w.close(); }
         catch (e) { try { await out.remove(); } catch (e2) { /* ignore */ } throw e; }
         await dir.removeEntry(oldBase);
         rec.relPath = newRel; rec.name = newBase;
         rec.ext = newBase.indexOf('.') > 0 ? newBase.slice(newBase.lastIndexOf('.') + 1).toLowerCase() : '';
         rec.mtimeMs = Date.now();
         used.add(newRel);
+        nameChanged++;
         done.push({ oldRel, newRel, id: rec.id });
       } catch (e) {
         errors.push(oldRel + ': ' + (e && e.message ? e.message : String(e)));
@@ -385,7 +461,7 @@
       await writeDbFile(db, lib, handle);
       await putDb(db);
     }
-    return { ok: true, renamed: done.length, changed: done, errors, library: libOut(db, lib) };
+    return { ok: true, renamed: done.length, nameChanged, entriesRenamed, zipCount, changed: done, errors, library: libOut(db, lib) };
   }
 
   async function readBytesFrom(db, lib, relPath) {
@@ -1301,7 +1377,7 @@
         return { library: await rescanLibrary(db, lib) };
       }
       if (sub === 'names' && method === 'GET') {
-        const files = db.files.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, name: f.name, folderRel: f.folderRel || '', kind: f.kind || '' }));
+        const files = db.files.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, name: f.name, folderRel: f.folderRel || '', kind: f.kind || '', size: f.size || 0 }));
         const folders = db.folders.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, parentRel: f.parentRel || '', name: f.name }));
         return { library: libOut(db, lib), files, folders };
       }

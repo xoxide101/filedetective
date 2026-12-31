@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 48** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 49** · 79 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -765,6 +765,25 @@ Build 48 keeps the browser database in step with the browser session
   becomes the Master DB. The next browser open starts with it. The Database
   list, the Database files menu and **Set as master** show the change.
 - The built-in Temp store is the Master DB until you set another database.
+
+Build 49 improves old ZIP entry names and cleans names inside ZIP archives in the File library.
+- **Short old ZIP names:** common characters now score higher than rare ones (by their
+  place in the common-character lists), so a single Korean syllable like `차.txt` stays
+  Korean and a half-width katakana name like `ｶﾀｶﾅ.txt` stays katakana. One encoding is
+  chosen for the whole archive, so a short name that fits more than one encoding follows
+  the other names in its archive (for example `뭐.txt` or `独独.txt` in an archive with
+  other names in the same encoding). Bytes that also read as UTF-8 (GBK `小.txt` is D0 A1,
+  UTF-8 for `С`) keep the legacy decode when the legacy text has common characters; UTF-8
+  with a 3-byte character still wins. A lone short name that is valid in more than one
+  encoding can still come out wrong (for example `独.txt` may read as `ｶﾀ.txt`).
+- **Clean names inside ZIP archives** (File library, browser mode, linked folder source):
+  the **Clean names…** dialog lists the `.zip` files in the folder and the entry names
+  inside each one that will change, as `› old → new` rows under the archive row.
+  **Rename N files** rewrites each such archive with the new entry names (UTF-8 flag set,
+  deflate), keeps the entry contents, and writes it under its clean name (or the same
+  name when only the names inside change). Password-protected archives, archives larger
+  than 512 MB unpacked and archives that cannot be read keep their entry names, and the
+  dialog says so. The 512 MB unpack and 200 MB entry limits are the same as Convert.
 
 ### 2. Inspect it
 
@@ -1979,6 +1998,36 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   `Active: Temp — this browser (Chrome-LUXU)` again. Screenshot viewed:
   `shots/filecraft-92-build48-master-db-1280.png`.
 
+- Build 49 (short old ZIP names; Clean names inside ZIP archives): `npm test` 79
+  pass (7 new tests in `test/zip.test.js`: half-width `ｶﾀｶﾅ.txt` and `ｶﾀ.txt`,
+  `차.txt`, `小.txt`, and archives `ｶﾀｶﾅ.txt` + `写真.txt`, `뭐.txt` +
+  `사진/파일.txt`, `独独.txt` + `说明.txt`). A Node probe of 29 made single-entry
+  archives in Shift-JIS, GBK, Big5, EUC-KR and Windows-1252 decoded 26 right
+  (wrong singles: GBK `独.txt` → `ｶﾀ.txt`, `独独.txt` → `ｶﾀｶﾀ.txt`, EUC-KR
+  `뭐.txt` → `构.txt`); 7 made multi-entry archives all decoded right. Preview
+  browser, static host, browser mode, made OPFS linked folder `B49 CleanTest`
+  (`請求書 2024年3月.txt`, `写真/ファイル 1.txt`, `ok.txt`, `資料.zip` with
+  `説明.txt`, `資料/`, `資料/請求書 2024.pdf`, `ok.txt`): **Clean names…**
+  showed `3 file names will change in the folder on disk, and 3 names inside 1 ZIP
+  archive will change.`, rows `写真/ファイル 1.txt → 写真/fairu 1.txt`, `請求書
+  2024年3月.txt → qing qiu shu 2024 nian 3 yue.txt`, `資料.zip → zi liao.zip`
+  with sub-rows `› 説明.txt → shuo ming.txt`, `› 資料/ → zi liao/`, `› 資料/
+  請求書 2024.pdf → zi liao/qing qiu shu 2024.pdf`. Rename gave toast `Renamed 3
+  files in B49 CleanTest. Changed 3 names inside the archives.`; the OPFS folder
+  then held `写真/fairu 1.txt`, `ok.txt`, `qing qiu shu 2024 nian 3 yue.txt`
+  (7 bytes, text `invoice`), `zi liao.zip` (456 bytes) with entries `shuo ming.txt`
+  (`read me`), `zi liao/`, `zi liao/qing qiu shu 2024.pdf` (`%PDF-fake`), `ok.txt`.
+  A second source `B49 ZipOnly` (`archive.zip` with `説明.txt`, `写真.png` and
+  `notes.txt`): dialog showed `2 names inside 1 ZIP archive will change.` and
+  `archive.zip → archive.zip` with sub-rows; Rename gave toast `Rewrote 1 ZIP
+  archive in B49 ZipOnly. Changed 2 names inside the archives.`; `archive.zip`
+  then held `shuo ming.txt` (`read me`) and `xie zhen.png` (PNG bytes 137 80 78 71).
+  Screenshot viewed: `shots/filecraft-93-build49-clean-archives-1280.png`.
+  Real English words: on the static host `Translator` exists, `Translator.availability
+  ({ sourceLanguage: 'ja', targetLanguage: 'en' })` said `downloadable`, and a
+  `Translator.create` call stayed pending for more than 60 s with no download-progress
+  events and no translation resource request; so real English words were not seen.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1995,7 +2044,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 47, the explorer tools were checked in browser mode only: Local server mode (the same browse call with a new SQL ORDER BY for the sort list) was not run, the filter works on the files loaded so far (Load more loads the next page of the sorted list), and Newest/Oldest were not checked with two files of different dates in one folder. For Build 48, closing the browser was done with page reloads on a static host (which fire pagehide and beforeunload), not by fully quitting and restarting the browser; a crash or killed tab does not run the close save; Local server mode has no Master DB choice and was not run. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 47, the explorer tools were checked in browser mode only: Local server mode (the same browse call with a new SQL ORDER BY for the sort list) was not run, the filter works on the files loaded so far (Load more loads the next page of the sorted list), and Newest/Oldest were not checked with two files of different dates in one folder. For Build 48, closing the browser was done with page reloads on a static host (which fire pagehide and beforeunload), not by fully quitting and restarting the browser; a crash or killed tab does not run the close save; Local server mode has no Master DB choice and was not run. For Build 49, the short-name rules were checked with made archives only: a lone short name valid in more than one encoding can still come out wrong (GBK `独.txt` read as `ｶﾀ.txt`, `独独.txt` as `ｶﾀｶﾀ.txt`, EUC-KR `뭐.txt` as `构.txt`); CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; Clean names inside ZIP archives ran on an OPFS folder handle, not a real disk folder picked with the browser picker; password-protected archives, the 512 MB unpack limit and a single entry over 200 MB inside an archive were not tried in the preview; real English words through the built-in translator were tried again and the model download did not start or finish. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

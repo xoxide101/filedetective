@@ -593,6 +593,7 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-clean-table td:first-child { color: var(--ink-2); }
 .fc-clean-table td:last-child { color: var(--ok); font-weight: 600; }
 .fc-clean-arrow { width: 22px; text-align: center; color: var(--dim) !important; }
+.fc-clean-table .fc-clean-sub td { color: var(--ink-2) !important; font-weight: 400 !important; font-size: 11.5px; border-top: 0; padding: 1px 6px; overflow-wrap: anywhere; }
 .fc-dialog-body h4 { margin: 10px 0 2px; font: 700 12px/1.3 var(--sans); color: var(--ink); }
 .fc-lib-row .fc-chip.sm { flex: none; margin-top: 1px; }
 .fc-lib-info { flex: 1; min-width: 0; }

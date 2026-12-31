@@ -31,7 +31,8 @@
       ? (function () { try { return require('./zip-legacy.js'); } catch (e) { return null; } })()
       : root.FileCraftZipLegacy;
     if (!data || !data.S || !data.T || !data.K) return null;
-    legacySets = { s: new Set(data.S.split('')), t: new Set(data.T.split('')), k: new Set(data.K.split('')) };
+    const idx = (s) => new Map(Array.from(s).map((ch, i) => [ch, i]));
+    legacySets = { s: idx(data.S), t: idx(data.T), k: idx(data.K), n: (data.size || 1000) - 1 };
     return legacySets;
   }
   function legacyHanCore() {
@@ -48,10 +49,17 @@
     const cp = ch.codePointAt(0);
     if (cp < 0x80) return (cp >= 0x20 && cp !== 0x7f) ? 1 : -8;
     if (cp >= 0x3040 && cp <= 0x30ff) return 2;                    // kana
-    if (cp >= 0xff61 && cp <= 0xff9f) return 0;                    // half-width katakana
-    if (cp >= 0xac00 && cp <= 0xd7a3) return sets.k.has(ch) ? 3 : 1;
+    if (cp >= 0xff61 && cp <= 0xff9f) return 1.25;                 // half-width katakana
+    if (cp >= 0xac00 && cp <= 0xd7a3) {                            // Hangul: common syllables score higher
+      const k = sets.k.get(ch);
+      return k === undefined ? 1 : 3 - k / sets.n;
+    }
     if (cp >= 0x4e00 && cp <= 0x9fff) {
-      if (sets.s.has(ch) || sets.t.has(ch)) return 3;
+      const si = sets.s.get(ch), ti = sets.t.get(ch);
+      if (si !== undefined || ti !== undefined) {                  // common Han: more common scores higher
+        const at = Math.min(si === undefined ? sets.n : si, ti === undefined ? sets.n : ti);
+        return 3 - at / sets.n;
+      }
       const core = legacyHanCore();
       return core ? (core.has(ch) ? 1 : -3) : 0;
     }
@@ -76,22 +84,102 @@
   function tryDecode(label, slice) {
     try { return new TextDecoder(label, { fatal: true }).decode(slice); } catch (e) { return null; }
   }
-  function decodeName(bytes, start, len, utf8) {
+  function nameCandidates(slice, sets) {
+    const out = [];
+    for (const label of LEGACY_ENCODINGS) {
+      const text = tryDecode(label, slice);
+      if (text === null) continue;
+      out.push({ label, text, score: legacyScore(text, sets) });
+    }
+    return out;
+  }
+  /* One encoding per archive: short names that fit more than one encoding are
+     decoded with the encoding that fits all the other names in the archive. */
+  function legacyLabelFor(bytes, raws) {
+    const sets = legacyTables();
+    if (!sets || !raws || !raws.length) return '';
+    let best = null;
+    let legacyNames = 0;
+    for (const r of raws) if (tryDecode('utf-8', bytes.subarray(r.nameOff, r.nameOff + r.nameLen)) === null) legacyNames++;
+    if (legacyNames < 2) return '';
+    for (const label of LEGACY_ENCODINGS) {
+      let sum = 0, n = 0, dec = 0;
+      for (const r of raws) {
+        const slice = bytes.subarray(r.nameOff, r.nameOff + r.nameLen);
+        if (tryDecode('utf-8', slice) !== null) continue;
+        const text = tryDecode(label, slice);
+        if (text === null) continue;
+        dec++;
+        for (const ch of text) { sum += legacyCharScore(ch, sets); n++; }
+      }
+      if (!dec || !n) continue;
+      const score = sum / n;
+      if (!best || score > best.score) best = { label, score };
+    }
+    return best ? best.label : '';
+  }
+  /* Non-ASCII and Han counts for short-name rules. */
+  function nonAsciiCount(text) {
+    let n = 0;
+    for (const ch of text) if (ch.codePointAt(0) >= 0x80) n++;
+    return n;
+  }
+  function halfKanaCount(text) {
+    let n = 0;
+    for (const ch of text) { const cp = ch.codePointAt(0); if (cp >= 0xff61 && cp <= 0xff9f) n++; }
+    return n;
+  }
+  function hanAvgScore(text, sets) {
+    let sum = 0, n = 0;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0);
+      if (cp >= 0x4e00 && cp <= 0x9fff) { sum += legacyCharScore(ch, sets); n++; }
+    }
+    return n ? sum / n : -99;
+  }
+  function nonAsciiScore(text, sets) {
+    let sum = 0, n = 0;
+    for (const ch of text) {
+      if (ch.codePointAt(0) >= 0x80) { sum += legacyCharScore(ch, sets); n++; }
+    }
+    return n ? sum / n : -99;
+  }
+  function decodeName(bytes, start, len, utf8, archiveLabel) {
     const slice = bytes.subarray(start, start + len);
     if (utf8) { try { return new TextDecoder('utf-8').decode(slice); } catch (e) { /* fall through */ } }
     const plain = tryDecode('utf-8', slice);
-    if (plain !== null) return plain;
     const win = new TextDecoder('windows-1252').decode(slice);
     const sets = legacyTables();
-    if (!sets) return win;
+    if (!sets) return plain !== null ? plain : win;
+    const cands = nameCandidates(slice, sets);
     let best = null;
-    for (const label of LEGACY_ENCODINGS) {
-      const text = tryDecode(label, slice);
-      if (!text) continue;
-      const score = legacyScore(text, sets);
-      if (!best || score > best.score) best = { text, score };
+    for (const c of cands) if (!best || c.score > best.score) best = c;
+    if (plain !== null) {
+      /* Bytes that read as UTF-8 can also be one legacy character (GBK 小 is D0 A1,
+         which is UTF-8 for Cyrillic С). Keep UTF-8 when it has a 3-byte character
+         or when no legacy encoding gives common characters. */
+      let high = false;
+      for (let i = 0; i < slice.length; i++) if (slice[i] >= 0xe0) { high = true; break; }
+      if (high || !best || nonAsciiScore(best.text, sets) < 2.5) return plain;
     }
-    return (best && best.score > 0.6 && best.score > win1252Score(win) + 0.05) ? best.text : win;
+    if (!best) return plain !== null ? plain : win;
+    /* Half-width katakana name: prefer it over a decode that yields only rare Han characters. */
+    if (hanAvgScore(best.text, sets) < 2.5 && nonAsciiCount(best.text) === hanCount(best.text)) {
+      const kana = cands.find((c) => c.label === 'shift_jis' && halfKanaCount(c.text) >= 2 && halfKanaCount(c.text) === nonAsciiCount(c.text));
+      if (kana) best = kana;
+    }
+    /* Short names: the encoding that fits the other names in the archive wins when it is close. */
+    if (archiveLabel) {
+      const arch = cands.find((c) => c.label === archiveLabel);
+      const margin = nonAsciiCount(best.text) <= 4 ? 0.5 : 0.15;
+      if (arch && arch.score >= best.score - margin) best = arch;
+    }
+    return (best.score > 0.6 && best.score > win1252Score(win) + 0.05) ? best.text : win;
+  }
+  function hanCount(text) {
+    let n = 0;
+    for (const ch of text) { const cp = ch.codePointAt(0); if (cp >= 0x4e00 && cp <= 0x9fff) n++; }
+    return n;
   }
   function dosDate(date, time) {
     return new Date(1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31, time >> 11, (time >> 5) & 63, (time & 31) * 2);
@@ -130,27 +218,27 @@
         }
       }
     }
-    const entries = [];
+    const raws = [];
     let p = cdOff;
     const end = Math.min(bytes.length, cdOff + cdSize);
     for (let i = 0; i < count; i++) {
       if (p + 46 > end || !at(bytes, p, 'PK\x01\x02')) break;
-      const flags = u16(bytes, p + 8);
-      const method = u16(bytes, p + 10);
-      const time = u16(bytes, p + 12);
-      const date = u16(bytes, p + 14);
-      const crc = u32(bytes, p + 16);
-      let csize = u32(bytes, p + 20);
-      let usize = u32(bytes, p + 24);
-      const nameLen = u16(bytes, p + 28);
-      const extraLen = u16(bytes, p + 30);
-      const commentLenE = u16(bytes, p + 32);
-      let localOff = u32(bytes, p + 42);
-      const name = decodeName(bytes, p + 46, nameLen, (flags & 0x800) !== 0);
+      raws.push({
+        nameOff: p + 46, flags: u16(bytes, p + 8), method: u16(bytes, p + 10), time: u16(bytes, p + 12), date: u16(bytes, p + 14),
+        crc: u32(bytes, p + 16), csize: u32(bytes, p + 20), usize: u32(bytes, p + 24),
+        nameLen: u16(bytes, p + 28), extraLen: u16(bytes, p + 30), commentLenE: u16(bytes, p + 32), localOff: u32(bytes, p + 42),
+      });
+      p += 46 + raws[raws.length - 1].nameLen + raws[raws.length - 1].extraLen + raws[raws.length - 1].commentLenE;
+    }
+    const archiveLabel = legacyLabelFor(bytes, raws);
+    const entries = [];
+    for (const r of raws) {
+      const name = decodeName(bytes, r.nameOff, r.nameLen, (r.flags & 0x800) !== 0, archiveLabel);
+      let csize = r.csize, usize = r.usize, localOff = r.localOff;
       // ZIP64 extra field
       if (csize === 0xFFFFFFFF || usize === 0xFFFFFFFF || localOff === 0xFFFFFFFF) {
-        let e = p + 46 + nameLen;
-        const eEnd = e + extraLen;
+        let e = r.nameOff + r.nameLen;
+        const eEnd = e + r.extraLen;
         while (e + 4 <= eEnd) {
           const id = u16(bytes, e), sz = u16(bytes, e + 2);
           if (id === 0x0001) {
@@ -164,11 +252,10 @@
         }
       }
       entries.push({
-        i: entries.length, name, method, flags, crc, csize, size: usize, date: dosDate(date, time),
-        dir: name.endsWith('/'), encrypted: (flags & 1) !== 0, offset: localOff,
+        i: entries.length, name, method: r.method, flags: r.flags, crc: r.crc, csize, size: usize, date: dosDate(r.date, r.time),
+        dir: name.endsWith('/'), encrypted: (r.flags & 1) !== 0, offset: localOff,
         ratio: usize ? Math.round((1 - csize / usize) * 100) : 0,
       });
-      p += 46 + nameLen + extraLen + commentLenE;
     }
     return { entries, count: entries.length, comment: decodeName(bytes, eocd + 22, Math.min(commentLen, 256), true), zip64, size: bytes.length };
   }

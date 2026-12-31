@@ -1506,7 +1506,7 @@
     const Names = window.FileCraftNames;
     const canWords = !!(Names.canTranslate && Names.canTranslate());
     const token = (L.clean ? L.clean.token : 0) + 1;
-    L.clean = { token, libId: lib.id, libName: lib.name, mode: 'letters', canWords, files: [], folders: [], plan: [], busy: false };
+    L.clean = { token, libId: lib.id, libName: lib.name, mode: 'letters', canWords, files: [], folders: [], plan: [], busy: false, zipEntries: 0, zipCount: 0, notes: [] };
     m.hidden = false;
     const title = $('fc-lib-clean-title'); if (title) title.textContent = 'Clean names in "' + lib.name + '"';
     const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
@@ -1568,6 +1568,47 @@
         rows.push({ id: f.id, oldRel: f.relPath, newRel: folder ? folder + '/' + newName : newName });
       }
     }
+    /* ZIP archives in this folder: new entry names inside each archive. */
+    c.notes = []; c.zipEntries = 0; c.zipCount = 0;
+    const zip = window.FileCraftZip;
+    if (zip && typeof zip.read === 'function' && window.FileCraftBrowser && typeof window.FileCraftBrowser.readFile === 'function') {
+      const rowByOld = new Map(rows.map((r) => [r.oldRel, r]));
+      const zipFiles = (c.files || []).filter((f) => /\.zip$/i.test(f.name || '')).sort((a, b) => a.relPath.localeCompare(b.relPath));
+      let lockedN = 0, skippedN = 0, bigN = 0;
+      for (const f of zipFiles) {
+        if (token !== c.token) return;
+        if (Number(f.size) > 512 * 1024 * 1024) { bigN++; continue; }
+        let bytes, z;
+        try { bytes = await window.FileCraftBrowser.readFile(f.id, dbSlug()); z = zip.read(bytes); }
+        catch (e) { skippedN++; continue; }
+        const entries = z.entries || [];
+        if (!entries.length) continue;
+        if (entries.some((e) => e.encrypted)) { lockedN++; continue; }
+        const cands = [];
+        for (let i = 0; i < entries.length; i++) {
+          if (token !== c.token) return;
+          const dir = !!entries[i].dir || /\/$/.test(entries[i].name);
+          let cn = '';
+          if (words) { try { cn = await Names.englishPath(entries[i].name); } catch (e) { cn = ''; } }
+          if (!cn) cn = Names.cleanPath(entries[i].name);
+          if (!cn) cn = 'file';
+          if (dir && !/\/$/.test(cn)) cn += '/';
+          cands.push(cn);
+        }
+        const pp = Names.planPaths(cands);
+        const changes = [];
+        for (let i = 0; i < entries.length; i++) if (pp[i].newName !== entries[i].name) changes.push({ oldName: entries[i].name, newName: pp[i].newName });
+        if (!changes.length) continue;
+        c.zipEntries += changes.length; c.zipCount++;
+        const have = rowByOld.get(f.relPath);
+        if (have) have.entries = changes;
+        else rows.push({ id: f.id, oldRel: f.relPath, newRel: f.relPath, entries: changes });
+      }
+      if (token !== c.token) return;
+      if (lockedN) c.notes.push(lockedN + ' password-protected ZIP archive' + (lockedN === 1 ? ' keeps its' : 's keep their') + ' entry names.');
+      if (skippedN) c.notes.push(skippedN + ' ZIP archive' + (skippedN === 1 ? ' could not be read' : 's could not be read') + '. Allow access to the folder and press Rescan, then try again.');
+      if (bigN) c.notes.push(bigN + ' ZIP archive' + (bigN === 1 ? ' is' : 's are') + ' larger than 512 MB and ' + (bigN === 1 ? 'keeps its' : 'keep their') + ' entry names.');
+    }
     if (token !== c.token) return;
     rows.sort((a, b) => a.oldRel.localeCompare(b.oldRel));
     c.plan = rows;
@@ -1578,17 +1619,31 @@
     const body = $('fc-lib-clean-body'); if (!body) return;
     const rows = c.plan || [];
     const total = (c.files || []).length;
+    const nameRows = rows.filter((r) => r.newRel !== r.oldRel);
+    const zipRows = rows.filter((r) => r.entries && r.entries.length);
     const sum = $('fc-lib-clean-sum');
-    if (sum) sum.textContent = rows.length
-      ? rows.length + ' of ' + total + ' file name' + (total === 1 ? '' : 's') + ' will change in the folder on disk.'
-      : (total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.');
+    if (sum) {
+      const bits = [];
+      if (nameRows.length) bits.push(nameRows.length + ' file name' + (nameRows.length === 1 ? '' : 's') + ' will change in the folder on disk');
+      if (zipRows.length) bits.push((c.zipEntries || 0) + ' name' + (c.zipEntries === 1 ? '' : 's') + ' inside ' + zipRows.length + ' ZIP archive' + (zipRows.length === 1 ? '' : 's') + ' will change');
+      let txt = bits.length ? bits.join(', and ') + '.' : (total ? 'All ' + total + ' file names are already clean.' : 'This source has no files.');
+      if (c.notes && c.notes.length) txt += ' ' + c.notes.join(' ');
+      sum.textContent = txt;
+    }
     const btn = document.querySelector('[data-action="lib-clean-run"]');
     if (btn) { btn.disabled = !rows.length || c.busy; btn.textContent = rows.length ? 'Rename ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') : 'Rename files'; }
     if (!rows.length) { body.innerHTML = '<div class="fc-lib-empty">' + (total ? 'All file names in this source are already clean: English letters and no unsafe characters.' : 'This source has no files to rename.') + '</div>'; return; }
     const shown = rows.slice(0, 200);
-    let html = '<table class="fc-clean-table"><thead><tr><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>' +
-      shown.map((r) => '<tr><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + '</td></tr>').join('') +
-      '</tbody></table>';
+    let html = '<table class="fc-clean-table"><thead><tr><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>';
+    for (const r of shown) {
+      html += '<tr><td>' + esc(r.oldRel) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(r.newRel) + '</td></tr>';
+      if (r.entries && r.entries.length) {
+        const es = r.entries.slice(0, 12);
+        for (const en of es) html += '<tr class="fc-clean-sub"><td></td><td class="fc-clean-arrow" aria-hidden="true">›</td><td>' + esc(en.oldName) + ' → ' + esc(en.newName) + '</td></tr>';
+        if (r.entries.length > es.length) html += '<tr class="fc-clean-sub"><td></td><td></td><td>…and ' + (r.entries.length - es.length) + ' more inside this archive</td></tr>';
+      }
+    }
+    html += '</tbody></table>';
     if (rows.length > shown.length) html += '<p class="fc-lib-hint">Showing the first ' + shown.length + ' of ' + rows.length + ' names.</p>';
     body.innerHTML = html;
   }
@@ -1600,13 +1655,17 @@
     const btn = document.querySelector('[data-action="lib-clean-run"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Renaming files…'; }
     try {
-      const res = await api('/api/libraries/' + c.libId + '/clean-names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: rows.map((r) => ({ oldRel: r.oldRel, newRel: r.newRel })) }) });
+      const res = await api('/api/libraries/' + c.libId + '/clean-names', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: rows.map((r) => ({ oldRel: r.oldRel, newRel: r.newRel, entries: r.entries && r.entries.length ? r.entries : undefined })) }) });
       const name = c.libName, errors = res.errors || [];
       closeLibClean();
       L.activeWasBusy = false;
       await refreshLibraries();
       await loadActive();
-      let msg = 'Renamed ' + res.renamed + ' file' + (res.renamed === 1 ? '' : 's') + ' in ' + name + '.';
+      const nameChanged = Number(res.nameChanged) || 0, entriesRenamed = Number(res.entriesRenamed) || 0;
+      let msg = nameChanged
+        ? 'Renamed ' + nameChanged + ' file' + (nameChanged === 1 ? '' : 's') + ' in ' + name + '.'
+        : 'Rewrote ' + (Number(res.zipCount) || 0) + ' ZIP archive' + ((Number(res.zipCount) || 0) === 1 ? '' : 's') + ' in ' + name + '.';
+      if (entriesRenamed) msg += ' Changed ' + entriesRenamed + ' name' + (entriesRenamed === 1 ? '' : 's') + ' inside the archives.';
       if (errors.length) msg += ' ' + errors.length + ' not changed: ' + errors[0];
       toast(msg);
     } catch (e) {
