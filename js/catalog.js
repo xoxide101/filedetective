@@ -435,7 +435,7 @@
     const sub = isPull
       ? 'Pulled from ' + originTxt + ' · ' + counts + (lib.lastScanAt ? ' · updated ' + fmtDate(lib.lastScanAt) : '')
       : (L.storeMode === 'browser'
-        ? (lib.dbFile ? 'In this browser · database file ' + lib.dbFile : 'In this browser · this session only') + ' · ' + counts + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : '')
+        ? (lib.dbFile ? 'In this browser · database file ' + lib.dbFile : 'In this browser · files kept in browser storage') + ' · ' + counts + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : '')
         : (lib.source === 'upload' ? 'Copied into FileCraft' : lib.rootPath) + ' · ' + sourceKindLabel(lib.kind) + ' · ' + counts + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : ''));
     bar.innerHTML = '<div class="fc-lib-srcinfo"><b>' + esc(lib.name) + '</b><small>' + esc(sub) + '</small>' +
       (isPull ? '<small>Edit the selection in the first database, then press Pull again. Files stay on disk. Removing this copy does not touch the first database.</small>' : '') +
@@ -2967,11 +2967,11 @@
     if (addH3) addH3.textContent = cur ? 'Add a source to "' + cur.name + '"' : 'Add a source';
     const drop = $('fc-lib-dropzone');
     if (drop && cur) drop.innerHTML = isBrowser
-      ? 'Drop a folder here to save it into database "' + esc(cur.name) + '".<br>Add folder saves a database file inside it.'
+      ? 'Drop a folder here to save it into database "' + esc(cur.name) + '".<br>Add folder loads all files; Link folder writes a database file into the folder.'
       : 'Drop a folder here to copy it into database "' + esc(cur.name) + '".<br>The folder tree stays the same.';
     const bh = $('fc-lib-browser-hint');
     if (bh && isBrowser && window.FileCraftBrowser) bh.textContent = cur
-      ? ('Saves into database "' + cur.name + '" in this browser (' + window.FileCraftBrowser.tag() + '). ' + (window.showDirectoryPicker ? 'Pick a folder to make a database file inside it.' : 'Drop or choose a folder to index it for this session.'))
+      ? ('Saves into database "' + cur.name + '" in this browser (' + window.FileCraftBrowser.tag() + '). Add folder loads every file it can read, also from Desktop, Documents, Downloads and the home folder. Link folder keeps the folder linked on disk (database file inside it, Clean names on disk), but this browser blocks those folders and system folders for linking.')
       : '';
     updateSelBar();
   }
@@ -3126,12 +3126,12 @@
       ? 'This browser keeps case file temp items in its Temp store (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '), shown in the list as Temp — this browser. Files you add to a database save at once. New database makes a new empty database; earlier databases keep their files. Use Save now to save the current database, or Database files… to load, rename, copy or remove database files.'
       : 'Default is for everything. Make a named database, then select files or folders in one database and store them in a 2nd or 3rd. Each copy pulls from the first database; press Pull again on the copy after a rescan. Each database keeps its own sources.';
     const drop = $('fc-lib-dropzone');
-    if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder saves a database file inside it.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
+    if (drop) drop.innerHTML = browser ? 'Drop a folder here to index it in this browser.<br>Add folder loads all files; Link folder writes a database file into the folder.' : 'Drop a folder here to copy it in.<br>The folder tree stays the same.';
     const pickBtn = document.querySelector('[data-action="lib-pick-folder"]');
     if (pickBtn) pickBtn.hidden = browser;
     const scan = $('fc-lib-scan'); if (scan) scan.textContent = browser ? 'Add folder' : 'Scan folder';
     const bh = $('fc-lib-browser-hint');
-    if (bh && window.FileCraftBrowser) bh.textContent = browser ? ('This browser: ' + window.FileCraftBrowser.tag() + (window.showDirectoryPicker ? '. Pick a folder to make a database file inside it.' : '. This browser cannot pick a folder for writing. Drop or choose a folder to index it for this session.')) : '';
+    if (bh && window.FileCraftBrowser) bh.textContent = browser ? ('This browser: ' + window.FileCraftBrowser.tag() + '. Add folder loads all files from any folder, also Desktop, Documents, Downloads and the home folder. Link folder keeps the folder linked on disk; this browser blocks those folders and system folders for linking.') : '';
   }
   async function switchMode(next) {
     const mode = next === 'server' ? 'server' : 'browser';
@@ -3153,28 +3153,43 @@
     applyModeUI();
     await openLibrary();
   }
+  /* Add folder (browser mode): the classic folder chooser input. It reads every file in the folder tree and is not blocked for Desktop, Documents, Downloads or the home folder. */
+  function addBrowserFolderPick() {
+    const err = $('fc-lib-add-err'); if (err) err.textContent = '';
+    if (L.uploading) { toast('Wait for the current folder scan to finish.'); return; }
+    if (L.storeMode !== 'browser' || !window.FileCraftBrowser) return;
+    const pick = $('fc-lib-folder'); if (pick) pick.click();
+  }
+  /* Link folder (browser mode): keeps a handle to the folder on disk, so a database file is written into it and Clean names can rename files there. Chromium blocks some folders for linking (Desktop, Documents, Downloads, home, system folders); Add folder loads those. */
   async function addBrowserFolder() {
     const err = $('fc-lib-add-err'); err.textContent = '';
     if (L.uploading) { toast('Wait for the current folder scan to finish.'); return; }
     if (L.storeMode !== 'browser' || !window.FileCraftBrowser) return;
-    if (window.showDirectoryPicker) {
-      let handle;
-      try { handle = await window.showDirectoryPicker({ id: 'filecraft-library', mode: 'readwrite' }); }
-      catch (e) { if (e && e.name === 'AbortError') return; err.textContent = 'Could not open the folder: ' + (e.message || e); return; }
-      L.uploading = true;
-      err.textContent = 'Reading folder "' + handle.name + '" and making its database file…';
-      try {
-        const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, dbSlug());
-        err.textContent = '';
-        toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
-        L.activeId = lib.id; L.needLoad = false;
-        await refreshLibraries();
-        await selectLibrary(lib.id);
-      } catch (e) { err.textContent = e.message || String(e); toast('Could not add the folder: ' + (e.message || e)); }
-      finally { L.uploading = false; renderProgress(); }
+    if (!window.showDirectoryPicker) {
+      err.textContent = 'This browser cannot link a folder on disk. Press Add folder… to load all its files instead.';
+      toast('Linking a folder is not available in this browser. Use Add folder… instead.');
       return;
     }
-    const pick = $('fc-lib-folder'); if (pick) pick.click();
+    let handle;
+    try { handle = await window.showDirectoryPicker({ id: 'filecraft-library', mode: 'readwrite' }); }
+    catch (e) {
+      if (e && e.name === 'AbortError') return;
+      err.textContent = 'This browser will not link that folder: it blocks Desktop, Documents, Downloads, the home folder and system folders for linking. Press Add folder… instead. It loads all the files it can read.';
+      toast('This browser blocked that folder for linking. Press Add folder… to load all its files instead.');
+      if (e && (e.name === 'SecurityError' || e.name === 'NotAllowedError')) { const pick = $('fc-lib-folder'); if (pick) pick.click(); }
+      return;
+    }
+    L.uploading = true;
+    err.textContent = 'Reading folder "' + handle.name + '" and making its database file…';
+    try {
+      const lib = await window.FileCraftBrowser.addFolderFromHandle(handle, dbSlug());
+      err.textContent = '';
+      toast('Added "' + lib.name + '" to database "' + ((dbInfo(L.db) || {}).name || 'this browser') + '"' + (lib.dbFile ? ' · database file ' + lib.dbFile : '') + '.');
+      L.activeId = lib.id; L.needLoad = false;
+      await refreshLibraries();
+      await selectLibrary(lib.id);
+    } catch (e) { err.textContent = e.message || String(e); toast('Could not add the folder: ' + (e.message || e)); }
+    finally { L.uploading = false; renderProgress(); }
   }
   async function addPickedFiles(files) {
     const list = Array.from(files || []);
@@ -3407,7 +3422,8 @@
     if (a === 'lib-ctx-select') { const t = L.ctx && L.ctx.target; hideCtx(); if (t) { L.sel.set(selKey(t), { libraryId: t.libraryId, type: t.type, relPath: t.relPath }); syncChecks(); updateSelBar(); } return; }
     if (a === 'lib-pull-again') { pullAgainActive(); return; }
     if (a === 'lib-mode') { switchMode(btn.dataset.mode); return; }
-    if (a === 'lib-browser-add') { addBrowserFolder(); return; }
+    if (a === 'lib-browser-add') { addBrowserFolderPick(); return; }
+    if (a === 'lib-browser-link') { addBrowserFolder(); return; }
     if (a === 'lib-db-save') { saveBrowserDb(); return; }
     if (a === 'lib-db-clear') { clearBrowserDb(); return; }
     if (a === 'lib-db-default') { setDefaultDb(); return; }
@@ -3598,6 +3614,7 @@
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (files.length) uploadFromFileList(files);
+      else { const err = $('fc-lib-add-err'); if (err) err.textContent = 'That folder has no files the browser can read.'; }
     });
     const filesPick = $('fc-lib-files');
     if (filesPick) filesPick.addEventListener('change', (e) => {
