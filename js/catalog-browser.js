@@ -462,16 +462,24 @@
     }
     return { fileCount: files, totalBytes: bytes };
   }
-  function browse(db, lib, relInput, limit, offset) {
+  function browse(db, lib, relInput, limit, offset, sort) {
     const rel = String(relInput || '').replace(/^\/+|\/+$/g, '');
     if (rel && !db.folders.some((f) => f.libraryId === lib.id && f.relPath === rel)) return null;
+    const sortKey = String(sort || 'name');
     const crumbs = [{ name: lib.name, path: '' }];
     if (rel) { let acc = ''; for (const part of rel.split('/')) { acc = acc ? acc + '/' + part : part; crumbs.push({ name: part, path: acc }); } }
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || String(a.relPath || '').localeCompare(String(b.relPath || ''));
     const folders = db.folders.filter((f) => f.libraryId === lib.id && f.parentRel === rel && f.relPath !== '')
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+      .sort((a, b) => (sortKey === 'name-desc' ? -byName(a, b) : byName(a, b)))
       .map((f) => Object.assign({ id: f.id, name: f.name, relPath: f.relPath }, foldStats(db, lib.id, f.relPath)));
-    const all = db.files.filter((f) => f.libraryId === lib.id && (f.folderRel || '') === rel)
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.relPath.localeCompare(b.relPath));
+    const all = db.files.filter((f) => f.libraryId === lib.id && (f.folderRel || '') === rel);
+    if (sortKey === 'name-desc') all.sort((a, b) => -byName(a, b));
+    else if (sortKey === 'size') all.sort((a, b) => (b.size || 0) - (a.size || 0) || byName(a, b));
+    else if (sortKey === 'size-asc') all.sort((a, b) => (a.size || 0) - (b.size || 0) || byName(a, b));
+    else if (sortKey === 'newest') all.sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0) || byName(a, b));
+    else if (sortKey === 'oldest') all.sort((a, b) => (a.mtimeMs || 0) - (b.mtimeMs || 0) || byName(a, b));
+    else if (sortKey === 'type') all.sort((a, b) => String(a.ext || '').localeCompare(String(b.ext || ''), undefined, { sensitivity: 'base' }) || byName(a, b));
+    else all.sort(byName);
     const lim = Math.min(500, Math.max(1, Number(limit) || 200));
     const off = Math.max(0, Number(offset) || 0);
     return {
@@ -1315,7 +1323,7 @@
         return { ok: true, library: libOut(db, lib), from: { slug: origin.slug, name: origin.name }, files: result.files, libraryName: result.libraryName, libraryId: result.libraryId };
       }
       if (sub === 'browse' && method === 'GET') {
-        const out = browse(db, lib, qs.get('path') || '', qs.get('limit') || 200, qs.get('offset') || 0);
+        const out = browse(db, lib, qs.get('path') || '', qs.get('limit') || 200, qs.get('offset') || 0, qs.get('sort') || 'name');
         if (!out) throw err(404, 'Folder not found in this source. Scan the source again.');
         return out;
       }

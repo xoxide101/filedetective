@@ -527,6 +527,15 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-crumbs:empty { display: none; }
 .fc-lib-crumbs button { border: 0; background: transparent; color: var(--amber-2); font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 5px; text-decoration: underline dotted; text-underline-offset: 2px; font-size: 12.5px; }
 .fc-lib-crumbs button:hover { background: var(--paper-2); }
+.fc-lib-crumbpath { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+.fc-lib-nav, .fc-lib-browsetools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.fc-lib-browsetools { margin-left: auto; }
+.fc-lib-crumbs .btn { background: var(--paper-2); color: var(--ink); text-decoration: none; padding: 4px 8px; font-size: 12px; border-radius: 7px; }
+.fc-lib-crumbs .btn:hover { background: #e3dac4; }
+.fc-lib-crumbs .btn:disabled { opacity: .45; cursor: default; }
+.fc-lib-crumbs .fc-lib-sep { color: var(--dim); }
+.fc-lib-browsetools input[type="search"], .fc-lib-browsetools select { padding: 4px 6px; border-radius: 6px; border: 1px solid #cfc5ae; background: #fff; color: var(--ink); font-size: 12px; max-width: 170px; }
+.fc-lib-browsetools input[type="search"] { width: 150px; }
 .fc-lib-body { display: flex; flex-direction: column; gap: 6px; }
 .fc-lib-row { background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 11px; display: flex; align-items: flex-start; gap: 10px; }
 .fc-lib-row:hover { border-color: var(--line); }

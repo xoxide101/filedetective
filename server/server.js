@@ -761,7 +761,7 @@ async function startServer(opts = {}) {
       if (sub === 'browse' && method === 'GET') {
         requireLib(id);
         const rel = (u.searchParams.get('path') || '').replace(/^\/+|\/+$/g, '');
-        const out = store.browse(id, rel, { limit: Number(u.searchParams.get('limit') || 200), offset: Number(u.searchParams.get('offset') || 0) });
+        const out = store.browse(id, rel, { limit: Number(u.searchParams.get('limit') || 200), offset: Number(u.searchParams.get('offset') || 0), sort: u.searchParams.get('sort') || 'name' });
         if (!out) throw httpError(404, 'Folder not found in this source. Scan the source again.');
         out.library = withJob(out.library);
         return sendJson(res, 200, out);

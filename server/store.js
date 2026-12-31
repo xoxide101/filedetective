@@ -552,9 +552,10 @@ class CatalogStore {
   }
 
   /* ---------- browse, search, storage ---------- */
-  browse(libId, relPath, { limit = 200, offset = 0 } = {}) {
+  browse(libId, relPath, { limit = 200, offset = 0, sort = 'name' } = {}) {
     const lib = this.getLibrary(libId);
     if (!lib) return null;
+    const sortKey = String(sort || 'name');
     const rel = String(relPath || '').replace(/^\/+|\/+$/g, '');
     const folder = this.db.prepare('SELECT id, rel_path FROM folders WHERE library_id = ? AND rel_path = ?').get(libId, rel);
     if (!folder) return null;
@@ -564,13 +565,20 @@ class CatalogStore {
       let acc = '';
       for (const part of parts) { acc = acc ? acc + '/' + part : part; crumbs.push({ name: part, path: acc }); }
     }
-    const folders = this.db.prepare('SELECT id, name, rel_path, file_count, total_bytes FROM folders WHERE library_id = ? AND parent_id = ? AND rel_path != \'\' ORDER BY name COLLATE NOCASE')
+    const folders = this.db.prepare('SELECT id, name, rel_path, file_count, total_bytes FROM folders WHERE library_id = ? AND parent_id = ? AND rel_path != \'\' ORDER BY name COLLATE NOCASE' + (sortKey === 'name-desc' ? ' DESC' : ' ASC'))
       .all(libId, folder.id).map(mapFolder);
     const totalFiles = this.db.prepare('SELECT COUNT(*) AS n FROM files WHERE library_id = ? AND folder_id = ?').get(libId, folder.id).n;
     const lim = Math.min(500, Math.max(1, Number(limit) || 200));
     const off = Math.max(0, Number(offset) || 0);
+    let orderSql = 'f.name COLLATE NOCASE ASC, f.rel_path COLLATE NOCASE ASC';
+    if (sortKey === 'name-desc') orderSql = 'f.name COLLATE NOCASE DESC, f.rel_path COLLATE NOCASE DESC';
+    else if (sortKey === 'size') orderSql = 'f.size DESC, f.name COLLATE NOCASE ASC';
+    else if (sortKey === 'size-asc') orderSql = 'f.size ASC, f.name COLLATE NOCASE ASC';
+    else if (sortKey === 'newest') orderSql = 'f.mtime_ms DESC, f.name COLLATE NOCASE ASC';
+    else if (sortKey === 'oldest') orderSql = 'f.mtime_ms ASC, f.name COLLATE NOCASE ASC';
+    else if (sortKey === 'type') orderSql = 'f.ext COLLATE NOCASE ASC, f.name COLLATE NOCASE ASC';
     const files = this.db.prepare(`SELECT f.*, l.name AS library_name FROM files f JOIN libraries l ON l.id = f.library_id
-      WHERE f.library_id = ? AND f.folder_id = ? ORDER BY f.name COLLATE NOCASE, f.rel_path COLLATE NOCASE LIMIT ? OFFSET ?`)
+      WHERE f.library_id = ? AND f.folder_id = ? ORDER BY ${orderSql} LIMIT ? OFFSET ?`)
       .all(libId, folder.id, lim, off).map(mapFileRow);
     return { library: lib, path: rel, crumbs, folders, files, totalFiles, totalFolders: folders.length, offset: off, limit: lim };
   }

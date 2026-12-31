@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 46** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 47** · 72 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -737,6 +737,25 @@ Build 46 adds a **database menu on the main page**.
   page does not change (Home stays Home; the workspace stays the workspace).
 - **Databases…** next to it still has New database…, Empty, Put temp items in
   and the Use this database items.
+
+Build 47 adds **file explorer tools** to the File library Browse view.
+- **Back, Forward and Up** buttons next to the folder path, with Alt+Left,
+  Alt+Right and Alt+Up. Back and Forward step through the folders you visited
+  in this source; Up goes to the parent folder.
+- **Filter in this folder**: type part of a name to show only the files and
+  folders in this folder that match. Esc clears the filter. The count line
+  shows `filter "<text>": N of M shown` and a no-match message when nothing
+  matches.
+- **Sort this folder**: Name A–Z, Name Z–A, Largest first, Smallest first,
+  Newest first, Oldest first or Type. Folders come first (Name Z–A reverses
+  them). The choice is kept in this browser. Browser mode and Local server
+  mode both sort on the index, so Load more keeps the same order.
+- **Selection**: Select all shown (or Ctrl+A / Cmd+A) selects every file and
+  folder in the view (after the filter); Shift+click a check box selects or
+  clears the range from the last one; Esc clears the selection. The selection
+  bar still stores the selection in another database.
+- **Double-click** a folder row to go into it, or a file row to open it in
+  FileCraft.
 
 ### 2. Inspect it
 
@@ -1910,6 +1929,33 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   kept Home with the bar `Active database: "B43 Alpha" …`. No page errors.
   Screenshot viewed: `shots/filecraft-90-build46-home-db-switch-1280.png`.
 
+- Build 47 (file explorer tools in File library Browse): preview browser,
+  Chromium on a static host, browser mode, Temp database, source `B42 Folder`
+  (folders `bao gao.txt` with `inner.txt`, `資料` with `notes.txt`, `shuo ming
+  1.txt`; files `bao gao (2).txt`, `cafe resume.txt`, `ok.txt`, `qing qiu shu
+  2024 nian 3 yue.txt`). The row under the folder path had `← Back`, `Forward
+  →`, `Up ↑` (all disabled at the source root), `Filter in this folder`, the
+  sort list (`name`, `name-desc`, `size`, `size-asc`, `newest`, `oldest`,
+  `type`, value `name`) and `Select all shown`. Sort `Name Z–A` gave folders
+  `資料`, `bao gao.txt` and files `qing qiu shu 2024 nian 3 yue.txt`, `ok.txt`,
+  `cafe resume.txt`, `bao gao (2).txt`, and stored `name-desc`; `Largest
+  first` gave files `qing…`, `cafe resume.txt`, `bao gao (2).txt`, `ok.txt`;
+  `Type` and `Name A–Z` kept the name order. Filter `bao` showed folder `bao
+  gao.txt` and file `bao gao (2).txt` with meta `4 of 4 files shown · 2
+  folders · filter "bao": 2 of 6 shown`; `zzz` showed `No files or folders in
+  this folder match "zzz".`; Esc in the filter box cleared it. Opening folder
+  `資料` gave path `B42 Folder/資料` with Back and Up on; Up went to `B42
+  Folder` (Back on, Forward off); Back went to `資料` (Forward on); Forward
+  went to `B42 Folder`; Alt+Left, Alt+Up and Alt+Right did the same. `Select
+  all shown` checked 6 rows (`6 selected`); Esc cleared the selection; a
+  normal check on row 1 then Shift+click on row 3 checked rows 1–3 (3
+  selected); Ctrl+A checked all 6; with filter `bao`, Select all shown checked
+  only the 2 rows shown. Dblclick on the `bao gao.txt` folder row opened
+  `B42 Folder/bao gao.txt` (`inner.txt`); dblclick on the `ok.txt` file row
+  closed the library and opened `ok.txt` in FileCraft (`TXT ok.txt · Plain
+  text · text/plain · 2 bytes`). No page errors. Screenshot viewed:
+  `shots/filecraft-91-build47-lib-explorer-1280.png`.
+
 Not checked: the native file-picker dialog (files were given to the input
 directly); opening `index.html` with `file://` (use the local server); other
 browsers than Chromium; .pptx/.odp/.odt/.rtf/.doc previews in the browser (the
@@ -1926,7 +1972,7 @@ or Google Drive accounts were not used (local folders stood in for them);
 Windows network paths (`\\QNAP\share`) and drive letters were not tried on this
 Linux test machine; first-run setup was checked with fresh server data folders
 and made home folders, not with an old FileCraft data folder; first-run runs
-only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 34, HTTP downloads were tried against a local Range test server only
+only in Local server mode (browser mode is unchanged). For Build 36, the mix-up was found from the button label and browser-mode checks; the user's own browser data was not available. The preview browser download event for Save copy did not fire (the export text and the toast were seen). For Build 37, the old-database note was checked in browser mode only; Local server mode uses the same toast and hint code but was not run. For Build 38, the native browser directory picker for Add folder to database… (in this browser) was not used; the hidden folder input fallback was tested. Real OneDrive folders were not opened in the test; synthetic folders with the same tree shape were used. For Build 39, the real browser leave-page dialog was not shown by the test browser (a beforeunload event was sent in the page and came back cancelled only while temp items existed); the real browser context menu on a text field or a picture is replaced only on the case files tree, folder view rows and the sidebar; the keyboard checks ran in the preview browser only. For Build 40, the native folder picker was not used (a made folder with `webkitRelativePath` stood in for it); folders over 4,000 files or 400 MB were not tried; closing and reopening a whole browser was not tried (page reload was used); the download event for Save a copy did not fire in the preview (the message named the file); the old `My browser (TAG)` name was made by changing the IndexedDB record directly, not by an older install; the user's own browser data was not available. For Build 41, English words were tested with a made translator stub only: the real built-in translator in the preview browser reported "downloadable" and did not finish the model download; kanji outside the common Unicode set, other translated names than the stub returned, folders or new ZIPs over the 700 MB limit, and real ZIPs with old non-UTF-8 entry names were not tried; the real download of `clean-file-names.zip` was checked from the captured Blob, not from the Downloads folder. For Build 42, old ZIP name decoding was checked with made archives in Shift-JIS (CP932), GBK, Big5, EUC-KR and Windows-1252 only: very short names that are valid in more than one encoding can decode to the wrong text (for example half-width `ｶﾀｶﾅ.txt` or a single Korean syllable like `차.txt`), and CP949-only names, GB18030 four-byte names, UTF-8 names without the flag and other legacy encodings were not tried; library Clean names ran with an in-page OPFS folder handle, so the real browser folder picker, the real write-permission prompt, denied write permission, a folder that changes during the rename and a real disk folder were not tried; Local server mode, pulled sources and session-only sources do not show the button. For Build 43, What-is-where was checked in browser-mode databases with made files only: Local server mode (the same `DELETE /api/libraries/:id?db=` route), real disk folders, uploaded sources and pulled sources were not run; browser-mode stored copies come from in-page memory files and do not survive a reload of the library; old saved marks without a source id were made by writing Temp records directly, not by an older install; a chip on a file in two databases whose copy was deleted in another tab was not tried; a full browser restart with multi-database marks was not tried (reload was used). For Build 44, the Home button was checked in the preview browser only (not other browsers, not with the keyboard only). For Build 45, Use this database was checked in browser mode only; Local server mode (same switch code) was not run, and switching while a folder copy, scan or OCR job runs was not tried. For Build 46, the database menu was checked in browser mode only, with three databases (Temp and two named databases); Local server mode was not run. For Build 47, the explorer tools were checked in browser mode only: Local server mode (the same browse call with a new SQL ORDER BY for the sort list) was not run, the filter works on the files loaded so far (Load more loads the next page of the sorted list), and Newest/Oldest were not checked with two files of different dates in one folder. For Build 34, HTTP downloads were tried against a local Range test server only
 (not other sites on the internet); resume after a server restart was checked in
 the direct manager test, not by stopping and starting the server; download
 speed was not measured; the browser-extension handoff and torrent/magnet

@@ -58,6 +58,7 @@
     return data;
   }
 
+  const BROWSE_SORTS = [['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['size', 'Largest first'], ['size-asc', 'Smallest first'], ['newest', 'Newest first'], ['oldest', 'Oldest first'], ['type', 'Type']];
   const L = {
     open: false, booted: false, booting: false, health: null, libs: [],
     activeId: null, tab: 'browse', q: '', mode: 'all', kind: '', sort: 'relevance', path: '',
@@ -70,6 +71,7 @@
     an: { path: '', minMB: '', maxMB: '', olderDays: '', ext: '', exclude: '' }, analysis: null, anSnaps: [], anCompare: null,
     filesOpen: false, filesData: null, filesBuilder: null, firstRunBusy: false,
     view: 'list', tabs: [], curTab: '', tabsKey: '', pins: [], pinsKey: '', dragTab: '',
+    bsort: 'name', fq: '', hist: [], hi: -1, selAnchorKey: '', selShift: false,
     pal: { open: false, q: '', items: [], active: 0, token: 0, timer: 0 },
     qp: { open: false, id: 0, rows: [], index: 0, url: '', token: 0 },
     cmp: null, cmpToken: 0, clean: null,
@@ -82,6 +84,8 @@
     const savedDb = window.localStorage && localStorage.getItem(modeDbKey());
     L.db = savedDb || (L.storeMode === 'browser' ? '' : 'default');
     if (localStorage.getItem('fc-lib-view') === 'grid') L.view = 'grid';
+    const savedSort = localStorage.getItem('fc-lib-bsort');
+    if (savedSort && BROWSE_SORTS.some((s) => s[0] === savedSort)) L.bsort = savedSort;
   } catch (e) { L.db = ''; }
 
   function activeLib() { return L.libs.find((l) => l.id === L.activeId) || null; }
@@ -106,7 +110,7 @@
   }
   function hideCtx() { const el = $('fc-lib-ctx'); if (el) el.hidden = true; L.ctx = null; }
   function resetSelection() {
-    L.sel.clear(); L.selTo = ''; hideCtx(); syncChecks(); updateSelBar();
+    L.sel.clear(); L.selTo = ''; L.selAnchorKey = ''; hideCtx(); syncChecks(); updateSelBar();
   }
   function updateSelBar() {
     const bar = $('fc-lib-selbar'); if (!bar) return;
@@ -407,12 +411,24 @@
     const el = $('fc-lib-crumbs');
     if (!el) return;
     if (L.tab !== 'browse' || L.activeId === 0 || !L.crumbs.length) { el.innerHTML = ''; return; }
-    const html = [];
+    const nav = '<span class="fc-lib-nav" role="group" aria-label="Folder navigation">' +
+      '<button class="btn sm" type="button" data-action="lib-nav-back" title="Back (Alt+Left)"' + (L.hi > 0 ? '' : ' disabled') + '>← Back</button>' +
+      '<button class="btn sm" type="button" data-action="lib-nav-fwd" title="Forward (Alt+Right)"' + (L.hi >= 0 && L.hi < L.hist.length - 1 ? '' : ' disabled') + '>Forward →</button>' +
+      '<button class="btn sm" type="button" data-action="lib-nav-up" title="Up one folder (Alt+Up)"' + (L.path ? '' : ' disabled') + '>Up ↑</button>' +
+      '</span>';
+    const path = [];
     L.crumbs.forEach((c, i) => {
-      if (i) html.push('<span>/</span>');
-      html.push(i === L.crumbs.length - 1 ? '<span aria-current="page">' + esc(c.name) + '</span>' : '<button type="button" data-action="lib-crumb" data-path="' + esc(c.path) + '">' + esc(c.name) + '</button>');
+      if (i) path.push('<span class="fc-lib-sep">/</span>');
+      path.push(i === L.crumbs.length - 1 ? '<span aria-current="page">' + esc(c.name) + '</span>' : '<button type="button" data-action="lib-crumb" data-path="' + esc(c.path) + '">' + esc(c.name) + '</button>');
     });
-    el.innerHTML = html.join('');
+    const sorts = '<select id="fc-lib-bsort" aria-label="Sort this folder" title="Sort files in this folder">' +
+      BROWSE_SORTS.map((s) => '<option value="' + s[0] + '"' + (s[0] === L.bsort ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select>';
+    const tools = '<span class="fc-lib-browsetools">' +
+      '<input type="search" id="fc-lib-fq" placeholder="Filter in this folder" aria-label="Filter files and folders in this folder" autocomplete="off" value="' + esc(L.fq || '') + '">' +
+      sorts +
+      '<button class="btn sm" type="button" data-action="lib-sel-all" title="Select all files and folders shown here (Ctrl+A)">Select all shown</button>' +
+      '</span>';
+    el.innerHTML = nav + '<span class="fc-lib-crumbpath">' + path.join('') + '</span>' + tools;
   }
   function renderProgress() {
     const el = $('fc-lib-progress');
@@ -507,6 +523,7 @@
   async function selectLibrary(id) {
     L.activeId = id;
     L.path = '';
+    resetBrowseNav();
     L.tab = id === 0 ? 'search' : 'browse';
     syncTab();
     renderSources(); renderSourceBar(); renderWorkTabs(); renderTabs();
@@ -1145,6 +1162,7 @@
   }
   function applyTabState(t) {
     L.activeId = t.activeId || 0; L.path = t.path || ''; L.tab = t.tab || 'browse';
+    resetBrowseNav();
     L.crumbs = []; L.folders = []; L.browseFiles = []; L.rows = []; L.totalFiles = 0; L.total = 0; L.analysis = null; L.anCompare = null; L.storage = null; L.loading = false;
     L.loadToken++;
     if (L.tab !== 'downloads') stopDlPoll();
@@ -1248,6 +1266,7 @@
     const p = L.pins.find((x) => x.id === id); if (!p) return;
     if (!L.libs.some((l) => l.id === p.libraryId)) { toast('That source is no longer in this database.'); return; }
     L.activeId = p.libraryId; L.path = p.path || ''; L.tab = 'browse';
+    resetBrowseNav();
     L.sel.clear(); hideCtx(); syncChecks(); updateSelBar();
     syncTab(); renderSources(); renderSourceBar(); renderWorkTabs(); renderTabs();
     const lib = activeLib(); L.activeWasBusy = lib ? isBusy(lib) : false;
@@ -1670,15 +1689,55 @@
   }
 
   /* ---------- browse ---------- */
-  async function loadBrowse(path, reset) {
+  function browseMatch(x) {
+    const q = String(L.fq || '').trim().toLowerCase();
+    if (!q) return true;
+    return String(x.name || '').toLowerCase().indexOf(q) >= 0 || String(x.relPath || '').toLowerCase().indexOf(q) >= 0;
+  }
+  function shownBrowseFolders() { return (L.folders || []).filter(browseMatch); }
+  function shownBrowseFiles() { return (L.browseFiles || []).filter(browseMatch); }
+  function shownBrowseItems() {
+    const lib = activeLib(); if (!lib) return [];
+    const out = [];
+    for (const f of shownBrowseFolders()) out.push({ libraryId: lib.id, type: 'folder', relPath: f.relPath });
+    for (const r of shownBrowseFiles()) if (r.libraryId != null) out.push({ libraryId: r.libraryId, type: 'file', relPath: r.relPath });
+    return out;
+  }
+  function selectAllShown() {
+    const items = shownBrowseItems();
+    if (!items.length) { toast('There are no files or folders to select here.'); return; }
+    for (const it of items) L.sel.set(selKey(it), it);
+    syncChecks(); updateSelBar();
+  }
+  function resetBrowseNav() { L.hist = []; L.hi = -1; L.fq = ''; }
+  function navBack() { if (L.hi > 0) { L.hi--; loadBrowse(L.hist[L.hi], true, { fromHistory: true }); } }
+  function navFwd() { if (L.hi >= 0 && L.hi < L.hist.length - 1) { L.hi++; loadBrowse(L.hist[L.hi], true, { fromHistory: true }); } }
+  function navUp() {
+    if (!L.path) return;
+    const p = String(L.path);
+    loadBrowse(p.indexOf('/') >= 0 ? p.slice(0, p.lastIndexOf('/')) : '', true);
+  }
+  function setBrowseSort(v) {
+    if (!BROWSE_SORTS.some((s) => s[0] === v)) v = 'name';
+    if (v === L.bsort) { renderBrowse(); return; }
+    L.bsort = v;
+    try { localStorage.setItem('fc-lib-bsort', v); } catch (e) { /* ignore */ }
+    loadBrowse(L.path, true);
+  }
+  async function loadBrowse(path, reset, opts) {
     const lib = activeLib();
     if (!lib) { showNoSource(); return; }
+    const options = opts || {};
     const token = ++L.loadToken;
     const offset = reset ? 0 : L.browseFiles.length;
     const target = reset ? String(path || '') : L.path;
-    if (reset) { L.path = target; L.loading = true; }
+    if (reset) {
+      if (String(L.path || '') !== target) L.fq = '';
+      L.path = target; L.loading = true;
+    }
     const params = new URLSearchParams();
     params.set('path', target); params.set('limit', String(BROWSE_LIMIT)); params.set('offset', String(offset));
+    params.set('sort', L.bsort || 'name');
     try {
       const data = await api('/api/libraries/' + lib.id + '/browse?' + params.toString());
       if (token !== L.loadToken) return;
@@ -1687,6 +1746,9 @@
       L.totalFiles = data.totalFiles || 0;
       L.browseFiles = reset ? (data.files || []) : L.browseFiles.concat(data.files || []);
       L.path = data.path || '';
+      if (reset && !options.fromHistory) {
+        if (L.hi < 0 || L.hist[L.hi] !== L.path) { L.hist = L.hist.slice(0, L.hi + 1); L.hist.push(L.path); L.hi = L.hist.length - 1; }
+      }
       syncTab(); renderWorkTabs(); renderCrumbs(); renderBrowse();
     } catch (e) {
       if (token !== L.loadToken) return;
@@ -1698,19 +1760,27 @@
     }
   }
   function renderBrowse() {
-    setMeta(L.browseFiles.length + ' of ' + L.totalFiles + ' file' + (L.totalFiles === 1 ? '' : 's') + ' shown · ' + L.folders.length + ' folder' + (L.folders.length === 1 ? '' : 's'));
     const lib = activeLib();
     if (!lib) { showNoSource(); return; }
+    const q = String(L.fq || '').trim();
+    const folders = shownBrowseFolders();
+    const files = shownBrowseFiles();
+    const totalShown = folders.length + files.length;
+    const totalHere = (L.folders ? L.folders.length : 0) + (L.browseFiles ? L.browseFiles.length : 0);
+    let meta = L.browseFiles.length + ' of ' + L.totalFiles + ' file' + (L.totalFiles === 1 ? '' : 's') + ' shown · ' + L.folders.length + ' folder' + (L.folders.length === 1 ? '' : 's');
+    if (q) meta += ' · filter "' + q + '": ' + totalShown + ' of ' + totalHere + ' shown';
+    setMeta(meta);
+    const emptyMsg = q ? 'No files or folders in this folder match "' + esc(q) + '".' : 'This folder is empty.';
     if (L.view === 'grid') {
       const cards = [];
-      for (const f of L.folders) cards.push(folderGridHTML(lib, f));
-      for (const r of L.browseFiles) cards.push(fileGridHTML(r, [], false));
-      $('fc-lib-body').innerHTML = cards.length ? '<div class="fc-lib-grid">' + cards.join('') + '</div>' : '<div class="fc-lib-empty">This folder is empty.</div>';
+      for (const f of folders) cards.push(folderGridHTML(lib, f));
+      for (const r of files) cards.push(fileGridHTML(r, [], false));
+      $('fc-lib-body').innerHTML = cards.length ? '<div class="fc-lib-grid">' + cards.join('') + '</div>' : '<div class="fc-lib-empty">' + emptyMsg + '</div>';
     } else {
       const html = [];
-      for (const f of L.folders) html.push(folderRowHTML(lib, f));
-      for (const r of L.browseFiles) html.push(fileRowHTML(r, [], false));
-      $('fc-lib-body').innerHTML = html.length ? html.join('') : '<div class="fc-lib-empty">This folder is empty.</div>';
+      for (const f of folders) html.push(folderRowHTML(lib, f));
+      for (const r of files) html.push(fileRowHTML(r, [], false));
+      $('fc-lib-body').innerHTML = html.length ? html.join('') : '<div class="fc-lib-empty">' + emptyMsg + '</div>';
     }
     $('fc-lib-more').innerHTML = L.browseFiles.length < L.totalFiles
       ? '<button class="btn sm" type="button" data-action="lib-browse-more">Load more files (' + (L.totalFiles - L.browseFiles.length) + ' left)</button>'
@@ -3025,6 +3095,10 @@
     if (a === 'lib-pick-folder') { $('fc-lib-folder').click(); return; }
     if (a === 'lib-tab') { setTab(btn.dataset.ltab, true); return; }
     if (a === 'lib-crumb' || a === 'lib-folder') { loadBrowse(btn.dataset.path || '', true); return; }
+    if (a === 'lib-nav-back') { navBack(); return; }
+    if (a === 'lib-nav-fwd') { navFwd(); return; }
+    if (a === 'lib-nav-up') { navUp(); return; }
+    if (a === 'lib-sel-all') { selectAllShown(); return; }
     if (a === 'lib-browse-more') { loadBrowse(L.path, false); return; }
     if (a === 'lib-search-more') { loadSearch(false); return; }
     if (a === 'lib-open') { openRow(Number(btn.dataset.id)); return; }
@@ -3139,13 +3213,37 @@
       if (!t || !t.dataset) return;
       if (t.matches && t.matches('input[data-action="lib-sel"]')) {
         const item = { libraryId: Number(t.dataset.libId), type: t.dataset.type, relPath: t.dataset.path };
-        if (t.checked) L.sel.set(selKey(item), item); else L.sel.delete(selKey(item));
-        const row = t.closest('.fc-lib-row, .fc-lib-card');
-        if (row) row.classList.toggle('sel', t.checked);
-        updateSelBar();
+        const shift = Boolean(L.selShift);
+        L.selShift = false;
+        if (shift && L.selAnchorKey) {
+          /* Shift+click: select or clear the range from the last checkbox to this one. */
+          const scope = t.closest('#fc-lib-body') || document;
+          const rows = Array.from(scope.querySelectorAll('[data-lib-id][data-rel-path][data-row-type]'));
+          const elKey = (el) => selKey({ libraryId: Number(el.dataset.libId), type: el.dataset.rowType === 'folder' ? 'folder' : 'file', relPath: el.dataset.relPath });
+          const b = rows.indexOf(t.closest('[data-lib-id][data-rel-path][data-row-type]'));
+          const a = rows.findIndex((el) => elKey(el) === L.selAnchorKey);
+          if (a >= 0 && b >= 0) {
+            const lo = Math.min(a, b), hi = Math.max(a, b);
+            for (let i = lo; i <= hi; i++) {
+              const el = rows[i];
+              const it = { libraryId: Number(el.dataset.libId), type: el.dataset.rowType === 'folder' ? 'folder' : 'file', relPath: el.dataset.relPath };
+              if (t.checked) L.sel.set(selKey(it), it); else L.sel.delete(selKey(it));
+            }
+          } else if (t.checked) L.sel.set(selKey(item), item); else L.sel.delete(selKey(item));
+        } else {
+          if (t.checked) L.sel.set(selKey(item), item); else L.sel.delete(selKey(item));
+          L.selAnchorKey = selKey(item);
+        }
+        syncChecks(); updateSelBar();
       } else if (t.id === 'fc-lib-sel-db') {
         L.selTo = t.value;
+      } else if (t.id === 'fc-lib-bsort') {
+        setBrowseSort(t.value);
       }
+    });
+    document.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t && t.id === 'fc-lib-fq' && L.open) { L.fq = t.value || ''; renderBrowse(); }
     });
     const libRoot = document.getElementById('fc-library');
     if (libRoot) {
@@ -3160,10 +3258,46 @@
           relPath: row.dataset.relPath, name: (nameEl ? nameEl.textContent : row.dataset.relPath).trim(),
         });
       });
+      libRoot.addEventListener('mousedown', (e) => {
+        const cb = e.target.closest && e.target.closest('input[data-action="lib-sel"]');
+        if (cb) L.selShift = e.shiftKey;
+      });
+      libRoot.addEventListener('dblclick', (e) => {
+        if (!L.open) return;
+        if (e.target.closest && e.target.closest('button, input, a, select, label, .fc-lib-rowacts')) return;
+        const row = e.target.closest && e.target.closest('.fc-lib-row[data-lib-id], .fc-lib-card[data-lib-id]');
+        if (!row) return;
+        if (row.dataset.rowType === 'folder') { loadBrowse(row.dataset.relPath || '', true); return; }
+        const openBtn = row.querySelector('[data-action="lib-open"]');
+        if (openBtn && openBtn.dataset.id) openRow(Number(openBtn.dataset.id));
+      });
     }
     window.addEventListener('resize', hideCtx);
     window.addEventListener('scroll', hideCtx, true);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); });
+    document.addEventListener('keydown', (e) => {
+      if (!L.open) return;
+      const tag = (e.target && e.target.tagName) || '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
+      const libOpen = document.body.classList.contains('lib-mode');
+      if (e.key === 'Escape') {
+        const ctxEl = $('fc-lib-ctx');
+        if (ctxEl && !ctxEl.hidden) { hideCtx(); return; }
+        if (!libOpen) return;
+        if (tag === 'INPUT' && e.target.id === 'fc-lib-fq') { if (L.fq) { e.target.value = ''; L.fq = ''; renderBrowse(); } return; }
+        if (!typing && L.sel.size) { resetSelection(); return; }
+        return;
+      }
+      if (!libOpen || typing || L.pal.open || L.qp.open || L.tab !== 'browse') return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); navBack(); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); navFwd(); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); navUp(); return; }
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 'a') {
+        e.preventDefault();
+        selectAllShown();
+      }
+    });
     const dbSel = $('fc-lib-db');
     if (dbSel) dbSel.addEventListener('change', () => switchDatabase(dbSel.value));
     const dbName = $('fc-lib-db-name');
