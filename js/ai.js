@@ -59,6 +59,8 @@
   function normalizeUrl(u) {
     let s = String(u == null ? '' : u).trim();
     if (!s) return '';
+    /* A bare port ("9931" or ":9931") means 127.0.0.1 on that port. */
+    if (/^:?\d{1,5}$/.test(s)) s = '127.0.0.1:' + s.replace(/^:/, '');
     if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
     return s.replace(/\/+$/, '');
   }
@@ -148,7 +150,7 @@
     return typeof fetch === 'function' ? fetch : null;
   }
   function hintFor(label) {
-    if (LOCAL_IDS.some((id) => LOCAL_NAME[id] === label)) return 'Check that ' + label + ' is running. If this page is not on the same address, the LLM must allow this page (CORS): for Ollama set OLLAMA_ORIGINS=* before it starts; in LM Studio turn on CORS in the server settings; llama.cpp server allows it by default.';
+    if (LOCAL_IDS.some((id) => LOCAL_NAME[id] === label)) return 'Check that ' + label + ' is running and that the Address and port in Language AI… match it. If this page is not on the same address, the LLM must allow this page (CORS): for Ollama set OLLAMA_ORIGINS=* before it starts; in LM Studio turn on CORS in the server settings; llama.cpp server allows it by default.';
     if (label === 'Cloudflare Workers AI') return 'Cloudflare does not allow browser pages to call its API (no CORS). Use Google Gemini, a local LLM or Transformers.js instead.';
     if (label === 'Google Gemini' || label === 'Hugging Face') return 'Check the internet connection and the key or token in Language AI….';
     return 'Check the internet connection, or use another engine in Language AI….';
@@ -416,22 +418,27 @@
     const cfg = normalizeConfig(opts.config || getConfig());
     const timeoutMs = opts.timeoutMs || 1500;
     const results = await Promise.all(LOCAL_IDS.map(async (id) => {
-      const base = cfg[id].url || DEFAULTS[id].url;
-      try {
-        let j;
-        let models = [];
-        if (id === 'ollama') {
-          j = await requestJson(base + '/api/tags', {}, timeoutMs, LOCAL_NAME[id]);
-          models = (Array.isArray(j.models) ? j.models : []).map((m) => m && (m.name || m.model)).filter(Boolean);
-        } else {
-          j = await requestJson(base + '/v1/models', {}, timeoutMs, LOCAL_NAME[id]);
-          const list = Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : []);
-          models = list.map((m) => (typeof m === 'string' ? m : m && (m.id || m.name || m.model))).filter(Boolean);
-        }
-        return { id: id, url: base, ok: true, models: models };
-      } catch (e) {
-        return { id: id, url: base, ok: false, models: [], error: e && e.message ? e.message : String(e) };
+      const base = normalizeUrl(cfg[id].url) || DEFAULTS[id].url;
+      /* The typed or saved address (any port) is checked first, then the default address. */
+      const bases = [base];
+      if (normalizeUrl(DEFAULTS[id].url) !== base) bases.push(DEFAULTS[id].url);
+      let lastErr = null;
+      for (const b of bases) {
+        try {
+          let j;
+          let models = [];
+          if (id === 'ollama') {
+            j = await requestJson(b + '/api/tags', {}, timeoutMs, LOCAL_NAME[id]);
+            models = (Array.isArray(j.models) ? j.models : []).map((m) => m && (m.name || m.model)).filter(Boolean);
+          } else {
+            j = await requestJson(b + '/v1/models', {}, timeoutMs, LOCAL_NAME[id]);
+            const list = Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : []);
+            models = list.map((m) => (typeof m === 'string' ? m : m && (m.id || m.name || m.model))).filter(Boolean);
+          }
+          return { id: id, url: b, ok: true, models: models };
+        } catch (e) { lastErr = e; }
       }
+      return { id: id, url: base, ok: false, models: [], error: lastErr && lastErr.message ? lastErr.message : String(lastErr || '') };
     }));
     return LOCAL_IDS.map((id) => results.find((r) => r.id === id));
   }
@@ -513,7 +520,7 @@
   }
   function localStatusHTML(id) {
     const f = foundFor(id);
-    if (ui.detecting) return '<p class="fc-ai-status">Looking at ' + esc(DEFAULTS[id].url) + '…</p>';
+    if (ui.detecting) return '<p class="fc-ai-status">Looking at ' + esc(normalizeUrl(ui.draft[id].url) || DEFAULTS[id].url) + '…</p>';
     if (!f) return '';
     if (!f.ok) return '<p class="fc-ai-status">Not found at ' + esc(f.url) + '. Start ' + esc(LOCAL_NAME[id]) + ', or type another address below.</p>';
     const models = f.models.length ? f.models : [];
@@ -526,11 +533,12 @@
       const f = foundFor(id);
       const listId = 'fc-ai-' + id + '-models';
       const dl = f && f.ok && f.models.length ? '<datalist id="' + listId + '">' + f.models.map((m) => '<option value="' + esc(m) + '"></option>').join('') + '</datalist>' : '';
+      const defPort = String(DEFAULTS[id].url).replace(/^.*:(\d+)$/, '$1');
       return '<div class="fc-ai-fields">' +
-        inp('fc-ai-' + id + '-url', 'Address', u[id].url) +
+        inp('fc-ai-' + id + '-url', 'Address (host:port)', u[id].url, 'text', 'http://127.0.0.1:' + defPort) +
         inp('fc-ai-' + id + '-model', 'Model', u[id].model, 'text', f && f.ok && f.models[0] ? f.models[0] : (id === 'ollama' ? 'llama3.2:3b' : 'the model loaded in ' + LOCAL_NAME[id])) +
         dl +
-        '<p class="fc-ai-hint">' + esc(LOCAL_NAME[id]) + ' runs on this computer. Nothing in the request leaves the computer.</p>' +
+        '<p class="fc-ai-hint">Any port works: type <b>' + defPort + '</b> or <b>http://127.0.0.1:' + defPort + '</b>' + (id === 'llamacpp' ? '; for a server started with <code>llama-server --port 9931</code> type <b>9931</b>' : '') + '. ' + esc(LOCAL_NAME[id]) + ' runs on this computer. Nothing in the request leaves the computer.</p>' +
       '</div>';
     }
     if (id === 'gemini') {
@@ -580,7 +588,7 @@
       }[id];
       return '<label class="fc-ai-opt"><input type="radio" name="fc-ai-engine" value="' + id + '"' + (u.engine === id ? ' checked' : '') + '> <b>' + esc(e.label) + '</b> <span class="fc-dim">— ' + esc(desc) + '</span></label>' +
         (LOCAL_IDS.includes(id) ? localStatusHTML(id) : '') +
-        (u.engine === id ? fieldsHTML(id) : '');
+        (LOCAL_IDS.includes(id) || u.engine === id ? fieldsHTML(id) : '');
     };
     let html = '<h4>On this device</h4>' + row('browser');
     html += '<h4>Local LLM — llama.cpp, Ollama, LM Studio</h4>' +
@@ -632,10 +640,16 @@
     if (!ui || !ui.open) { ui.detecting = false; return; }
     ui.detecting = false;
     ui.found = res;
+    /* Show the address where an engine answered (for example a custom port found at the default address). */
+    for (const r of res) {
+      if (r && r.ok && LOCAL_IDS.includes(r.id) && normalizeUrl(ui.draft[r.id].url) !== normalizeUrl(r.url)) ui.draft[r.id].url = r.url;
+    }
     const pick = res.find((r) => r.ok && r.models.length);
     const anyOk = res.find((r) => r.ok);
-    if (pick && LOCAL_IDS.includes(ui.draft.engine) && !ui.draft[ui.draft.engine].model) ui.draft[ui.draft.engine].model = pick.models[0];
-    if (pick) setMsg(LOCAL_NAME[pick.id] + ' was found (' + pick.models.slice(0, 3).join(', ') + '). Pick it to use a local LLM.', 'ok');
+    const own = LOCAL_IDS.includes(ui.draft.engine) ? foundFor(ui.draft.engine) : null;
+    if (own && own.ok && own.models.length && !ui.draft[ui.draft.engine].model) ui.draft[ui.draft.engine].model = own.models[0];
+    const named = own && own.ok && own.models.length ? own : pick;
+    if (named) setMsg(LOCAL_NAME[named.id] + ' was found (' + named.models.slice(0, 3).join(', ') + '). Pick it to use a local LLM.', 'ok');
     else if (anyOk) setMsg(LOCAL_NAME[anyOk.id] + ' is running, but it has no model loaded.', '');
     else setMsg('No local LLM was found. Start Ollama, LM Studio or llama.cpp server, or pick another engine.', '');
     renderUi();

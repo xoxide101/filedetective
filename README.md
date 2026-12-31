@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 56** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 57** · 95 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -837,6 +837,19 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 57 adds custom ports for local LLMs.
+- In **Language AI…**, the **Address (host:port)** and **Model** boxes for Ollama, LM
+  Studio and llama.cpp server are visible at all times, not only on the selected engine
+  row. Type any port: `http://127.0.0.1:9931`, `127.0.0.1:9931`, `9931` and `:9931` all
+  mean `http://127.0.0.1:9931`. A server started with `llama-server --port 9931` works
+  by typing `9931` in the llama.cpp server Address box.
+- **Find local LLMs** (on window open and with the button) checks the typed or saved
+  address first, then the default address for that engine. A found engine fills its own
+  Model box, and the Address box shows the address that answered. **Test engine**,
+  **Save** and English names use that port; the address is kept in this browser for the
+  next visit. Error hints now say to check that the Address and port match the running
+  server.
+
 Build 56 opens and renames files larger than 4 GB.
 - Files over 256 MB are not loaded into memory as a whole. The main viewer (**Open file…**,
   **Open folder**, drag and drop, File library **Open**) reads only the first 1 MB, names the
@@ -923,7 +936,7 @@ Build 50 adds **Language AI**: choose the engine that turns names into English w
   (`http://127.0.0.1:1234`) and llama.cpp server (`http://127.0.0.1:8080`), all
   through the OpenAI-compatible `/v1/chat/completions` chat. **Find local LLMs** looks
   for them when the window opens and with the button; found models fill the model box.
-  The address and model can be edited. Nothing leaves the computer. If the page is not
+  The address and model can be edited, and any port works (see Build 57). Nothing leaves the computer. If the page is not
   on the same address, the LLM must allow this page (CORS): for Ollama set
   `OLLAMA_ORIGINS=*` before it starts, in LM Studio turn on CORS.
 - **Free API keys** — Google Gemini (`gemini-3.5-flash-lite`, free tier, key from
@@ -2213,6 +2226,25 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   the toast `Opened notes.txt in FileCraft`. Screenshot viewed:
   `shots/filecraft-101-build53-add-folder-all-files-1280.png`.
 
+- Build 57 (custom ports for local LLMs): `npm test` 95 pass (1 new test in
+  `test/ai.test.js`: bare port `9931` and `:9931` become `http://127.0.0.1:9931`, a
+  custom llama.cpp address `9931` is probed and found, a bad saved Ollama port falls back
+  to `http://127.0.0.1:11434/api/tags`, and `translate` posts to
+  `http://127.0.0.1:9931/v1/chat/completions`); `check-types` 682 / 610 / 72 / 0.
+  Preview browser, static host, made `fetch` returning models only at
+  `http://127.0.0.1:9931/v1/models` and a chat reply at `.../v1/chat/completions`:
+  **Language AI…** showed Address and Model boxes for all three local engines at once
+  (`http://127.0.0.1:11434`, `:1234`, `:8080`); typing `9931` in the llama.cpp server
+  Address box, picking it and pressing **Find local LLMs** called
+  `http://127.0.0.1:9931/v1/models` (`http://127.0.0.1:11434/api/tags` and
+  `http://127.0.0.1:1234/v1/models` for the others) and showed `Found at
+  http://127.0.0.1:9931: qwen2.5-coder-7b` and filled Model; **Test engine** posted to
+  port 9931 and showed `Test: 請求書 → Invoice`; **Save** gave `Language AI saved:
+  English words use llama.cpp server (qwen2.5-coder-7b) at http://127.0.0.1:9931.`; after
+  a page reload the config kept engine `llamacpp` at `http://127.0.0.1:9931`. Config reset
+  to the browser translator after the check. Not checked (Build 57): a real llama.cpp
+  server on port 9931 (the preview browser cannot reach 127.0.0.1; a made `fetch` stood
+  in), private-network prompts in the user's browser, and other browsers.
 - Build 56 (large files over 4 GB open and rename): `npm test` 94 pass (no new unit
   tests); `check-types` 682 / 610 / 72 / 0. Local server in Node with a made sparse
   4,831,838,208-byte file named `En nombre de otro.2026.DUB.NF.WEB-DLRip-AVC.x264.seleZen.mkv`

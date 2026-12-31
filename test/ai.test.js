@@ -182,6 +182,39 @@ test('detectLocal finds Ollama, LM Studio and llama.cpp when present', async () 
   assert.match(lc.error, /Could not reach llama\.cpp server/);
 });
 
+test('custom ports for local LLMs: bare port, typed address, fallback to the default address', async () => {
+  AI._resetMemory();
+  assert.equal(AI.normalizeUrl('9931'), 'http://127.0.0.1:9931');
+  assert.equal(AI.normalizeUrl(':9931'), 'http://127.0.0.1:9931');
+  assert.equal(AI.normalizeUrl('http://127.0.0.1:9931/'), 'http://127.0.0.1:9931');
+  assert.equal(AI.normalizeUrl('192.168.1.5:9931'), 'http://192.168.1.5:9931');
+  assert.equal(AI.normalizeConfig({ engine: 'llamacpp', llamacpp: { url: '9931', model: 'qwen' } }).llamacpp.url, 'http://127.0.0.1:9931');
+  const seen = [];
+  AI._setFetch(async (url) => {
+    seen.push(url);
+    if (url === 'http://127.0.0.1:9931/v1/models') return reply({ data: [{ id: 'local-gguf' }] });
+    if (url === 'http://127.0.0.1:11434/api/tags') return reply({ models: [{ name: 'llama3.2:3b' }] });
+    throw new TypeError('Failed to fetch');
+  });
+  const cfg = AI.normalizeConfig({ engine: 'llamacpp', ollama: { url: '19999', model: 'x' }, llamacpp: { url: '9931', model: 'local-gguf' } });
+  const res = await AI.detectLocal({ config: cfg });
+  const lc = res.find((r) => r.id === 'llamacpp');
+  assert.equal(lc.ok, true);
+  assert.equal(lc.url, 'http://127.0.0.1:9931');
+  assert.deepEqual(lc.models, ['local-gguf']);
+  const ol = res.find((r) => r.id === 'ollama');
+  assert.equal(ol.ok, true);
+  assert.equal(ol.url, 'http://127.0.0.1:11434');
+  assert.ok(seen.includes('http://127.0.0.1:19999/api/tags'));
+  AI._resetMemory();
+  let call = null;
+  AI._setFetch(async (url, opts) => { call = { url: url, body: JSON.parse(opts.body) }; return reply(openai('Invoice')); });
+  const out = await AI.translate('請求書', { lang: 'ja', config: cfg });
+  assert.equal(out, 'Invoice');
+  assert.equal(call.url, 'http://127.0.0.1:9931/v1/chat/completions');
+  assert.equal(call.body.model, 'local-gguf');
+});
+
 test('Transformers.js language codes and model choice for m2m100, NLLB and auto', () => {
   assert.deepEqual(AI.modelCodes('ja', 'Xenova/m2m100_418M'), { src: 'ja', tgt: 'en' });
   assert.deepEqual(AI.modelCodes('zh', 'Xenova/nllb-200-distilled-600M'), { src: 'zho_Hans', tgt: 'eng_Latn' });
