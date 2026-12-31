@@ -842,6 +842,33 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 66 lets you tick the names to rename in Clean names, keeps all file facts when a name changes, and turns any name into English words, also names that look English.
+- **Tick the names to rename.** In Clean names (the **Clean names…** button), each name in Case files now has
+  a tick box and the table header has a tick-all box (a dash shows when only some names are ticked). Names
+  that will change are ticked at first; untick a name to leave it out. The count line, **Rename in Case
+  files** and **Save clean copies (ZIP)** follow the ticks only: unticked items keep their old names, stay
+  out of the new ZIP, and an unticked folder or archive leaves its inner names out too. When no ticked name
+  changes, the buttons show Cancel only.
+- **English words for any name, either way.** With **English words**, the table lists every name in Case
+  files. Names that look English stay unticked with `no change`, and ticking one asks the free web
+  translator with auto-detect (Google `sl=auto`, then MyMemory `Autodetect|en`). The row shows `Translating…`,
+  then the new name ticked (for example `Zwei glorreiche Halunken.mkv` → `Two glorious scoundrels.mkv`) or
+  `no English change` unticked (for example `Notes 2024.txt`). Names that look English are sent only when
+  you tick them. In the Overview tab the English name row now shows **Try an English name** for every file:
+  for a name that looks English it uses auto-detect (`Intouchables 2011.mkv` → `Untouchables 2011.mkv`), and
+  the result has **Rename in Case files**. The File library Clean names dialog for linked folders has a new
+  tick box **Also translate names that look English** for English words mode.
+- **Size and facts do not stop a rename.** A name change is only the name: the bytes, size, detected type,
+  MIME type, kind, extension, evidence, entropy, checksums and dates stay the same. A file larger than
+  256 MB (FileCraft reads only its first 1.0 MB) renames the same way in Case files: `Большой фильм 2026.mkv`
+  (270 MB, Matroska video) → `Big movie 2026.mkv`, with Size, Detected type, MIME type and checksums
+  unchanged. It cannot go into a clean ZIP in the browser; the error says `Untick it to save the other
+  ticked names.` and with that file unticked the ZIP holds only the ticked items. Names keep their
+  extension, so the type stays right. After a page reload the renamed Temp items have the same facts and
+  checksums.
+- Build 65 home database part, floating scan bar and free web translator without the 5 s wait stay the same.
+  682 extensions are listed and 610 are supported. Tests: 96 pass.
+
 Build 65 adds a database part to the home page, a floating folder scan status bar and removes the wait before the free web translator.
 - **Database on the home page.** The start screen shows a Database part: one row for each database
   (`Temp — this browser (Chrome-XXXX)` with **in use**, **primary** and **temp** tags and its source,

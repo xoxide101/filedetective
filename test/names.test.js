@@ -119,3 +119,40 @@ test('englishName uses the browser translator when it is there, and reports when
     if (had) globalThis.Translator = old; else delete globalThis.Translator;
   }
 });
+
+test('englishName can translate a name that looks English with auto-detect when forced', async () => {
+  const hadWin = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const oldWin = globalThis.window;
+  const oldFetch = globalThis.fetch;
+  const urls = [];
+  try {
+    globalThis.window = globalThis;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.indexOf('translate.googleapis.com') >= 0 && u.indexOf('sl=auto') >= 0) return { ok: true, json: async () => [[['Untouchables 2011', 'Intouchables 2011']]] };
+      return { ok: false, status: 500, json: async () => ({}) };
+    };
+    assert.equal(Names.canTranslate(), true);
+    /* A name that looks English is not sent to a translator without force. */
+    assert.equal(await Names.englishName('Intouchables 2011.mkv'), 'Intouchables 2011.mkv');
+    assert.equal(urls.length, 0);
+    /* With force it asks the free web translator with auto-detect and keeps the extension. */
+    assert.equal(await Names.englishName('Intouchables 2011.mkv', null, { force: true }), 'Untouchables 2011.mkv');
+    assert.match(urls[0], /sl=auto/);
+    assert.equal(Names.lastEngine(), 'the free web translator (Google Translate)');
+    /* When Google does not answer, MyMemory gets the auto-detect pair. */
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.indexOf('api.mymemory.translated.net') >= 0) return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: 'The Intouchables 2011' } }) };
+      throw new Error('blocked');
+    };
+    assert.equal(await Names.englishName('Intouchables 2011 copy.mkv', null, { force: true }), 'The Intouchables 2011.mkv');
+    assert.ok(urls.some((u) => u.indexOf('langpair=Autodetect%7Cen') >= 0));
+    assert.equal(Names.lastEngine(), 'the free web translator (MyMemory)');
+  } finally {
+    if (hadWin) globalThis.window = oldWin; else delete globalThis.window;
+    if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
+  }
+});

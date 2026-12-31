@@ -1520,7 +1520,7 @@
     const Names = window.FileCraftNames;
     const canWords = !!(Names.canTranslate && Names.canTranslate());
     const token = (L.clean ? L.clean.token : 0) + 1;
-    L.clean = { token, libId: lib.id, libName: lib.name, mode: 'letters', canWords, files: [], folders: [], plan: [], busy: false, zipEntries: 0, zipCount: 0, notes: [] };
+    L.clean = { token, libId: lib.id, libName: lib.name, mode: 'letters', canWords, force: false, files: [], folders: [], plan: [], busy: false, zipEntries: 0, zipCount: 0, notes: [] };
     m.hidden = false;
     const title = $('fc-lib-clean-title'); if (title) title.textContent = 'Clean names in "' + lib.name + '"';
     const err = $('fc-lib-clean-err'); if (err) err.textContent = '';
@@ -1529,6 +1529,9 @@
     const letters = $('fc-lib-clean-letters'), words = $('fc-lib-clean-words'), wrap = $('fc-lib-clean-wordswrap'), note = $('fc-lib-clean-note');
     if (letters) letters.checked = true;
     if (words) { words.checked = false; words.disabled = !canWords; if (wrap) wrap.classList.toggle('fc-off', !canWords); }
+    const fwrap = $('fc-lib-clean-forcewrap'), forceEl = $('fc-lib-clean-force');
+    if (forceEl) { forceEl.checked = false; forceEl.disabled = !canWords; }
+    if (fwrap) fwrap.classList.toggle('fc-off', !canWords);
     if (note) note.textContent = canWords ? 'English engine: ' + Names.engineLabel() + '.' : 'English words are off: this browser has no built-in translator and no engine is set up. Press Language AI… at the top to pick one, or use English letters.';
     const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
     try {
@@ -1548,7 +1551,8 @@
     const token = c.token;
     const body = $('fc-lib-clean-body');
     const words = c.mode === 'words' && c.canWords;
-    if (body) body.innerHTML = '<p class="fc-lib-hint">' + (words ? 'Translating file names…' : 'Reading file names…') + '</p>';
+    const force = words && !!c.force;
+    if (body) body.innerHTML = '<p class="fc-lib-hint">' + (words ? (force ? 'Translating file names, also names that look English…' : 'Translating file names…') : 'Reading file names…') + '</p>';
     const btn = document.querySelector('[data-action="lib-clean-run"]'); if (btn) { btn.disabled = true; btn.textContent = 'Rename files'; }
     const byFolder = new Map();
     for (const f of c.files || []) {
@@ -1562,7 +1566,7 @@
       for (const f of list) {
         if (token !== c.token) return;
         let t = null;
-        if (words) { try { t = await Names.englishName(f.name); } catch (e) { t = null; } }
+        if (words) { try { t = await Names.englishName(f.name, null, { force: force }); } catch (e) { t = null; } }
         targets.push(t || Names.cleanName(f.name));
       }
       if (token !== c.token) return;
@@ -1603,7 +1607,7 @@
           if (token !== c.token) return;
           const dir = !!entries[i].dir || /\/$/.test(entries[i].name);
           let cn = '';
-          if (words) { try { cn = await Names.englishPath(entries[i].name); } catch (e) { cn = ''; } }
+          if (words) { try { cn = await Names.englishPath(entries[i].name, null, { force: force }); } catch (e) { cn = ''; } }
           if (!cn) cn = Names.cleanPath(entries[i].name);
           if (!cn) cn = 'file';
           if (dir && !/\/$/.test(cn)) cn += '/';
@@ -3995,6 +3999,7 @@
       });
     }
     document.querySelectorAll('input[name="fc-lib-clean-mode"]').forEach((r) => r.addEventListener('change', () => { if (L.clean && r.checked) { L.clean.mode = r.value === 'words' ? 'words' : 'letters'; L.clean.plan = []; planLibClean(); } }));
+    const libForceBox = $('fc-lib-clean-force'); if (libForceBox) libForceBox.addEventListener('change', () => { if (L.clean && L.clean.mode === 'words' && L.clean.canWords) { L.clean.force = !!libForceBox.checked; L.clean.plan = []; planLibClean(); } });
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;
       const shortcut = (e.altKey && (e.code === 'Space' || e.key === ' ')) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key || '').toLowerCase() === 'k');

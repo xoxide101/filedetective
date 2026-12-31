@@ -550,7 +550,7 @@
     if (typeof fetch !== 'function') return null;
     if (typeof status === 'function') status('Translating the name with the free web translator…');
     try {
-      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + encodeURIComponent(lang) + '&tl=en&dt=t&q=' + encodeURIComponent(src);
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + encodeURIComponent(lang || 'auto') + '&tl=en&dt=t&q=' + encodeURIComponent(src);
       const res = await withTimeout(Promise.resolve().then(() => fetch(url)), 12000, 'The free web translator did not answer.');
       if (res && res.ok) {
         const j = await res.json();
@@ -561,7 +561,7 @@
       }
     } catch (e) { /* try the next one */ }
     try {
-      const lp = (MY_MEMORY_CODES[lang] || lang) + '|en';
+      const lp = (lang ? (MY_MEMORY_CODES[lang] || lang) : 'Autodetect') + '|en';
       const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(src) + '&langpair=' + encodeURIComponent(lp);
       const res = await withTimeout(Promise.resolve().then(() => fetch(url)), 12000, 'The free web translator did not answer.');
       if (res && res.ok) {
@@ -572,13 +572,14 @@
     } catch (e) { /* none worked */ }
     return null;
   }
-  async function translateText(text, onStatus) {
+  async function translateText(text, onStatus, opts) {
     const src = String(text == null ? '' : text);
+    const force = !!(opts && opts.force);
     const nonLatin = scriptOf(src);
     const lang = nonLatin || latinLangOf(src);
-    if (!lang) return romanize(src);
+    if (!lang && !force) return romanize(src);
     const engine = engineId();
-    const cacheKey = engine + '\n' + lang + '\n' + src.toLowerCase();
+    const cacheKey = engine + '\n' + (lang || 'auto') + '\n' + src.toLowerCase();
     if (textCache.has(cacheKey)) {
       const hit = textCache.get(cacheKey);
       lastEngineUsed = (hit && hit.engine) || '';
@@ -590,14 +591,22 @@
     if (engine !== 'browser') {
       const AI = aiApi();
       if (!AI || !canTranslate()) {
-        if (!nonLatin) return romanize(src);
+        if (!nonLatin && !force) return romanize(src);
         throw new Error('The English engine is not set up. Open Language AI… and check it, or use English letters.');
       }
-      res = await AI.translate(src, { lang: lang, onStatus: status });
-      lastEngineUsed = engineLabel();
+      if (!lang && engine === 'transformers') {
+        /* Transformers.js needs a known source language: use the free web translator auto-detect. */
+        const w = await webTranslate(src, '', status);
+        if (!w) throw new Error('The free web translator did not answer. Check the internet connection and try again, or use English letters.');
+        res = w.text;
+        lastEngineUsed = 'the free web translator (' + w.engine + ')';
+      } else {
+        res = await AI.translate(src, { lang: lang, onStatus: status });
+        lastEngineUsed = engineLabel();
+      }
     } else {
       if (!canTranslate()) {
-        if (!nonLatin) return romanize(src);
+        if (!nonLatin && !force) return romanize(src);
         throw new Error('This browser has no built-in translator. Use English letters instead, or set up an engine in Language AI….');
       }
       let builtinErr = null;
@@ -606,8 +615,14 @@
         status('Translating the name…');
         return withTimeout(Promise.resolve().then(() => tr.translate(src)), TRANSLATE_TIMEOUT_MS, 'The translation took too long. Try again, or use English letters.');
       };
-      const avail = await builtInAvailability(lang);
-      if (avail === 'available') {
+      const avail = lang ? await builtInAvailability(lang) : 'none';
+      if (!lang) {
+        /* The name looks English or the language is not known: ask the free web translator with auto-detect. */
+        const w = await webTranslate(src, '', status);
+        if (!w) throw new Error('The free web translator did not answer. Check the internet connection and try again, or use English letters.');
+        res = w.text;
+        lastEngineUsed = 'the free web translator (' + w.engine + ')';
+      } else if (avail === 'available') {
         /* The model is on this device: use the built-in translator, with the free web translator as backup. */
         try {
           res = await runBuiltIn();
@@ -647,17 +662,18 @@
     textCache.set(cacheKey, { out: out, engine: lastEngineUsed });
     return out;
   }
-  async function englishName(name, onStatus) {
+  async function englishName(name, onStatus, opts) {
     const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
     const sp = splitExtOf(s);
-    if (!langOf(sp.stem)) return cleanName(s);
-    const tr = await translateText(sp.stem, onStatus);
+    const force = !!(opts && opts.force);
+    if (!langOf(sp.stem) && !force) return cleanName(s);
+    const tr = await translateText(sp.stem, onStatus, { force: force });
     return cleanName(s, { stem: tr });
   }
-  async function englishPath(path, onStatus) {
+  async function englishPath(path, onStatus, opts) {
     const parts = String(path == null ? '' : path).split('/').filter(Boolean);
     const out = [];
-    for (const p of parts) out.push(await englishName(p, onStatus));
+    for (const p of parts) out.push(await englishName(p, onStatus, opts));
     return out.join('/');
   }
 

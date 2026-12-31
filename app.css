@@ -692,6 +692,13 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-clean-table td:first-child { color: var(--ink-2); }
 .fc-clean-table td:last-child { color: var(--ok); font-weight: 600; }
 .fc-clean-arrow { width: 22px; text-align: center; color: var(--dim) !important; }
+.fc-clean-table th.fc-clean-pick, .fc-clean-table td.fc-clean-pick { width: 26px; text-align: center; padding-left: 0; padding-right: 0; }
+.fc-clean-table td.fc-clean-pick { overflow-wrap: normal; color: inherit !important; }
+.fc-clean-pick input { width: auto; accent-color: var(--amber-2); cursor: pointer; margin: 2px 0 0; padding: 0; }
+.fc-clean-pick input:disabled { cursor: default; opacity: .45; }
+.fc-clean-table tr.fc-clean-row td:nth-child(2) { color: var(--ink-2); }
+.fc-clean-table tr.fc-off td { color: var(--dim) !important; }
+.fc-clean-table tr.fc-off td:last-child, .fc-clean-table tr.fc-same td:last-child { color: var(--dim) !important; font-weight: 400 !important; }
 .fc-clean-table .fc-clean-sub td { color: var(--ink-2) !important; font-weight: 400 !important; font-size: 11.5px; border-top: 0; padding: 1px 6px; overflow-wrap: anywhere; }
 .fc-dialog-body h4 { margin: 10px 0 2px; font: 700 12px/1.3 var(--sans); color: var(--ink); }
 .fc-lib-row .fc-chip.sm { flex: none; margin-top: 1px; }
