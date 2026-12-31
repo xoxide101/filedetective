@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 43;
+  const BUILD = 44;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -36,6 +36,7 @@
   const state = {
     entries: [],
     active: null,
+    home: false,
     tab: 'overview',
     seq: 0,
     renderToken: 0,
@@ -93,6 +94,7 @@
   async function addFiles(fileList) {
     const items = Array.from(fileList || []).map((f) => (f && f.file ? f : { file: f, name: f.name || 'untitled' }));
     if (!items.length) return;
+    state.home = false;
     let firstId = null;
     for (const it of items) {
       const entry = await analyzeFile(it.file, it.name);
@@ -377,6 +379,7 @@
       persistEntry(entry);
       if (firstId === null) firstId = entry.id;
     }
+    state.home = false;
     state.active = firstId;
     const first = activeEntry();
     if (first && first.type === 'folder') state.expanded.add(keyFolder(first.id, ''));
@@ -398,6 +401,7 @@
   async function openFolderFile(folderEntry, node, fileRec) {
     if (!folderEntry || !node || !fileRec) return;
     if (!fileRec.file) { toast(fileRec.error || 'Could not read this file.'); return; }
+    state.home = false;
     const existing = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
     if (existing) { state.active = existing.id; state.tab = defaultTabFor(existing); render(); return; }
     toast('Opening ' + fileRec.name + '…');
@@ -3136,11 +3140,28 @@
     const tm = $('fc-lib-textmodal');
     if (tm) tm.hidden = true;
   }
+  function goHome() {
+    hideTreeCtx();
+    closeDialog();
+    leaveLibrary();
+    state.home = true;
+    state.ctx = null;
+    render();
+    try { window.scrollTo({ top: 0 }); } catch (e) { /* ignore */ }
+  }
   function render() {
     const has = state.entries.length > 0;
+    const home = Boolean(state.home);
     const libOpen = document.body.classList.contains('lib-mode');
-    $('fc-empty').hidden = has || libOpen;
-    $('fc-app').hidden = !has || libOpen;
+    $('fc-empty').hidden = !home && (has || libOpen);
+    $('fc-app').hidden = home || !has || libOpen;
+    const back = $('fc-empty-back');
+    if (back) {
+      const n = state.entries.filter((e) => !e.hidden).length;
+      back.hidden = !(home && has);
+      if (home && has) back.textContent = 'Case files (' + n + ')';
+    }
+    if (home) return;
     renderSidebar();
     if (!has) { state.active = null; return; }
     if (!activeEntry()) state.active = state.entries[0].id;
@@ -3396,6 +3417,8 @@
     const a = btn.dataset.action;
     const entry = activeEntry();
     if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
+    if (a === 'home') { goHome(); return; }
+    if (a === 'workspace') { state.home = false; render(); return; }
     if (a === 'names') { openCleanNamesDialog(); return; }
     if (a === 'types') { openTypes(); return; }
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
@@ -3417,6 +3440,7 @@
     if (a === 'sample') { leaveLibrary(); addSamples(); return; }
     if (a === 'clear') { clearAll(); return; }
     if (a === 'select') {
+      state.home = false;
       treeClickSelect(btn, ev);
       state.active = Number(btn.dataset.id);
       const sel = activeEntry();
@@ -3442,6 +3466,7 @@
       if (a === 'folder-open') treeClickSelect(btn, ev);
       const folderEntry = state.entries.find((e) => e.id === Number(btn.dataset.id) && e.type === 'folder');
       if (!folderEntry) return;
+      state.home = false;
       folderEntry.openPath = btn.dataset.path || '';
       state.active = folderEntry.id;
       expandTreePath(folderEntry, folderEntry.openPath);
