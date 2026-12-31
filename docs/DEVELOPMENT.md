@@ -849,6 +849,17 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 72 makes the Case files panel resizable and the Case files tree rows much tighter.
+- **Resize the Case files panel.** A slim handle sits between the Case files panel and the file report. Drag it to
+  set the panel width (200 to 900 px; the limit leaves room for the report). Double-click the handle to reset it to
+  290 px, or focus it and press the Left/Right arrow keys (Shift for 40 px steps, Home to reset). The width is saved
+  in this browser (`fc-side-w-v1`) and returns after a reload. On windows 920 px wide and narrower the panel stays
+  full width and the handle is hidden. (`initSideResize`, `applySideWidth` in `js/app.js`; `--side-w` on `.fc-app`.)
+- **Tighter tree rows.** Case files rows use smaller padding and gap, no space between rows, smaller text and
+  metadata, a smaller type chip, twisty and check box, so more items fit on screen at once.
+- Build 71 Clean names for folders stays the same. 682 extensions are listed and 610 are supported.
+  Tests: 103 pass.
+
 Build 71 lets Clean names rename folders too, in Case files and in linked File library folders on disk.
 - **Folders inside case folders (Case files).** Clean names now lists the subfolders of each ticked folder that
   change in a new section `Folders inside — Case files and new ZIP (N)`, and **Rename in Case files** renames

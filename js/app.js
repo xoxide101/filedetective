@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 71;
+  const BUILD = 72;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -59,6 +59,68 @@
   }
   const ENC_NAMES = { 'utf-8': 'UTF-8', 'windows-1252': 'Windows-1252', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', iso88591: 'ISO-8859-1' };
   const encName = (e) => ENC_NAMES[e] || e;
+
+  /* ---------- Case files panel width (drag the handle beside it, double-click resets) ---------- */
+  const SIDE_W_KEY = 'fc-side-w-v1';
+  const SIDE_W_DEFAULT = 290, SIDE_W_MIN = 200, SIDE_W_MAX = 900;
+  function sideWidthMax() { const vw = window.innerWidth || 1280; return Math.max(SIDE_W_MIN, Math.min(SIDE_W_MAX, Math.round(vw - 340))); }
+  function sideWidthClamp(w) { const n = Math.round(Number(w) || 0) || SIDE_W_DEFAULT; return Math.max(SIDE_W_MIN, Math.min(sideWidthMax(), n)); }
+  function applySideWidth(w, save) {
+    const app = $('fc-app'); if (!app) return 0;
+    const px = sideWidthClamp(w);
+    app.style.setProperty('--side-w', px + 'px');
+    const h = $('fc-side-resizer');
+    if (h) {
+      h.setAttribute('aria-valuenow', String(px)); h.setAttribute('aria-valuemin', String(SIDE_W_MIN)); h.setAttribute('aria-valuemax', String(sideWidthMax()));
+      h.title = 'Drag to resize the Case files panel (' + px + ' px). Double-click to reset. Arrow keys also resize.';
+    }
+    if (save) { try { localStorage.setItem(SIDE_W_KEY, String(px)); } catch (e) { /* ignore */ } }
+    return px;
+  }
+  function initSideResize() {
+    const app = $('fc-app'), handle = $('fc-side-resizer');
+    if (!app || !handle) return;
+    let saved = 0;
+    try { saved = Number(localStorage.getItem(SIDE_W_KEY)) || 0; } catch (e) { saved = 0; }
+    applySideWidth(saved || SIDE_W_DEFAULT, false);
+    let drag = null;
+    const onMove = (e) => {
+      if (!drag) return;
+      const left = app.getBoundingClientRect().left;
+      const pad = parseFloat(getComputedStyle(app).paddingLeft) || 0;
+      applySideWidth(e.clientX - left - pad, false);
+    };
+    const onUp = () => {
+      if (!drag) return;
+      drag = null; handle.classList.remove('on'); document.body.classList.remove('fc-resizing');
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+      const cur = parseFloat(app.style.getPropertyValue('--side-w')) || SIDE_W_DEFAULT;
+      applySideWidth(cur, true);
+    };
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      drag = e.pointerId;
+      try { handle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      handle.classList.add('on'); document.body.classList.add('fc-resizing');
+      window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
+      e.preventDefault();
+    });
+    handle.addEventListener('dblclick', () => { applySideWidth(SIDE_W_DEFAULT, true); });
+    handle.addEventListener('keydown', (e) => {
+      const cur = parseFloat(app.style.getPropertyValue('--side-w')) || SIDE_W_DEFAULT;
+      let next = null;
+      if (e.key === 'ArrowLeft') next = cur - (e.shiftKey ? 40 : 12);
+      else if (e.key === 'ArrowRight') next = cur + (e.shiftKey ? 40 : 12);
+      else if (e.key === 'Home') next = SIDE_W_DEFAULT;
+      if (next === null) return;
+      e.preventDefault();
+      applySideWidth(next, true);
+    });
+    window.addEventListener('resize', () => {
+      const cur = parseFloat(app.style.getPropertyValue('--side-w')) || SIDE_W_DEFAULT;
+      applySideWidth(cur, false);
+    });
+  }
 
   /* ---------- state ---------- */
   const state = {
@@ -4584,6 +4646,7 @@
         toast('Opened ' + (f.name || 'file') + ' in FileCraft');
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
     });
+    initSideResize();
     render();
     refreshDbBar();
     restoreCaseStore();

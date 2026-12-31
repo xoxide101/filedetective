@@ -129,13 +129,22 @@ body.lib-mode .fc-libbar { display: none; }
 
 /* ---------- app layout ---------- */
 .fc-app {
+  --side-w: 290px;
   max-width: 1320px; margin: 0 auto; padding: 18px 18px 60px;
-  display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 18px; align-items: start;
+  display: grid; grid-template-columns: var(--side-w) 10px minmax(0, 1fr); column-gap: 0; row-gap: 18px; align-items: start;
 }
 .fc-side {
   background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow);
-  padding: 12px; position: sticky; top: 12px; max-height: calc(100vh - 24px); display: flex; flex-direction: column;
+  padding: 12px; position: sticky; top: 12px; max-height: calc(100vh - 24px); display: flex; flex-direction: column; min-width: 0;
 }
+.fc-side-resizer {
+  position: sticky; top: 12px; align-self: start; height: calc(100vh - 100px); min-height: 220px;
+  display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; border-radius: 6px;
+}
+.fc-side-resizer::before { content: ''; width: 4px; height: 42px; border-radius: 99px; background: var(--line); transition: background .15s, height .15s; }
+.fc-side-resizer:hover::before, .fc-side-resizer.on::before, .fc-side-resizer:focus-visible::before { background: var(--amber); height: 64px; }
+.fc-side-resizer:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-select: none !important; }
 .fc-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 2px 4px; }
 .fc-side-title { font: 700 15px/1.2 var(--serif); }
 .fc-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 0; }
@@ -188,13 +197,17 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-twisty { flex: none; width: 18px; border: 0; background: transparent; cursor: pointer; color: var(--dim); font-size: 12px; line-height: 1; padding: 0; align-self: center; text-align: center; }
 .fc-twisty:hover { color: var(--amber-2); }
 .fc-twisty-gap { display: inline-block; cursor: default; pointer-events: none; }
-.fc-tree-row { margin-left: calc(var(--d, 0) * 12px); align-items: center; }
-.fc-tree-row .fc-item-main { padding: 5px 4px 5px 3px; gap: 6px; }
-.fc-tree-row .fc-item-name { font-size: 12.5px; }
-.fc-tree-row .fc-item-meta { font-size: 10.5px; }
-.fc-tree-row .fc-chip.sm { min-width: 30px; height: 22px; font-size: 9px; }
-.fc-tree-row .fc-item-x { padding: 0 5px; font-size: 16px; }
-.fc-tree-note { margin: 3px 0 4px calc(var(--d, 0) * 12px + 20px); padding: 3px 6px; font-size: 11.5px; color: var(--dim); }
+.fc-tree-row { margin-left: calc(var(--d, 0) * 10px); align-items: center; gap: 1px; }
+.fc-tree-row + .fc-tree-row { margin-top: 0; }
+.fc-tree-row .fc-item-main { padding: 1px 4px 1px 3px; gap: 5px; align-items: center; }
+.fc-tree-row .fc-item-text { gap: 0; }
+.fc-tree-row .fc-item-name { font-size: 12px; line-height: 1.15; }
+.fc-tree-row .fc-item-meta { font-size: 10px; line-height: 1.15; }
+.fc-tree-row .fc-chip.sm { min-width: 26px; height: 18px; font-size: 8px; padding: 0 4px; }
+.fc-tree-row .fc-item-x { padding: 0 4px; font-size: 15px; }
+.fc-tree-row .fc-twisty { width: 16px; font-size: 11px; }
+.fc-tree-row .fc-selbox { width: 14px; height: 14px; margin: 0 0 0 2px; }
+.fc-tree-note { margin: 1px 0 2px calc(var(--d, 0) * 10px + 16px); padding: 2px 6px; font-size: 11px; color: var(--dim); }
 .fc-tree-note.bad { color: var(--bad); }
 
 .fc-main { min-width: 0; }
@@ -423,6 +436,7 @@ body.lib-mode .fc-libbar { display: none; }
   .fc-app { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 50px; }
   .fc-main { scroll-margin-top: 154px; }
   .fc-side { position: static; max-height: none; }
+  .fc-side-resizer { display: none; }
   .fc-list { max-height: 190px; }
   .fc-about { grid-template-columns: 1fr; }
   .fc-homedb-row label { flex: 1 1 100%; }
