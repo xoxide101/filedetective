@@ -3278,7 +3278,7 @@
       if (!L.open) return;
       const tag = (e.target && e.target.tagName) || '';
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
-      const libOpen = document.body.classList.contains('lib-mode');
+      const libOpen = Boolean(L.open && $('fc-library') && !$('fc-library').hidden);
       if (e.key === 'Escape') {
         const ctxEl = $('fc-lib-ctx');
         if (ctxEl && !ctxEl.hidden) { hideCtx(); return; }
