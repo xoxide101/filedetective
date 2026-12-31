@@ -302,7 +302,7 @@
     if (dot > 0 && dot < s.length - 1 && /^[A-Za-z0-9]{1,12}$/.test(s.slice(dot + 1))) return { stem: s.slice(0, dot), ext: '.' + s.slice(dot + 1) };
     return { stem: s, ext: '' };
   }
-  function cleanName(name, opts) {
+  function cleanNameInfo(name, opts) {
     opts = opts || {};
     const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
     const sp = splitExtOf(s);
@@ -314,7 +314,9 @@
     if (RESERVED.test(stem)) stem = '_' + stem;
     const max = opts.maxLen || MAX_LEN;
     const room = Math.max(8, max - ext.length);
+    let shortened = false;
     if (stem.length > room) {
+      shortened = true;
       /* Stop at a word boundary when one is in the second half of the room, so no word is cut in two. */
       let cut = stem.slice(0, room);
       const soft = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('-'));
@@ -323,14 +325,22 @@
       if (!stem || /^\.+$/.test(stem)) stem = 'file';
       if (RESERVED.test(stem)) stem = '_' + stem;
     }
-    return stem + ext;
+    return { name: stem + ext, shortened: shortened };
   }
-  function cleanPath(path, opts) {
+  function cleanName(name, opts) { return cleanNameInfo(name, opts).name; }
+  function cleanPathInfo(path, opts) {
     const parts = String(path == null ? '' : path).split('/');
     const out = [];
-    for (const p of parts) if (p !== '') out.push(cleanName(p, opts));
-    return out.join('/');
+    let shortened = false;
+    for (const p of parts) {
+      if (p === '') continue;
+      const r = cleanNameInfo(p, opts);
+      if (r.shortened) shortened = true;
+      out.push(r.name);
+    }
+    return { path: out.join('/'), shortened: shortened };
   }
+  function cleanPath(path, opts) { return cleanPathInfo(path, opts).path; }
   function needsClean(name) {
     const s = String(name == null ? '' : name);
     return cleanName(s) !== s;
@@ -358,12 +368,13 @@
       const oldName = String(raw == null ? '' : raw);
       const dir = /\/$/.test(oldName);
       const body = dir ? oldName.replace(/\/+$/, '') : oldName;
-      let cleaned = cleanPath(body, opts);
+      const info = cleanPathInfo(body, opts);
+      let cleaned = info.path;
       if (!cleaned) cleaned = 'file';
       let newName = dir ? cleaned + '/' : cleaned;
       if (dir) newName = newName.replace(/\/+$/, '') + '/';
       newName = uniqueName(newName, used);
-      out.push({ oldName, newName, changed: newName !== oldName });
+      out.push({ oldName, newName, changed: newName !== oldName, shortened: info.shortened });
     }
     return out;
   }
@@ -668,25 +679,32 @@
     textCache.set(cacheKey, { out: out, engine: lastEngineUsed });
     return out;
   }
-  async function englishName(name, onStatus, opts) {
+  async function englishNameInfo(name, onStatus, opts) {
     const s = stripInvisible(String(name == null ? '' : name).normalize('NFKC')).trim();
     const sp = splitExtOf(s);
     const force = !!(opts && opts.force);
     const fresh = !!(opts && opts.fresh);
-    if (!langOf(sp.stem) && !force) return cleanName(s);
+    if (!langOf(sp.stem) && !force) return cleanNameInfo(s);
     const tr = await translateText(sp.stem, onStatus, { force: force, fresh: fresh });
-    return cleanName(s, { stem: tr });
+    return cleanNameInfo(s, { stem: tr });
   }
-  async function englishPath(path, onStatus, opts) {
+  async function englishName(name, onStatus, opts) { return (await englishNameInfo(name, onStatus, opts)).name; }
+  async function englishPathInfo(path, onStatus, opts) {
     const parts = String(path == null ? '' : path).split('/').filter(Boolean);
     const out = [];
-    for (const p of parts) out.push(await englishName(p, onStatus, opts));
-    return out.join('/');
+    let shortened = false;
+    for (const p of parts) {
+      const r = await englishNameInfo(p, onStatus, opts);
+      if (r.shortened) shortened = true;
+      out.push(r.name);
+    }
+    return { path: out.join('/'), shortened: shortened };
   }
+  async function englishPath(path, onStatus, opts) { return (await englishPathInfo(path, onStatus, opts)).path; }
 
   const api = {
-    MAX_LEN, romanize, cleanName, cleanPath, needsClean, isClean, planPaths, countChanges,
-    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishPath,
+    MAX_LEN, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, countChanges,
+    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishNameInfo, englishPath, englishPathInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftNames = api;

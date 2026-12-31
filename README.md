@@ -666,7 +666,8 @@ Build 41 adds **Clean names**: English letters, safe characters and names inside
   trailing dots and spaces go, fullwidth letters become plain letters, and
   Windows reserved names (`CON`, `NUL`, `COM1`…) get a `_` in front. Long
   names stop at 120 characters (extension kept), at the last space or hyphen when
-  one is near the limit so no word is cut in two; duplicate names get ` (2)`,
+  one is near the limit so no word is cut in two, and the row says
+  `shortened to fit the 120-character limit`; duplicate names get ` (2)`,
   ` (3)`.
 - **Rename in Case files** renames the rows in the list and their Temp
   records, so the new names come back after reload. Files and folders on disk
@@ -842,6 +843,22 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 68 makes Clean names remember your ticks and mode between runs, and marks shortened long names in the row.
+- **Clean names remembers your choices.** FileCraft keeps the mode (**English letters** or **English words**),
+  the ZIP tick, the library force tick and the tick of each name in this browser (`fc-clean-prefs-v1` in local
+  storage). The next **Clean names…** run opens in the same mode and with the same ticks: a name you unticked
+  stays unticked, and names you ticked stay ticked when they still change. A tick or untick is saved at once;
+  the tick-all box saves all names; a name that is new or has no saved tick uses the default (ticked when it
+  changes). The File library Clean names dialog for linked folders saves its own ticks the same way, and the
+  mode and force tick are shared between both dialogs. Saved ticks are capped at the last 400 names.
+- **Note shortened long names.** When the 120-character limit cuts a name, the row now ends with a dim note
+  `— shortened to fit the 120-character limit` in Case files (names in Case files, inside folders and inside
+  ZIP archives) and in the File library Clean names dialog (rows and ZIP entry rows). `Names.cleanNameInfo`,
+  `cleanPathInfo`, `englishNameInfo` and `englishPathInfo` report `shortened: true` when the limit cut the
+  name, and `planPaths` rows carry `shortened`.
+- Build 67 tick boxes in the File library Clean names dialog, per-row **Try again** and the word-safe limit stay
+  the same. 682 extensions are listed and 610 are supported. Tests: 100 pass.
 
 Build 67 adds tick boxes to the File library Clean names dialog, a per-row **Try again** for names that gave no English change, and a word-safe long-name limit.
 - **Tick boxes in the File library Clean names dialog.** In the File library (This browser, linked folder), the

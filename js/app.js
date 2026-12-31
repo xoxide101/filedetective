@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 67;
+  const BUILD = 68;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2566,46 +2566,67 @@
     for (const d of node.dirs || []) await collectCleanFolderFiles(d, rel ? rel + '/' + d.name : d.name, out);
     for (const f of node.files || []) out.push({ rel: rel ? rel + '/' + f.name : f.name, file: f.file || null, size: f.size || 0, error: f.error || '' });
   }
+  /* Clean names: remember the mode, the ZIP tick and the tick of each name between runs. */
+  const CLEAN_PREFS_KEY = 'fc-clean-prefs-v1';
+  function loadCleanPrefs() {
+    try { const raw = localStorage.getItem(CLEAN_PREFS_KEY); const o = raw ? JSON.parse(raw) : null; return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function trimTickMap(map) {
+    if (!map || typeof map !== 'object') return;
+    const ks = Object.keys(map);
+    if (ks.length > 400) for (const k of ks.slice(0, ks.length - 400)) delete map[k];
+  }
+  function saveCleanPrefs(patch) {
+    try {
+      const next = Object.assign({}, loadCleanPrefs(), patch || {});
+      trimTickMap(next.caseTicks); trimTickMap(next.libTicks);
+      localStorage.setItem(CLEAN_PREFS_KEY, JSON.stringify(next));
+    } catch (e) { /* browser memory off */ }
+  }
   async function buildCleanPlan(roots, opts) {
     opts = opts || {};
     const translate = !!opts.translate;
     const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : function () {};
+    const savedTicks = opts.ticks && typeof opts.ticks === 'object' ? opts.ticks : {};
     const plan = { roots: [], folderFiles: [], archives: [], translate: translate };
-    const cleaned = async (name) => (translate ? Names.englishName(name, onStatus) : Names.cleanName(name));
-    const rootCands = [];
-    for (const entry of roots) rootCands.push(await cleaned(entry.name));
+    const cleanedInfo = async (name) => (translate ? Names.englishNameInfo(name, onStatus) : Names.cleanNameInfo(name));
+    const rootCands = [], rootShort = [];
+    for (const entry of roots) { const info = await cleanedInfo(entry.name); rootCands.push(info.name); rootShort.push(!!info.shortened); }
     const rootPlan = Names.planPaths(rootCands);
     for (let i = 0; i < roots.length; i++) {
       const entry = roots[i];
-      plan.roots.push({ entry: entry, oldName: entry.name, newName: rootPlan[i].newName, changed: rootPlan[i].newName !== entry.name, checked: rootPlan[i].newName !== entry.name, tried: false, rowBusy: false, note: '', forced: undefined });
+      const changed = rootPlan[i].newName !== entry.name;
+      const saved = Object.prototype.hasOwnProperty.call(savedTicks, entry.name) ? !!savedTicks[entry.name] : null;
+      plan.roots.push({ entry: entry, oldName: entry.name, newName: rootPlan[i].newName, changed: changed, checked: saved !== null ? (saved && changed) : changed, tried: false, rowBusy: false, note: '', forced: undefined, shortened: !!(rootShort[i] || rootPlan[i].shortened) });
     }
     for (const entry of roots) {
       if (entry.type !== 'folder') continue;
       const filesOut = [];
       await collectCleanFolderFiles(entry.node, '', filesOut);
-      const cands = [];
-      for (const f of filesOut) cands.push(translate ? await Names.englishPath(f.rel, onStatus) : Names.cleanPath(f.rel));
+      const cands = [], shortFlags = [];
+      for (const f of filesOut) {
+        const info = translate ? await Names.englishPathInfo(f.rel, onStatus) : Names.cleanPathInfo(f.rel);
+        cands.push(info.path); shortFlags.push(!!info.shortened);
+      }
       const pp = Names.planPaths(cands);
       for (let i = 0; i < filesOut.length; i++) {
         const f = filesOut[i];
-        plan.folderFiles.push({ entry: entry, oldRel: f.rel, newRel: pp[i].newName, changed: pp[i].newName !== f.rel, file: f.file, size: f.size, error: f.error });
+        plan.folderFiles.push({ entry: entry, oldRel: f.rel, newRel: pp[i].newName, changed: pp[i].newName !== f.rel, shortened: !!(shortFlags[i] || pp[i].shortened), file: f.file, size: f.size, error: f.error });
       }
     }
     for (const entry of roots) {
       if (!isZipArchiveEntry(entry)) continue;
       const entries = entry.zip.entries;
-      const cands = [];
+      const cands = [], shortFlags = [];
       for (let i = 0; i < entries.length; i++) {
         const dir = !!entries[i].dir || /\/$/.test(entries[i].name);
-        let c;
-        if (translate) c = await Names.englishPath(entries[i].name, onStatus);
-        else c = Names.cleanPath(entries[i].name);
-        if (!c) c = 'file';
+        const info = translate ? await Names.englishPathInfo(entries[i].name, onStatus) : Names.cleanPathInfo(entries[i].name);
+        let c = info.path || 'file';
         if (dir && !/\/$/.test(c)) c += '/';
-        cands.push(c);
+        cands.push(c); shortFlags.push(!!info.shortened);
       }
       const pp = Names.planPaths(cands);
-      for (let i = 0; i < entries.length; i++) { pp[i].oldName = entries[i].name; pp[i].changed = pp[i].newName !== entries[i].name; }
+      for (let i = 0; i < entries.length; i++) { pp[i].oldName = entries[i].name; pp[i].changed = pp[i].newName !== entries[i].name; pp[i].shortened = !!(shortFlags[i] || pp[i].shortened); }
       const r = plan.roots.find((x) => x.entry === entry);
       plan.archives.push({ entry: entry, oldName: entry.name, newName: r ? r.newName : entry.name, entries: pp, entriesChanged: pp.filter((x) => x.changed).length, encrypted: entries.filter((e) => e.encrypted).length });
     }
@@ -2705,8 +2726,18 @@
     const roots = state.entries.filter((e) => !e.hidden);
     if (!roots.length) { toast('Open files or a folder first.'); return; }
     const canWords = Names.canTranslate();
+    const savedPrefs = loadCleanPrefs();
     const cfg = { title: 'Clean file names', sub: 'English letters and safe characters for downloads, folders and ZIP archives. Files stay on this device.', wide: true, html: '', msg: '', buttons: [] };
-    let mode = 'letters', zipToo = true, token = 0, busy = true, plan = null, statusText = '', errText = '', forcing = false;
+    let mode = savedPrefs.mode === 'words' && canWords ? 'words' : 'letters';
+    let zipToo = savedPrefs.zipToo !== undefined ? !!savedPrefs.zipToo : true;
+    let token = 0, busy = true, plan = null, statusText = '', errText = '', forcing = false;
+    const savedCaseTicks = () => { const m = loadCleanPrefs().caseTicks; return m && typeof m === 'object' ? m : {}; };
+    const rememberCaseTicks = () => {
+      if (!plan) return;
+      const m = Object.assign({}, savedCaseTicks());
+      for (const x of plan.roots) m[x.oldName] = !!x.checked;
+      saveCleanPrefs({ caseTicks: m, mode: mode, zipToo: zipToo });
+    };
     const tickedRoots = () => (plan ? plan.roots.filter((x) => x.checked) : []);
     const counts = () => {
       const sel = tickedRoots();
@@ -2726,13 +2757,14 @@
         '<label class="fc-clean-zip"><input type="checkbox" id="fc-clean-zip"' + (zipToo ? ' checked' : '') + dis + '> Also clean the names of files inside ZIP archives.</label>' +
       '</div>';
     };
-    const rowHTML = (oldName, newName) => '<tr><td>' + esc(oldName) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(newName) + '</td></tr>';
+    const cutNote = '<span class="fc-clean-cut"> — shortened to fit the ' + Names.MAX_LEN + '-character limit</span>';
+    const rowHTML = (oldName, newName, shortened) => '<tr><td>' + esc(oldName) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + esc(newName) + (shortened ? cutNote : '') + '</td></tr>';
     const rootRowHTML = (x, i) => {
       const canTick = !busy && (x.changed || mode === 'words');
       const tip = !x.changed && mode !== 'words' ? 'This name is already clean.' : (!x.changed ? 'Tick to try an English translation of this name too.' : 'Tick to rename this item.');
       const retry = (mode === 'words' && !x.changed && x.note && !x.rowBusy && !busy) ? ' <button class="fc-mini" type="button" data-clean-retry="' + i + '" title="Ask the translator again for this name, without the saved answer.">Try again</button>' : '';
       const cell = x.rowBusy ? '<span class="fc-dim">Translating…</span>'
-        : (x.changed ? esc(x.newName) : '<span class="fc-dim">' + (x.note ? esc(x.note) : 'no change') + '</span>' + retry);
+        : (x.changed ? esc(x.newName) + (x.shortened ? cutNote : '') : '<span class="fc-dim">' + (x.note ? esc(x.note) : 'no change') + '</span>' + retry);
       return '<tr class="fc-clean-row' + (x.checked ? '' : ' fc-off') + (x.changed ? '' : ' fc-same') + '">' +
         '<td class="fc-clean-pick"><input type="checkbox" data-clean-tick="' + i + '"' + (x.checked ? ' checked' : '') + (canTick ? '' : ' disabled') + ' title="' + esc(tip) + '" aria-label="Select ' + esc(x.oldName) + '"></td>' +
         '<td>' + esc(x.oldName) + '</td><td class="fc-clean-arrow" aria-hidden="true">→</td><td>' + cell + '</td></tr>';
@@ -2754,7 +2786,7 @@
         if (ff.length) {
           const rootOf = (entry) => { const r = plan.roots.find((q) => q.entry === entry); return r ? r.newName : entry.name; };
           out.push('<h4>Inside folders — new ZIP only (' + ff.length + ')</h4><table class="fc-clean-table"><thead><tr><th>Old name</th><th></th><th>New name</th></tr></thead><tbody>');
-          ff.slice(0, 60).forEach((x) => out.push(rowHTML(x.entry.name + '/' + x.oldRel, rootOf(x.entry) + '/' + x.newRel)));
+          ff.slice(0, 60).forEach((x) => out.push(rowHTML(x.entry.name + '/' + x.oldRel, rootOf(x.entry) + '/' + x.newRel, x.shortened)));
           out.push('</tbody></table>');
           if (ff.length > 60) out.push('<p class="fc-dim">… and ' + (ff.length - 60) + ' more in the new ZIP.</p>');
         }
@@ -2764,7 +2796,7 @@
           out.push('<h4>Inside ZIP: ' + esc(a.oldName) + ' (' + rows.length + ' of ' + a.entries.length + ')</h4>');
           if (a.encrypted) out.push('<p class="fc-clean-note">This archive has ' + a.encrypted + ' locked entr' + (a.encrypted === 1 ? 'y' : 'ies') + '. FileCraft cannot unpack them, so the original archive is saved under the new name, with its old names inside.</p>');
           out.push('<table class="fc-clean-table"><tbody>');
-          rows.slice(0, 40).forEach((e) => out.push(rowHTML(e.oldName, e.newName)));
+          rows.slice(0, 40).forEach((e) => out.push(rowHTML(e.oldName, e.newName, e.shortened)));
           out.push('</tbody></table>');
           if (rows.length > 40) out.push('<p class="fc-dim">… and ' + (rows.length - 40) + ' more in the new ZIP.</p>');
         }
@@ -2830,17 +2862,19 @@
         inp.addEventListener('change', () => {
           if (busy || !inp.checked || inp.value === mode) return;
           mode = inp.value;
+          saveCleanPrefs({ mode: mode, zipToo: zipToo });
           refresh();
         });
       });
       const zb = $('fc-clean-zip');
-      if (zb) zb.addEventListener('change', () => { if (busy) return; zipToo = !!zb.checked; draw(); });
+      if (zb) zb.addEventListener('change', () => { if (busy) return; zipToo = !!zb.checked; saveCleanPrefs({ zipToo: zipToo, mode: mode }); draw(); });
       body.querySelectorAll('input[data-clean-tick]').forEach((inp) => {
         inp.addEventListener('change', () => {
           if (busy || !plan) return;
           const x = plan.roots[Number(inp.dataset.cleanTick)];
           if (!x) return;
           x.checked = !!inp.checked;
+          rememberCaseTicks();
           if (x.checked && mode === 'words' && !x.changed && !x.tried) { queueForce([x]); return; }
           paintSelection();
         });
@@ -2863,6 +2897,7 @@
           x.checked = on;
           if (on && mode === 'words' && !x.changed && !x.tried) need.push(x);
         }
+        rememberCaseTicks();
         paintSelection();
         if (need.length) queueForce(need);
       });
@@ -2906,6 +2941,7 @@
         const r = plan.roots[i];
         r.newName = pp[i].newName;
         r.changed = r.newName !== r.oldName;
+        r.shortened = (r.forcedShort !== undefined ? !!r.forcedShort : !!r.forced || !!r.shortened) || !!pp[i].shortened;
       }
     };
     const forceRoot = async (x, fresh) => {
@@ -2917,8 +2953,8 @@
       if (tr && tr.lastElementChild) tr.lastElementChild.innerHTML = '<span class="fc-dim">Translating…</span>';
       setStatus('Translating "' + x.oldName + '" with auto-detect…');
       try {
-        const res = await Names.englishName(x.oldName, (t) => setStatus(t), { force: true, fresh: !!fresh });
-        x.forced = res;
+        const res = await Names.englishNameInfo(x.oldName, (t) => setStatus(t), { force: true, fresh: !!fresh });
+        x.forced = res.name; x.forcedShort = !!res.shortened;
       } catch (e) {
         x.note = 'Could not translate: ' + ((e && e.message) || String(e));
       }
@@ -2928,6 +2964,7 @@
       recalcRoots();
       if (x.changed) { x.checked = true; x.note = ''; }
       else { x.checked = false; if (!x.note) x.note = 'no English change'; }
+      rememberCaseTicks();
       draw();
     };
     const queueForce = async (list) => {
@@ -2976,6 +3013,7 @@
       try {
         const p = await buildCleanPlan(roots, {
           translate: mode === 'words',
+          ticks: savedCaseTicks(),
           onStatus: (t) => { if (my === token) { statusText = t; const el = $('fc-clean-status'); if (el) el.textContent = t; } },
         });
         if (my !== token || !state.dialog || state.dialog !== cfg) return;

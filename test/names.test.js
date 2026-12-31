@@ -204,3 +204,44 @@ test('fresh skips the translation cache and asks the translator again', async ()
     if (oldFetch === undefined) delete globalThis.fetch; else globalThis.fetch = oldFetch;
   }
 });
+
+test('cleanNameInfo and planPaths report a shortened long name', () => {
+  const long = 'alpha beta '.repeat(20) + 'end.txt';
+  const info = Names.cleanNameInfo(long);
+  assert.ok(info.name.length <= Names.MAX_LEN);
+  assert.equal(info.shortened, true);
+  assert.ok(info.name.endsWith('.txt'));
+  assert.deepEqual(Names.cleanNameInfo('report.pdf'), { name: 'report.pdf', shortened: false });
+  const plan = Names.planPaths(['short.txt', long]);
+  assert.equal(plan[0].shortened, false);
+  assert.equal(plan[1].shortened, true);
+  const p = Names.cleanPathInfo('dir/' + long);
+  assert.equal(p.shortened, true);
+  assert.equal(p.path.startsWith('dir/'), true);
+  assert.equal(Names.cleanPathInfo('dir/short.txt').shortened, false);
+});
+
+test('englishNameInfo notes when a long translation is shortened at a word boundary', async () => {
+  const had = Object.prototype.hasOwnProperty.call(globalThis, 'Translator');
+  const old = globalThis.Translator;
+  try {
+    const longEn = 'Report of the meeting about the annual budget and the plan for next year with many details and more words to pass the limit of the name length rule ' + 'extra words here '.repeat(6) + 'final';
+    globalThis.Translator = {
+      availability: async () => 'available',
+      create: async () => ({ translate: async () => longEn, destroy() {} }),
+    };
+    const info = await Names.englishNameInfo('Der Bericht 2024.pdf');
+    assert.equal(info.shortened, true);
+    assert.ok(info.name.length <= Names.MAX_LEN);
+    assert.ok(info.name.endsWith('.pdf'));
+    const stem = info.name.slice(0, -4);
+    const words = longEn.split(' ');
+    assert.equal(stem.split(' ').every((w) => words.indexOf(w) >= 0), true);
+    assert.ok(stem.length > 50);
+    const pathInfo = await Names.englishPathInfo('Der Ordner/Der Bericht 2024.pdf');
+    assert.equal(pathInfo.shortened, true);
+    assert.equal(typeof pathInfo.path, 'string');
+  } finally {
+    if (had) globalThis.Translator = old; else delete globalThis.Translator;
+  }
+});
