@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 45;
+  const BUILD = 46;
   const FOLDER_DEPTH_LIMIT = 20;
   const TREE_TYPES = [
     ['folder', 'Folders'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['sheet', 'Spreadsheets'], ['slides', 'Presentations'],
@@ -50,7 +50,7 @@
     urls: [],
     busy: false,
     treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
-    lib: null, dbAdding: null,
+    lib: null, dbAdding: null, dbs: [],
     sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '',
     dialog: null, tempWarned: false,
     types: { q: '', state: 'all', group: 'all' },
@@ -2668,6 +2668,16 @@
         txt.innerHTML = '<b>Active database: "' + esc(lib.name) + '"</b> · ' + (lib.browser ? 'this browser' : 'local server') + ' · ' + lib.sources + ' source' + (lib.sources === 1 ? '' : 's') + ' · ' + nfiles.toLocaleString('en-US') + ' file' + (nfiles === 1 ? '' : 's') + ' · ' + Hash.size(lib.bytes || 0) + ' · ' + esc(tempTxt);
       }
     }
+    const sel = $('fc-db-switch');
+    if (sel) {
+      const list = state.dbs || [];
+      const curSlug = lib.slug || '';
+      if (list.length) {
+        sel.innerHTML = list.map((d) => '<option value="' + esc(d.slug) + '">' + esc(d.name) + '</option>').join('');
+        if (curSlug && list.some((d) => d.slug === curSlug)) sel.value = curSlug;
+      }
+      sel.disabled = Boolean(state.dbAdding) || !list.length;
+    }
     const add = $('fc-db-add-folder');
     if (add) {
       add.disabled = Boolean(state.dbAdding) || !window.FileCraftCatalog || Boolean(lib.temp);
@@ -2682,14 +2692,34 @@
     if (!window.FileCraftCatalog || typeof window.FileCraftCatalog.dbSummary !== 'function') { renderDbBar(); return; }
     try {
       const prev = state.lib;
-      const sum = await window.FileCraftCatalog.dbSummary();
+      const [sum, dbs] = await Promise.all([
+        window.FileCraftCatalog.dbSummary(),
+        typeof window.FileCraftCatalog.listDatabases === 'function' ? window.FileCraftCatalog.listDatabases().catch(() => null) : Promise.resolve(null),
+      ]);
       if (state.dbAdding) return;
       state.lib = sum || null;
+      if (dbs && Array.isArray(dbs.databases) && dbs.databases.length) state.dbs = dbs.databases;
       renderDbBar();
       const changed = !prev || !sum || prev.name !== sum.name || prev.browser !== sum.browser || Boolean(prev.temp) !== Boolean(sum.temp);
       const a = activeEntry();
       if (changed && a && a.type === 'folder') renderMain();
     } catch (e) { renderDbBar(); }
+  }
+  async function switchDbFromBar(slug) {
+    if (!slug) return;
+    if (state.dbAdding) { toast('Wait for the current add or remove to finish.'); renderDbBar(); return; }
+    const cat = window.FileCraftCatalog;
+    if (!cat || typeof cat.switchDatabaseBySlug !== 'function') { toast('The File library is not available.'); renderDbBar(); return; }
+    try {
+      const db = await cat.switchDatabaseBySlug(slug);
+      await refreshDbBar();
+      renderSidebar();
+      const cur = activeEntry(); if (cur && cur.type === 'folder') renderMain();
+      toast('Using database "' + db.name + '".');
+    } catch (e) {
+      toast('Could not change database: ' + ((e && e.message) || e));
+      try { await refreshDbBar(); } catch (e2) { renderDbBar(); }
+    }
   }
   async function collectNodeEntries(node, prefix, out) {
     await loadFolderNode(node);
@@ -3550,6 +3580,8 @@
       if (files && files.length) addFiles(files);
       e.target.value = '';
     });
+    const dbSwitchSel = $('fc-db-switch');
+    if (dbSwitchSel) dbSwitchSel.addEventListener('change', () => switchDbFromBar(dbSwitchSel.value));
     const dbFolder = $('fc-db-folder');
     if (dbFolder) dbFolder.addEventListener('change', (e) => {
       const files = Array.from(e.target.files || []);

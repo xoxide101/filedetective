@@ -87,6 +87,8 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-libbar-text { min-width: 0; overflow-wrap: anywhere; }
 .fc-libbar-text b { color: var(--ink); }
 .fc-libbar-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fc-dbsel { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+.fc-dbsel select { max-width: 190px; font-size: 12px; padding: 4px 6px; }
 .fc-vflags .fc-dbadd { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; }
 
 /* ---------- empty state ---------- */

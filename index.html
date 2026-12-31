@@ -13,7 +13,7 @@
 <meta property="og:url" content="https://xoxide101.github.io/filedetective/">
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="./app.css?v=45">
+<link rel="stylesheet" href="./app.css?v=46">
 </head>
 <body>
 
@@ -39,13 +39,16 @@
     <button class="btn ghost" id="fc-names-btn" data-action="names" title="Make file names easy to read in English letters and safe on every system. Also cleans names inside ZIP archives. Files are not uploaded.">Clean names…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-types-btn" data-action="types">Extension list <span class="fc-types-count" id="fc-types-count">—</span></button>
-    <span class="fc-build" id="fc-build">Build 45</span>
+    <span class="fc-build" id="fc-build">Build 46</span>
   </div>
 </header>
 
 <div class="fc-libbar" id="fc-libbar" hidden>
   <div class="fc-libbar-text" id="fc-libbar-text"></div>
   <div class="fc-libbar-acts">
+    <label class="fc-dbsel" for="fc-db-switch">Database
+      <select id="fc-db-switch" aria-label="Active database" title="Pick the database to use. The same list is in Databases…"></select>
+    </label>
     <button class="btn sm" type="button" id="fc-db-menu" data-action="db-menu" title="Show the active database, switch databases, or make a new one. Right-click the case files tree for the same menu.">Databases…</button>
     <button class="btn sm primary" type="button" id="fc-db-add-folder" data-action="db-add-folder" title="Save every file in a folder into the active database. The folder stays where it is.">Add folder to database…</button>
     <button class="btn sm" type="button" data-action="library">Open library</button>
@@ -384,16 +387,16 @@
 <script src="./js/vendor/pdf.min.js?v=1"></script>
 <!-- The PDF reader starts its worker: js/vendor/pdf.worker.min.js?v=1 -->
 <script src="./js/vendor/craftworks-import.js?v=2"></script>
-<script src="./js/types.js?v=45"></script>
-<script src="./js/identify.js?v=45"></script>
-<script src="./js/hash.js?v=45"></script>
-<script src="./js/zip-legacy.js?v=45"></script>
-<script src="./js/zip.js?v=45"></script>
-<script src="./js/names-han.js?v=45"></script>
-<script src="./js/names.js?v=45"></script>
-<script src="./js/tables.js?v=45"></script>
-<script src="./js/app.js?v=45"></script>
-<script src="./js/catalog-browser.js?v=45"></script>
-<script src="./js/catalog.js?v=45"></script>
+<script src="./js/types.js?v=46"></script>
+<script src="./js/identify.js?v=46"></script>
+<script src="./js/hash.js?v=46"></script>
+<script src="./js/zip-legacy.js?v=46"></script>
+<script src="./js/zip.js?v=46"></script>
+<script src="./js/names-han.js?v=46"></script>
+<script src="./js/names.js?v=46"></script>
+<script src="./js/tables.js?v=46"></script>
+<script src="./js/app.js?v=46"></script>
+<script src="./js/catalog-browser.js?v=46"></script>
+<script src="./js/catalog.js?v=46"></script>
 </body>
 </html>
