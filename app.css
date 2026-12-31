@@ -1029,3 +1029,14 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-album-en-edit input:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
 .fc-album-en-hint { font-size: 11.5px; margin-top: 2px; }
 .fc-album-res { margin-top: 6px; }
+/* ---------- album rename preview ---------- */
+.fc-rename-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
+.fc-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; line-height: 1.4; cursor: pointer; }
+.fc-rename-row input { flex: 0 0 auto; margin: 0; width: 15px; height: 15px; accent-color: #b45309; }
+.fc-rename-old { color: var(--ink-2); overflow-wrap: anywhere; }
+.fc-rename-arrow { color: var(--dim); }
+.fc-rename-new { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.fc-rename-confirm, .fc-rename-done, .fc-rename-err { margin: 6px 0 2px; padding-left: 18px; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.fc-rename-done li { color: var(--ok); }
+.fc-rename-err li { color: var(--bad); }
+.fc-rename-confirm li { color: var(--ink-2); }

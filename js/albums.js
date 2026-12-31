@@ -633,9 +633,117 @@
     return { source: '', query: '', candidates: [], note: msg };
   }
 
+  /* ---------- rename preview and renaming on disk (File System Access handles) ---------- */
+  function safeDiskName(name) {
+    let s = collapse(String(name == null ? '' : name).normalize ? String(name).normalize('NFKC') : String(name == null ? '' : name));
+    s = s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[. ]+/, '').replace(/[. ]+$/g, '').trim();
+    if (!s || s === '.' || s === '..') return '';
+    const ext = (s.match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
+    const room = 180 - ext.length;
+    if (s.length - ext.length > room) {
+      let stem = s.slice(0, s.length - ext.length).slice(0, room);
+      const soft = Math.max(stem.lastIndexOf(' '), stem.lastIndexOf('-'));
+      if (soft >= Math.floor(room * 0.6)) stem = stem.slice(0, soft);
+      s = stem.replace(/[. ]+$/g, '') + ext;
+    }
+    return s;
+  }
+  /* New name for an Album names dialog row: folder = album name format, file = track name format + its extension.
+     Returns '' when there is nothing to put in the name. */
+  function renameNameFor(item) {
+    const it = item || {}, g = it.guess || {}, en = it.en || null;
+    const artist = g.albumArtist || g.artist;
+    const artistEn = en && (en.albumArtist || en.artist);
+    if (it.kind === 'folder') {
+      const nm = formatAlbumName({ label: g.label, album: g.album || it.name, albumEn: en && en.album, artist: artist, artistEn: artistEn, catno: g.catno, year: g.year });
+      return safeDiskName(nm);
+    }
+    const ext = (String(it.name || '').match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
+    const base = formatTrackName({ track: g.track, album: g.album, albumEn: en && en.album, albumArtist: artist, artistEn: artistEn, catno: g.catno, year: g.year, title: g.title, titleEn: en && en.title, version: g.version });
+    if (!base) return safeDiskName(String(it.name || ''));
+    return safeDiskName(/\.[A-Za-z0-9]{1,8}$/.test(base) ? base : base + ext);
+  }
+  async function entryMissing(dir, name) {
+    for (const k of ['getFileHandle', 'getDirectoryHandle']) {
+      if (typeof dir[k] !== 'function') continue;
+      let ex = false;
+      try { await dir[k](name); ex = true; } catch (e) { ex = false; }
+      if (ex) return false;
+    }
+    return true;
+  }
+  async function renameOneEntry(dir, oldName, newName, kind) {
+    if (!(await entryMissing(dir, newName))) throw new Error('a ' + (kind === 'folder' ? 'folder' : 'file') + ' named "' + newName + '" already exists there.');
+    if (kind === 'folder') {
+      const dh = await dir.getDirectoryHandle(oldName);
+      let moved = false;
+      if (typeof dh.move === 'function') { try { await dh.move(newName); moved = true; } catch (e) { moved = false; } }
+      if (!moved) {
+        const nd = await dir.getDirectoryHandle(newName, { create: true });
+        const copyTree = async (src, dst) => {
+          if (typeof src.entries !== 'function') throw new Error('this browser cannot copy a folder.');
+          for await (const pair of src.entries()) {
+            const n = Array.isArray(pair) ? pair[0] : pair.name, h = Array.isArray(pair) ? pair[1] : pair;
+            if (!h) continue;
+            if (h.kind === 'directory') await copyTree(h, await dst.getDirectoryHandle(n, { create: true }));
+            else {
+              const f = await h.getFile();
+              const nh = await dst.getFileHandle(n, { create: true });
+              const w = await nh.createWritable();
+              try { await w.write(f); await w.close(); } catch (e) { try { await w.abort(); } catch (e2) { /* ignore */ } throw e; }
+            }
+          }
+        };
+        try { await copyTree(dh, nd); } catch (e) { try { await dir.removeEntry(newName, { recursive: true }); } catch (e2) { /* ignore */ } throw e; }
+        await dir.removeEntry(oldName, { recursive: true });
+      }
+      return;
+    }
+    const fh = await dir.getFileHandle(oldName);
+    let moved = false;
+    if (typeof fh.move === 'function') { try { await fh.move(newName); moved = true; } catch (e) { moved = false; } }
+    if (!moved) {
+      const file = await fh.getFile();
+      const out = await dir.getFileHandle(newName, { create: true });
+      const w = await out.createWritable();
+      try { await w.write(file); await w.close(); } catch (e) { try { await out.remove(); } catch (e2) { /* ignore */ } throw e; }
+      await dir.removeEntry(oldName);
+    }
+  }
+  /* Rename the ticked entries inside one folder handle. Uses move() when the browser has it, else copy then remove the old name.
+     When a new name is already used (for example two names are swapped) the entries go to a temporary name first. */
+  async function renameEntriesInDir(dir, rows) {
+    const done = [], errors = [];
+    const list = (Array.isArray(rows) ? rows : []).map((r) => ({
+      oldName: String((r && r.oldName) || ''), newName: String((r && r.newName) || ''), kind: r && r.kind === 'folder' ? 'folder' : 'file',
+    })).filter((r) => r.oldName && r.newName && r.oldName !== r.newName);
+    if (!dir || !list.length) return { done: done, errors: errors };
+    const existing = new Set();
+    try { if (typeof dir.values === 'function') { for await (const h of dir.values()) { if (h && h.name) existing.add(String(h.name).toLowerCase()); } } } catch (e) { /* ignore */ }
+    const tempRows = list.filter((r) => existing.has(r.newName.toLowerCase()) && r.newName.toLowerCase() !== r.oldName.toLowerCase());
+    const direct = list.filter((r) => tempRows.indexOf(r) < 0);
+    const stamp = Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e4).toString(36);
+    const moving = [];
+    for (let i = 0; i < tempRows.length; i++) {
+      const r = tempRows[i], tmp = '.fc-rename-' + stamp + '-' + i;
+      try { await renameOneEntry(dir, r.oldName, tmp, r.kind); moving.push({ row: r, tmp: tmp }); }
+      catch (e) { errors.push(r.oldName + ': ' + ((e && e.message) || String(e))); }
+    }
+    for (const m of moving) {
+      try { await renameOneEntry(dir, m.tmp, m.row.newName, m.row.kind); done.push({ oldName: m.row.oldName, newName: m.row.newName, kind: m.row.kind }); }
+      catch (e) { errors.push(m.row.oldName + ': ' + ((e && e.message) || String(e))); try { await renameOneEntry(dir, m.tmp, m.row.oldName, m.row.kind); } catch (e2) { /* keep the temporary name */ } }
+    }
+    for (const r of direct) {
+      try { await renameOneEntry(dir, r.oldName, r.newName, r.kind); done.push({ oldName: r.oldName, newName: r.newName, kind: r.kind }); }
+      catch (e) { errors.push(r.oldName + ': ' + ((e && e.message) || String(e))); }
+    }
+    return { done: done, errors: errors };
+  }
+
   const api = {
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
+    safeDiskName, renameNameFor, renameEntriesInDir,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftAlbums = api;

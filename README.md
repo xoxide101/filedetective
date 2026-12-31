@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 58** · 95 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 78** · 118 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -848,6 +848,33 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 78 shares English words across names, copies all combined names, and previews folder renames with a choice picker and a confirmation.
+- **Share English words.** Type an English word in an **Edit English** field (Album, Artist or Title) in the **Album names…**
+  dialog or the Album check card (Overview). The word is saved for the original text (for example `大遅刻` → `Great lateness`,
+  `好弼` → `Kohitsuji`, `衝動買い` → `Impulse buy`; `localStorage` key `fc.albumEn.words.v1`), and every folder and file row
+  with that same original text uses it at once: the Album name and Track name in brackets, the English meaning line and the
+  lookup text change in all of them, also in other folders and after a page reload. Clear the field to remove the shared word;
+  old per-name edits (`fc.albumEn.v1`) stay as a fallback when no shared word exists for that text.
+- **Copy all names.** The top bar of the Album names dialog has **Copy all names**. It copies the combined name of every row
+  in the dialog, one name on each line: the Album name for folders, the Track name for audio files (the Album name when a file
+  has no track name). A toast gives the count.
+- **Rename preview with a choice picker and a confirmation.** **Rename preview…** in the Album names dialog opens a tick list
+  of the folder and file names that would change (`old name → new name`; folders use the Album name format, files use the
+  Track name format with their extension, with `/ : * ? " < > |` replaced by `-`). **All** and **None** change all ticks, a
+  count shows how many are selected, and **Next: confirm (N)** asks `Change N names on disk in "<folder>"?` with the list of
+  names, **Back** (the ticks stay) and **Yes, rename N items**. Only then FileCraft renames the folders and files on disk and
+  shows the **Rename result** (renamed rows with ✓, errors with ✗). A name already in use is an error and stays unchanged;
+  names that are swapped or collide go through temporary names first. FileCraft then reads the folder again and the Album
+  names dialog reopens with the new names.
+- **Browsers and folders for renaming.** Renaming on disk needs the File System Access API in Chrome or Edge. A folder dropped
+  in FileCraft keeps its folder handle, so **Rename preview…** works directly; a folder added with **Add folder…** (or the
+  folder row `Album names…`) has no handle, so FileCraft opens the browser folder picker and asks you to pick the same folder
+  again (a different folder name stops with a toast and nothing changes). A folder with no handle and a browser without the
+  folder picker only gets the preview message; nothing on disk changes.
+- **Notes.** Shared English words are saved in the browser only (`localStorage` key `fc.albumEn.words.v1`); they are not
+  written into files or folder names. `js/albums.js` adds `safeDiskName`, `renameNameFor` and `renameEntriesInDir`
+  (`test/albums.test.js` has 15 tests). 682 extensions are listed and 610 are supported. Tests: 118 pass.
 
 Build 77 makes the English words editable, tightens the match label, and adds album folder browsing.
 - **Edit English words.** In the Album check card (Overview) and in each row of the **Album names…** dialog, the English

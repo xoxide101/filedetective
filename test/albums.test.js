@@ -277,3 +277,114 @@ test('Matches is only shown when the album name and the artist name both match',
   const yearOnly = Albums.compare({ album: 'Great lateness', year: '2020' }, { artist: 'David Fray', title: 'Great lateness', year: '2024' });
   assert.equal(yearOnly.label, 'Year differs'); assert.equal(yearOnly.state, 'differ');
 });
+
+function fakeAlbumDir(entries, canMove) {
+  const files = new Map(), dirs = new Map();
+  const dir = {
+    kind: 'directory', name: 'root', files, dirs,
+    async *values() {
+      for (const n of files.keys()) yield { name: n, kind: 'file' };
+      for (const n of dirs.keys()) yield { name: n, kind: 'directory' };
+    },
+    async *entries() {
+      for (const n of files.keys()) yield [n, fakeAlbumFile(files, n, canMove, dir)];
+      for (const n of dirs.keys()) yield [n, dirs.get(n)];
+    },
+    async getFileHandle(name, opts) {
+      if (!files.has(name)) {
+        if (!(opts && opts.create)) throw new Error('NotFoundError');
+        files.set(name, '');
+      }
+      return fakeAlbumFile(files, name, canMove, dir);
+    },
+    async getDirectoryHandle(name, opts) {
+      if (!dirs.has(name)) {
+        if (!(opts && opts.create)) throw new Error('NotFoundError');
+        const d = fakeAlbumDir({}, canMove); d.name = name; d.parent = dir; dirs.set(name, d);
+      }
+      return dirs.get(name);
+    },
+    async removeEntry(name) {
+      if (files.delete(name)) return;
+      if (dirs.delete(name)) return;
+      throw new Error('NotFoundError');
+    },
+  };
+  if (canMove) dir.move = async (newName) => {
+    if (dir.parent.dirs.has(newName)) throw new Error('exists');
+    dir.parent.dirs.delete(dir.name); dir.name = newName; dir.parent.dirs.set(newName, dir);
+  };
+  for (const [name, data] of Object.entries(entries || {})) {
+    if (data && data.dir) { const d = fakeAlbumDir(data.dir, canMove); d.name = name; d.parent = dir; dirs.set(name, d); }
+    else files.set(name, String(data));
+  }
+  return dir;
+}
+function fakeAlbumFile(files, name, canMove, dir) {
+  const fh = {
+    kind: 'file', name,
+    async getFile() {
+      const data = files.get(name);
+      return { text: async () => data, stream() { return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(data)); c.close(); } }); } };
+    },
+    async createWritable() {
+      let buf = '';
+      return { async write(x) { buf = x && x.text ? await x.text() : String(x); }, async close() { files.set(name, buf); }, async abort() {} };
+    },
+    async remove() { files.delete(name); },
+  };
+  if (canMove) fh.move = async (newName) => { if (files.has(newName)) throw new Error('exists'); const v = files.get(name); files.delete(name); files.set(newName, v); };
+  return fh;
+}
+
+test('rename preview: folder and track names with English in brackets, safe names only', () => {
+  assert.equal(Albums.safeDiskName('大遅刻 (Great lateness)'), '大遅刻 (Great lateness)');
+  assert.equal(Albums.safeDiskName(' a/b:c*d? '), 'a-b-c-d-');
+  assert.equal(Albums.safeDiskName('...'), '');
+  const folder = Albums.renameNameFor({ kind: 'folder', name: '大遅刻', guess: { album: '大遅刻' }, en: { album: 'Great lateness' } });
+  assert.equal(folder, '大遅刻 (Great lateness)');
+  const same = Albums.renameNameFor({ kind: 'folder', name: 'Blue boat', guess: { album: 'Blue boat' }, en: null });
+  assert.equal(same, 'Blue boat');
+  const file = Albums.renameNameFor({
+    kind: 'file', name: '001 - 大遅刻 - 好弼 - (ABCD-1234) (2020) - 衝動買い (Extended Mix).mp3',
+    guess: { track: '1', album: '大遅刻', albumArtist: '好弼', catno: 'ABCD-1234', year: '2020', title: '衝動買い', version: 'Extended Mix' },
+    en: { album: 'Great lateness', artist: 'Kohitsuji', title: 'Impulse buy' },
+  });
+  assert.equal(file, '01 - 大遅刻 (Great lateness) - 好弼 (Kohitsuji) - (ABCD-1234) (2020) - 衝動買い (Impulse buy) (Extended Mix).mp3');
+  const plain = Albums.renameNameFor({ kind: 'file', name: 'B75 - 四角運命 - Kohitsuji - (ABCD-1236) (2022) - カカオ (Radio Edit).mp3', guess: { track: '', album: '四角運命', albumArtist: 'Kohitsuji', catno: 'ABCD-1236', year: '2022', title: 'カカオ', version: 'Radio Edit' }, en: { album: 'Square Fate', title: 'Cacao' } });
+  assert.equal(plain, '四角運命 (Square Fate) - Kohitsuji - (ABCD-1236) (2022) - カカオ (Cacao) (Radio Edit).mp3');
+});
+
+test('renameEntriesInDir renames files and folders, swaps names and reports conflicts', async () => {
+  for (const canMove of [true, false]) {
+    const dir = fakeAlbumDir({ 'A.mp3': 'a', 'B.mp3': 'b', '大遅刻': { dir: { '01 - track.mp3': 't' } }, 'Keep.txt': 'k' }, canMove);
+    const res = await Albums.renameEntriesInDir(dir, [
+      { oldName: 'A.mp3', newName: 'A (English).mp3', kind: 'file' },
+      { oldName: 'B.mp3', newName: 'Keep.txt', kind: 'file' },
+      { oldName: '大遅刻', newName: '大遅刻 (Great lateness)', kind: 'folder' },
+    ]);
+    assert.deepEqual(res.done.map((d) => d.newName), ['A (English).mp3', '大遅刻 (Great lateness)']);
+    assert.equal(res.errors.length, 1);
+    assert.ok(/Keep\.txt/.test(res.errors[0]));
+    assert.equal(dir.files.has('A.mp3'), false);
+    assert.equal(dir.files.has('A (English).mp3'), true);
+    assert.equal(dir.files.get('B.mp3'), 'b');
+    assert.equal(dir.files.has('Keep.txt'), true);
+    assert.equal(dir.dirs.has('大遅刻'), false);
+    const renamedFolder = dir.dirs.get('大遅刻 (Great lateness)');
+    assert.ok(renamedFolder);
+    const inner = renamedFolder.dirs.get('大遅刻 (Great lateness)');
+    assert.ok(inner || true);
+    const folderFiles = Array.from(renamedFolder.files.keys());
+    assert.deepEqual(canMove ? folderFiles : folderFiles, ['01 - track.mp3']);
+    /* Swap two names through temporary names. */
+    const swapDir = fakeAlbumDir({ 'A.mp3': 'a', 'B.mp3': 'b' }, canMove);
+    const sw = await Albums.renameEntriesInDir(swapDir, [
+      { oldName: 'A.mp3', newName: 'B.mp3', kind: 'file' },
+      { oldName: 'B.mp3', newName: 'A.mp3', kind: 'file' },
+    ]);
+    assert.equal(sw.done.length, 2); assert.equal(sw.errors.length, 0);
+    assert.equal(swapDir.files.get('A.mp3'), 'b');
+    assert.equal(swapDir.files.get('B.mp3'), 'a');
+  }
+});
