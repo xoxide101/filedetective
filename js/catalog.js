@@ -66,7 +66,7 @@
     rows: [], total: 0, tookMs: 0, searchFts: false,
     loading: false, loadToken: 0, pollTimer: 0, activeWasBusy: false, needLoad: false,
     uploading: false, upload: null, storage: null, textFile: null, textUrl: null, autoName: '',
-    db: '', dbs: [], dbBusy: false, sel: new Map(), selTo: '', ctx: null,
+    db: '', dbs: [], dbBusy: false, sel: new Map(), selTo: '', ctx: null, found: null,
     storeMode: 'browser', serverAvailable: false, bootedMode: '',
     an: { path: '', minMB: '', maxMB: '', olderDays: '', ext: '', exclude: '' }, analysis: null, anSnaps: [], anCompare: null,
     filesOpen: false, filesData: null, filesBuilder: null, firstRunBusy: false,
@@ -2498,6 +2498,18 @@
       if (root && rel.indexOf(root + '/') === 0) rel = rel.slice(root.length + 1);
       entries.files.push({ file: f, rel });
     }
+    /* Browser mode: a FileCraft database file in the root of the chosen folder? Ask before adding it as a new source. */
+    if (root && L.open && L.storeMode === 'browser' && window.FileCraftBrowser && typeof window.FileCraftBrowser.parseDbFile === 'function') {
+      const dbEnt = entries.files.find((x) => x.rel.indexOf('/') < 0 && /^FileCraft-.*\.filedb\.json$/i.test(x.rel));
+      if (dbEnt) {
+        let text = '', parsed = null;
+        try { text = await dbEnt.file.text(); parsed = window.FileCraftBrowser.parseDbFile(text); } catch (e) { parsed = null; }
+        if (parsed && parsed.kind === 'folder') {
+          openFoundDialog({ rootName: root || pathBase($('fc-lib-path').value) || 'Chosen folder', fileName: dbEnt.rel, text, parsed, entries, handle: null });
+          return;
+        }
+      }
+    }
     await uploadEntries(root || pathBase($('fc-lib-path').value) || 'Chosen folder', entries);
   }
   async function uploadEntries(sourceName, entries) {
@@ -3179,6 +3191,21 @@
       if (e && (e.name === 'SecurityError' || e.name === 'NotAllowedError')) { const pick = $('fc-lib-folder'); if (pick) pick.click(); }
       return;
     }
+    /* An existing FileCraft database file in the folder root? Ask before linking the folder as a new source. */
+    let found = null;
+    if (typeof window.FileCraftBrowser.readFolderDbFile === 'function') {
+      try { found = await window.FileCraftBrowser.readFolderDbFile(handle); } catch (e) { found = null; }
+    }
+    if (found && found.parsed && found.parsed.kind === 'folder') {
+      let folderList = [];
+      try { folderList = typeof window.FileCraftBrowser.folderFileList === 'function' ? await window.FileCraftBrowser.folderFileList(handle) : []; } catch (e) { folderList = []; }
+      openFoundDialog({ rootName: handle.name, fileName: found.fileName, text: found.text, parsed: found.parsed, entries: null, handle, folderList });
+      return;
+    }
+    await addLinkedFolder(handle);
+  }
+  async function addLinkedFolder(handle) {
+    const err = $('fc-lib-add-err'); err.textContent = '';
     L.uploading = true;
     err.textContent = 'Reading folder "' + handle.name + '" and making its database file…';
     try {
@@ -3190,6 +3217,113 @@
       await selectLibrary(lib.id);
     } catch (e) { err.textContent = e.message || String(e); toast('Could not add the folder: ' + (e.message || e)); }
     finally { L.uploading = false; renderProgress(); }
+  }
+  /* ---------- FileCraft database found in a folder root (Add folder / Link folder) ---------- */
+  function folderComp(lib, folderList) {
+    const map = new Map(folderList.map((x) => [x.rel, x]));
+    const dbMap = new Map(lib.files.map((x) => [x.relPath, x]));
+    const out = { newCount: 0, newBytes: 0, changedCount: 0, changedBytes: 0, missingCount: 0, missingBytes: 0, folderFiles: folderList.length, folderBytes: 0, dbFiles: lib.files.length, dbBytes: lib.totalBytes || 0 };
+    for (const x of folderList) {
+      out.folderBytes += x.size || 0;
+      const d = dbMap.get(x.rel);
+      if (!d) { out.newCount++; out.newBytes += x.size || 0; continue; }
+      if ((Number(d.size) || 0) !== (x.size || 0) || Math.abs((Number(d.mtimeMs) || 0) - (x.mtimeMs || 0)) > 2000) { out.changedCount++; out.changedBytes += x.size || 0; }
+    }
+    for (const d of lib.files) if (!map.has(d.relPath)) { out.missingCount++; out.missingBytes += d.size || 0; }
+    return out;
+  }
+  function openFoundDialog(ctx) {
+    if (L.dbBusy || L.uploading) { toast('Wait for the current database action to finish.'); return; }
+    const lib = ctx.parsed.libraries[0];
+    const folderList = ctx.folderList || (ctx.entries ? ctx.entries.files.map((x) => ({ rel: x.rel, size: x.file.size || 0, mtimeMs: Math.round(x.file.lastModified || 0) })).filter((x) => !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop())) : []);
+    L.found = Object.assign({}, ctx, { lib, comp: folderComp(lib, folderList), folderList, stage: 'ask', busy: false });
+    renderFoundDialog();
+    const m = $('fc-lib-foundmodal'); if (!m) return;
+    m.hidden = false;
+    const b = m.querySelector('[data-action="lib-found-use"]'); if (b) b.focus();
+  }
+  function closeFoundDialog() {
+    const m = $('fc-lib-foundmodal'); if (m) m.hidden = true;
+    L.found = null;
+  }
+  function renderFoundDialog() {
+    const f = L.found; if (!f) return;
+    const m = $('fc-lib-foundmodal'); if (!m) return;
+    const lib = f.lib, c = f.comp;
+    const dbName = currentDbName() || L.db || 'this browser';
+    const n = (v) => Number(v || 0).toLocaleString('en-US');
+    $('fc-lib-found-err').textContent = '';
+    if (f.stage === 'ask') {
+      const savedMs = f.parsed.savedAt ? Date.parse(f.parsed.savedAt) : 0;
+      $('fc-lib-found-title').textContent = 'FileCraft database found';
+      $('fc-lib-found-sub').textContent = f.fileName + (savedMs ? ' · saved ' + fmtDate(savedMs) : '');
+      $('fc-lib-found-body').innerHTML =
+        '<p><b>This folder has a FileCraft database file in its root.</b> It holds the source <b>' + esc(lib.name) + '</b> with ' + n(c.dbFiles) + ' files (' + fmtBytes(c.dbBytes) + ')' + (savedMs ? ', saved ' + esc(fmtDate(savedMs)) : '') + '.</p>' +
+        '<p>Do you wish to use it?</p>' +
+        '<p class="fc-lib-hint">The folder now has ' + n(c.folderFiles) + ' files (' + fmtBytes(c.folderBytes) + '). Using the database loads its saved file list, names and sizes into "' + esc(dbName) + '".</p>';
+      $('fc-lib-found-acts').innerHTML =
+        '<button class="btn sm" type="button" data-action="lib-found-close">Cancel</button>' +
+        '<button class="btn sm" type="button" data-action="lib-found-new">Add folder as a new source</button>' +
+        '<button class="btn sm primary" type="button" data-action="lib-found-use">Use this database</button>';
+      return;
+    }
+    const canAdd = c.newCount > 0;
+    $('fc-lib-found-title').textContent = 'Use database "' + lib.name + '"';
+    $('fc-lib-found-sub').textContent = f.fileName + ' → ' + dbName;
+    $('fc-lib-found-body').innerHTML =
+      '<p><b>Database:</b> ' + n(c.dbFiles) + ' files · ' + fmtBytes(c.dbBytes) + '.<br><b>Folder now:</b> ' + n(c.folderFiles) + ' files · ' + fmtBytes(c.folderBytes) + '.</p>' +
+      '<p>New files: <b>' + n(c.newCount) + '</b> (' + fmtBytes(c.newBytes) + ') · Changed: <b>' + n(c.changedCount) + '</b> (' + fmtBytes(c.changedBytes) + ') · Not in the folder now: <b>' + n(c.missingCount) + '</b> (' + fmtBytes(c.missingBytes) + ').</p>' +
+      '<label class="fc-lib-found-check"><input type="checkbox" id="fc-lib-found-add"' + (canAdd ? ' checked' : ' disabled') + '> <span><b>Add new files to this database (' + n(c.newCount) + ' new)</b><small>Keeps the saved list, names and sizes. Only files that are not in the database are read and added.</small></span></label>' +
+      '<label class="fc-lib-found-check"><input type="checkbox" id="fc-lib-found-rescan"> <span><b>Refresh scan for changes</b><small>Reads the whole folder again: adds new files, updates changed sizes and dates, and drops the ' + n(c.missingCount) + ' file' + (c.missingCount === 1 ? '' : 's') + ' not in the folder now. The scan includes the new files, so the box above is turned off.</small></span></label>' +
+      '<p class="fc-lib-hint">' + (f.handle
+        ? 'The database file ' + esc(f.fileName) + ' in the folder is updated when you press <b>Use database</b>.'
+        : 'This browser folder is not linked to disk, so the database file in the folder is not changed. File sizes and files are saved in this browser instead.') + '</p>';
+    $('fc-lib-found-acts').innerHTML =
+      '<button class="btn sm" type="button" data-action="lib-found-back">Back</button>' +
+      '<button class="btn sm" type="button" data-action="lib-found-close">Cancel</button>' +
+      '<button class="btn sm primary" type="button" data-action="lib-found-apply">Use database</button>';
+  }
+  async function foundUseNew() {
+    const f = L.found; if (!f) return;
+    closeFoundDialog();
+    const err = $('fc-lib-add-err'); if (err) err.textContent = '';
+    if (f.handle) { await addLinkedFolder(f.handle); return; }
+    await uploadEntries(f.rootName || 'Chosen folder', f.entries);
+  }
+  async function foundApply() {
+    const f = L.found; if (!f || f.busy) return;
+    if (L.dbBusy || L.uploading) return;
+    const addBox = $('fc-lib-found-add'), scanBox = $('fc-lib-found-rescan');
+    const rescan = Boolean(scanBox && scanBox.checked);
+    const addNew = !rescan && Boolean(addBox && addBox.checked && !addBox.disabled);
+    const btn = document.querySelector('#fc-lib-found-acts [data-action="lib-found-apply"]');
+    const err = $('fc-lib-found-err');
+    f.busy = true; L.dbBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+    if (err) err.textContent = '';
+    try {
+      const b = window.FileCraftBrowser;
+      const lib = f.handle
+        ? await b.useFolderDatabase(f.handle, f.fileName, f.text, dbSlug(), { addNew, rescan })
+        : await b.useFolderDatabaseFromFiles((f.entries && f.entries.files) || [], (f.entries && f.entries.dirs) || [], f.rootName, f.text, dbSlug(), { addNew, rescan });
+      const loaded = (lib && lib.loaded) || {};
+      const fileName = f.fileName, hadHandle = Boolean(f.handle);
+      closeFoundDialog();
+      L.activeId = lib.id; L.needLoad = false;
+      await refreshLibraries();
+      await selectLibrary(lib.id);
+      const label = (v) => Number(v || 0).toLocaleString('en-US');
+      let msg;
+      if (rescan) msg = 'Loaded "' + lib.name + '" from ' + fileName + ' and refreshed the scan: ' + label(loaded.total != null ? loaded.total : lib.fileCount) + ' files' + (loaded.added ? ', ' + label(loaded.added) + ' new' : '') + (loaded.removed ? ', ' + label(loaded.removed) + ' removed' : '') + '.';
+      else if (addNew && loaded.added) msg = 'Loaded "' + lib.name + '" from ' + fileName + ': ' + label(loaded.kept) + ' saved files plus ' + label(loaded.added) + ' new ' + (loaded.added === 1 ? 'file' : 'files') + '.';
+      else msg = 'Loaded "' + lib.name + '" from ' + fileName + ' (' + label(lib.fileCount) + ' files).';
+      if (hadHandle) msg += ' The database file in the folder is updated.';
+      toast(msg);
+    } catch (e) {
+      if (err) err.textContent = (e && e.message) || String(e);
+      toast('Could not use the database file: ' + ((e && e.message) || e));
+      if (btn) { btn.disabled = false; btn.textContent = 'Use database'; }
+    } finally { f.busy = false; L.dbBusy = false; renderDatabases(); }
   }
   async function addPickedFiles(files) {
     const list = Array.from(files || []);
@@ -3411,6 +3545,11 @@
     if (a === 'lib-sctx-remove') { hideCtx(); askRemoveSource(btn.dataset.id); return; }
     if (a === 'lib-rm-close') { closeRemoveModal(); return; }
     if (a === 'lib-rm-confirm') { doRemoveSource(); return; }
+    if (a === 'lib-found-use') { if (L.found) { L.found.stage = 'opts'; renderFoundDialog(); } return; }
+    if (a === 'lib-found-back') { if (L.found) { L.found.stage = 'ask'; renderFoundDialog(); } return; }
+    if (a === 'lib-found-close') { closeFoundDialog(); return; }
+    if (a === 'lib-found-new') { foundUseNew(); return; }
+    if (a === 'lib-found-apply') { foundApply(); return; }
     if (a === 'lib-retry') { loadActive(); return; }
     if (a === 'lib-close') { closeLibrary(); return; }
     if (a === 'lib-db-new') { createDatabase(); return; }
@@ -3574,6 +3713,8 @@
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(e.target && e.target.isContentEditable);
       const libOpen = Boolean(L.open && $('fc-library') && !$('fc-library').hidden);
       if (e.key === 'Escape') {
+        const foundEl = $('fc-lib-foundmodal');
+        if (foundEl && !foundEl.hidden) { closeFoundDialog(); return; }
         const rmEl = $('fc-lib-rmmodal');
         if (rmEl && !rmEl.hidden) { closeRemoveModal(); return; }
         const ctxEl = $('fc-lib-ctx');
@@ -3688,6 +3829,19 @@
     const cmpModal = $('fc-lib-cmpmodal'); if (cmpModal) cmpModal.addEventListener('mousedown', (e) => { if (e.target === cmpModal) closeCompareModal(); });
     const cleanModal = $('fc-lib-cleanmodal'); if (cleanModal) cleanModal.addEventListener('mousedown', (e) => { if (e.target === cleanModal) closeLibClean(); });
     const rmModal = $('fc-lib-rmmodal'); if (rmModal) rmModal.addEventListener('mousedown', (e) => { if (e.target === rmModal) closeRemoveModal(); });
+    const foundModal = $('fc-lib-foundmodal');
+    if (foundModal) {
+      foundModal.addEventListener('mousedown', (e) => { if (e.target === foundModal) closeFoundDialog(); });
+      foundModal.addEventListener('change', (e) => {
+        const t = e.target;
+        if (!t || !L.found || L.found.stage !== 'opts') return;
+        const addBox = $('fc-lib-found-add');
+        if (t.id === 'fc-lib-found-rescan' && addBox) {
+          if (t.checked) { addBox.checked = false; addBox.disabled = true; }
+          else { addBox.disabled = L.found.comp.newCount <= 0; addBox.checked = L.found.comp.newCount > 0; }
+        }
+      });
+    }
     document.querySelectorAll('input[name="fc-lib-clean-mode"]').forEach((r) => r.addEventListener('change', () => { if (L.clean && r.checked) { L.clean.mode = r.value === 'words' ? 'words' : 'letters'; L.clean.plan = []; planLibClean(); } }));
     document.addEventListener('keydown', (e) => {
       if (!L.open) return;

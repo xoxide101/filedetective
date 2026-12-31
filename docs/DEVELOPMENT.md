@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 53** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 54** · 94 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -418,14 +418,17 @@ database that is not the default. Use **Local server** in the Storage row
 when the Node server runs on the same address; switching modes keeps each
 side separate. Browser storage is IndexedDB, not MySQL.
 
-**Add folder…** asks for a folder and makes a database file inside it:
+**Link folder…** links a folder on disk and writes a database file inside it:
 `FileCraft-<database>-<Browser-TAG>.filedb.json`. The file holds the folder
-index for that browser database. Another browser or another database makes
-its own file and does not overwrite this one. **Choose folder…** and drop
-index the folder in the browser for this session only and do not write a
-database file. Chrome or Edge is needed for **Add folder…** to write the
-database file into the folder. Browser mode reads names, types and plain text;
-it has no OCR and no typed folder paths.
+index for that browser database, including the size of every file and the
+file count and total bytes of every folder. Another browser or another
+database makes its own file and does not overwrite this one. **Add folder…**
+loads a folder's files into the browser without a link and writes no file (the
+files are kept in browser storage). **Choose folder…** and drop index the
+folder in the browser for this session only and do not write a database file.
+Chrome or Edge is needed for **Link folder…** to write the database file into
+the folder. Browser mode reads names, types and plain text; it has no OCR and
+no typed folder paths.
 
 Build 31 makes the browser database file name exact for each browser and
 database, so adding a shared folder in a second browser does not overwrite the
@@ -803,6 +806,30 @@ Build 53 makes every folder loadable in browser mode.
   (`AbortError`) does nothing.
 - Sources added with **Add folder…** or **Add files…** show `In this browser · files kept
   in browser storage` in the source bar.
+
+Build 54 finds folder databases and stores folder sizes.
+- **Add folder…** and **Link folder…** look in the root of the chosen folder for a FileCraft
+  database file (`FileCraft-*.filedb.json`). When one is there, a dialog `FileCraft database
+  found` names the file, the source, its file count and total size and the save time, and asks
+  `Do you wish to use it?` with **Use this database**, **Add folder as a new source** and
+  **Cancel**.
+- **Use this database** compares the saved database with the folder now: files in the database,
+  files in the folder, new files, changed files (size or date differs) and files not in the
+  folder now. Tick **Add new files to this database** to keep the saved list, names and sizes
+  and read only the new files; or tick **Refresh scan for changes** to read the whole folder
+  again (adds new files, updates changed sizes and dates, drops files not in the folder now;
+  the add box is turned off while the scan box is ticked). With neither box ticked the saved
+  list is used as it is. **Back**, **Cancel**, Esc or a click outside closes the dialog;
+  **Add folder as a new source** ignores the database file and adds the folder as a normal
+  source.
+- With **Link folder…** the updated database file is written back to the same file in the
+  folder after **Use database**. With **Add folder…** the folder is not linked, so the
+  database file in the folder is not changed; the loaded files are saved in this browser
+  instead.
+- Saved files keep their sizes from the database file; new files and a refresh scan read the
+  real file sizes. Database files now store `fileCount` and `totalBytes` for every folder,
+  `totalBytes` and `folderCount` for the source, and `size` and `mtimeMs` for every file, so
+  folder tree sizes come from the database file.
 
 Build 52 adds right-click menus to the File library side panel.
 - Right-click a source in **Sources**: **Open source**, **Search this source**, **Rescan source**
@@ -2125,6 +2152,36 @@ Checked in a real browser (Chromium, 1280 × 800 and 600 × 900):
   files, `readFile` on `notes.txt` returned 13 bytes (`hello desktop`), and **Open** showed
   the toast `Opened notes.txt in FileCraft`. Screenshot viewed:
   `shots/filecraft-101-build53-add-folder-all-files-1280.png`.
+
+- Build 54 (database found in a folder root, add new files, refresh scan, folder sizes):
+  `npm test` 94 pass (no new unit tests). Preview browser, static host, made database file
+  `FileCraft-testfolder-Chrome-TEST.filedb.json` in the root of made folder files on the
+  folder input: the dialog `FileCraft database found` said `It holds the source TestFolder
+  with 3 files (21 B)` and asked `Do you wish to use it?`; **Use this database** showed
+  `Database: 3 files · 21 B.`, `Folder now: 3 files · 31 B.`, `New files: 1 (14 B) ·
+  Changed: 1 (13 B) · Not in the folder now: 1 (5 B).` and the two boxes (add checked, scan
+  unchecked). **Use database** with add checked: toast `Loaded "TestFolder" from
+  FileCraft-testfolder-Chrome-TEST.filedb.json: 3 saved files plus 1 new file.`; source had
+  4 files · 35 B (saved `notes.txt` 12 B, kept `old.txt`, new `newfile.txt` 14 B), folder
+  `sub` showed `1 file · 4 B`, and `readFile` returned the saved bytes of `newfile.txt`,
+  `notes.txt` and `sub/deep.txt`. Ticking **Refresh scan for changes** turned the add box off;
+  **Use database** gave toast `Loaded "TestFolder" from FileCraft-testfolder-Chrome-TEST
+  .filedb.json and refreshed the scan: 3 files, 1 new, 1 removed.`, 3 files · 31 B, `old.txt`
+  dropped and `notes.txt` 13 B. **Cancel** closed the dialog and added nothing; **Add folder
+  as a new source** added `TestFolder` with 3 files · 31 B and no database file in the
+  index. Made in-page folder handle for **Link folder…**: the same dialog appeared, **Use
+  database** added the new file and wrote `FileCraft-linkedfolder-Chrome-TEST.filedb.json`
+  back (toast `… The database file in the folder is updated.`); the written snapshot had
+  `library.totalBytes` 24, `folders` `docs` with `fileCount` 1 and `totalBytes` 6, and files
+  with `size`; no other database file was made. Screenshots viewed:
+  `shots/filecraft-102-build54-found-db-1280.png`,
+  `shots/filecraft-103-build54-use-options-1280.png`,
+  `shots/filecraft-104-build54-loaded-source-1280.png`. Not checked (Build 54): the real native
+  folder chooser (made `File` objects with `webkitRelativePath` were set on the input), a real
+  disk folder linked again with **Link folder…** (a made in-page handle was used), a folder
+  whose database file has a different source name than the folder, dropped folders, Master
+  copy files (`*.master.filedb.json`) in a folder root (not detected), Local server mode
+  (browser mode only), Firefox/Safari.
 
 - Build 52 (source right-click menus and remove validation): `npm test` 94 pass (no new
   unit tests). Preview browser, static host, made OPFS databases: right-click on a source in

@@ -277,12 +277,22 @@
   }
 
   function snapshot(db, lib) {
-    const files = db.files.filter((f) => f.libraryId === lib.id).map((f) => ({ id: f.id, folderRel: f.folderRel, name: f.name, relPath: f.relPath, ext: f.ext, kind: f.kind, mime: f.mime, size: f.size, mtimeMs: f.mtimeMs, sha256: f.sha256 || null, textSource: f.textSource, textState: f.textState, textChars: f.textChars || 0, textNote: f.textNote || '', text: f.text || '' }));
-    const folders = db.folders.filter((f) => f.libraryId === lib.id).map((f) => ({ relPath: f.relPath, parentRel: f.parentRel, name: f.name, depth: f.depth }));
+    const libFiles = db.files.filter((f) => f.libraryId === lib.id);
+    const files = libFiles.map((f) => ({ id: f.id, folderRel: f.folderRel, name: f.name, relPath: f.relPath, ext: f.ext, kind: f.kind, mime: f.mime, size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0, sha256: f.sha256 || null, textSource: f.textSource, textState: f.textState, textChars: f.textChars || 0, textNote: f.textNote || '', text: f.text || '' }));
+    /* Folder tree sizes: every folder row stores its file count and total bytes. */
+    const folders = db.folders.filter((f) => f.libraryId === lib.id).map((f) => {
+      const prefix = String(f.relPath || '') + '/';
+      let fileCount = 0, totalBytes = 0;
+      for (const x of libFiles) {
+        if (String(x.relPath || '').indexOf(prefix) === 0) { fileCount++; totalBytes += Number(x.size) || 0; }
+      }
+      return { relPath: f.relPath, parentRel: f.parentRel, name: f.name, depth: f.depth, fileCount, totalBytes };
+    });
+    const totalBytes = libFiles.reduce((s, f) => s + (Number(f.size) || 0), 0);
     return JSON.stringify({
       app: 'filecraft', format: 'filecraft-browser-db', version: 1, savedAt: new Date().toISOString(), browserTag: TAG,
       database: { slug: db.slug, name: db.name },
-      library: { name: lib.name, slug: lib.slug, kind: lib.kind, rootPath: lib.rootPath, fileCount: lib.fileCount, totalBytes: lib.totalBytes, lastScanAt: lib.lastScanAt },
+      library: { name: lib.name, slug: lib.slug, kind: lib.kind, rootPath: lib.rootPath, fileCount: libFiles.length, totalBytes, folderCount: folders.length, lastScanAt: lib.lastScanAt },
       folders, files,
     }, null, 1);
   }
@@ -323,23 +333,26 @@
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
     return addLibrary(db, sourceName || 'Chosen folder', walked, null);
   }
-  async function addLibrary(db, name, walked, handle) {
+  function makeLibRecord(db, name, handle) {
     const base = slugify(name) || 'folder';
     let slug = base;
     for (let i = 2; db.libraries.some((l) => l.slug === slug); i++) slug = base + '-' + i;
     const id = nextId(db);
-    const lib = {
+    return {
       id, name, slug, kind: 'folder', source: 'browser', rootPath: handle ? handle.name : name, ocr: false,
       status: 'scanning', createdAt: Date.now(), updatedAt: Date.now(), lastScanAt: null, error: '',
       fileCount: 0, totalBytes: 0, folderCount: 0, textFiles: 0, ocrFiles: 0,
       handleKey: handle ? (db.slug + ':' + id) : '', dbFile: '', dbError: '',
     };
+  }
+  async function addLibrary(db, name, walked, handle) {
+    const lib = makeLibRecord(db, name, handle);
     if (handle) {
       lib.dbFile = dbFileName(db);
       handles.set(lib.handleKey, handle);
       try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     } else {
-      memoryFiles.set(db.slug + ':' + id, walked.files);
+      memoryFiles.set(db.slug + ':' + lib.id, walked.files);
       await persistLibraryBytes(db, lib, walked.files);
     }
     db.libraries.push(lib);
@@ -347,6 +360,185 @@
     if (handle) await writeDbFile(db, lib, handle);
     await putDb(db);
     return libOut(db, lib);
+  }
+
+  /* ---------- FileCraft database files found in a folder root ---------- */
+  /* Read a FileCraft database file's text and return a small summary for the dialog. */
+  function parseDbFile(text) {
+    let data;
+    try { data = JSON.parse(String(text || '')); } catch (e) { return null; }
+    if (!data || data.app !== 'filecraft') return null;
+    let libs = null, kind = '';
+    if (data.format === 'filecraft-browser-db' && Array.isArray(data.files)) {
+      kind = 'folder';
+      libs = [{
+        name: (data.library && data.library.name) || (data.database && data.database.name) || 'Folder',
+        lastScanAt: (data.library && data.library.lastScanAt) || 0,
+        files: data.files.map((f) => ({ relPath: normRel(f.relPath || f.name || ''), size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0 })).filter((f) => f.relPath),
+      }];
+    } else if (data.format === 'filecraft-browser-master' && Array.isArray(data.libraries)) {
+      kind = 'master';
+      libs = data.libraries.map((l) => ({
+        name: l.name || 'Source',
+        lastScanAt: l.lastScanAt || 0,
+        files: (data.files || []).filter((f) => Number(f.libraryId) === Number(l.id)).map((f) => ({ relPath: normRel(f.relPath || f.name || ''), size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0 })).filter((f) => f.relPath),
+      }));
+    }
+    if (!libs) return null;
+    libs = libs.filter((l) => l.files.length || l.name);
+    if (!libs.length) return null;
+    let fileCount = 0, totalBytes = 0;
+    for (const l of libs) {
+      l.fileCount = l.files.length;
+      l.totalBytes = l.files.reduce((s, f) => s + (f.size || 0), 0);
+      fileCount += l.fileCount; totalBytes += l.totalBytes;
+    }
+    return { kind, format: data.format, databaseName: (data.database && data.database.name) || '', savedAt: data.savedAt || '', libraries: libs, fileCount, totalBytes };
+  }
+  /* Look for a FileCraft folder database file in the root of a linked folder. */
+  async function readFolderDbFile(handle) {
+    if (!handle || typeof handle.entries !== 'function') return null;
+    const found = [];
+    try {
+      for await (const [name, entry] of handle.entries()) {
+        if (entry.kind !== 'file' || !/^FileCraft-.*\.filedb\.json$/i.test(name)) continue;
+        found.push([name, entry]);
+      }
+    } catch (e) { return null; }
+    for (const [name, entry] of found) {
+      try {
+        const file = await entry.getFile();
+        const text = await file.text();
+        const parsed = parseDbFile(text);
+        if (parsed) return { fileName: name, text, parsed, modified: file.lastModified || 0 };
+      } catch (e) { /* try the next database file */ }
+    }
+    return null;
+  }
+  /* File names, sizes and dates in a linked folder (for the new/changed/missing counts). */
+  async function folderFileList(handle) {
+    if (!handle) return [];
+    if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
+    const walked = { files: [], dirs: [], errors: [] };
+    await walkHandle(handle, '', walked);
+    return walked.files.map((x) => ({ rel: x.rel, size: x.file.size || 0, mtimeMs: Math.round(x.file.lastModified || 0) }));
+  }
+  function folderDbData(text) {
+    let data;
+    try { data = JSON.parse(String(text || '')); } catch (e) { throw err(400, 'The database file is not valid JSON.'); }
+    if (!data || data.app !== 'filecraft' || data.format !== 'filecraft-browser-db' || !Array.isArray(data.files)) throw err(400, 'That file is not a FileCraft folder database.');
+    return data;
+  }
+  /* Fill a library from a folder database file: as saved, plus new files, or a full refresh scan. */
+  async function applyFolderDb(db, lib, data, folderFiles, opts, dirList) {
+    const o = opts || {};
+    const wantRescan = Boolean(o.rescan);
+    const wantAdd = !wantRescan && o.addNew !== false;
+    const folderMap = new Map((folderFiles || []).map((x) => [x.rel, x]));
+    const dbRels = new Set();
+    const dbRecs = [];
+    for (const f of data.files || []) {
+      const rel = normRel(f.relPath || f.name || '');
+      if (!rel || dbRels.has(rel)) continue;
+      dbRels.add(rel);
+      dbRecs.push(Object.assign({}, f, { relPath: rel }));
+    }
+    const newOnes = (folderFiles || []).filter((x) => !dbRels.has(x.rel));
+    const missing = dbRecs.filter((f) => !folderMap.has(f.relPath));
+    let changed = 0;
+    for (const f of dbRecs) {
+      const ent = folderMap.get(f.relPath);
+      if (ent && ((Number(f.size) || 0) !== (ent.file.size || 0) || Math.abs((Number(f.mtimeMs) || 0) - Math.round(ent.file.lastModified || 0)) > 2000)) changed++;
+    }
+    const dirs = (dirList && dirList.length) ? dirList : dirsFromFiles(folderFiles || []);
+    if (wantRescan) {
+      await scanInto(db, lib, folderFiles || [], dirs);
+      return { added: newOnes.length, changed, removed: missing.length, kept: dbRecs.length - missing.length, total: lib.fileCount, refreshed: true };
+    }
+    const relFolderIds = new Map();
+    const folders = [];
+    const ensureFolder = (rel) => {
+      let cur = normRel(rel);
+      const chain = [];
+      while (cur) { if (!relFolderIds.has(cur)) chain.unshift(cur); const i = cur.lastIndexOf('/'); cur = i >= 0 ? cur.slice(0, i) : ''; }
+      for (const p of chain) {
+        if (!relFolderIds.has(p)) {
+          const nfo = { id: nextId(db), libraryId: lib.id, relPath: p, parentRel: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', name: p.slice(p.lastIndexOf('/') + 1), depth: p.split('/').length };
+          relFolderIds.set(p, nfo.id); folders.push(nfo);
+        }
+      }
+    };
+    for (const fo of data.folders || []) { const rel = normRel(fo.relPath); if (rel) ensureFolder(rel); }
+    for (const d of dirs || []) { const rel = normRel(d); if (rel) ensureFolder(rel); }
+    const recs = [];
+    for (const f of dbRecs) {
+      const name2 = f.name || f.relPath.slice(f.relPath.lastIndexOf('/') + 1);
+      const folderRel = f.folderRel != null ? normRel(f.folderRel) : (f.relPath.includes('/') ? f.relPath.slice(0, f.relPath.lastIndexOf('/')) : '');
+      if (folderRel) ensureFolder(folderRel);
+      const txt = String(f.text || '');
+      recs.push(Object.assign({}, f, {
+        id: nextId(db), libraryId: lib.id, libraryName: lib.name, relPath: f.relPath, name: name2,
+        ext: f.ext || extOf(name2), kind: f.kind || 'other', mime: f.mime || 'application/octet-stream',
+        size: Number(f.size) || 0, mtimeMs: Number(f.mtimeMs) || 0, sha256: f.sha256 || null,
+        folderRel, folderId: relFolderIds.get(folderRel) || 0,
+        text: txt, textSource: f.textSource || (txt ? 'text' : 'none'), textState: f.textState || (txt ? 'ok' : 'none'),
+        textNote: f.textNote || '', textChars: txt.length, note: f.textNote || '', ocr: false,
+      }));
+    }
+    let added = 0;
+    if (wantAdd) {
+      for (const ent of newOnes) {
+        const rec = await readFileInfo(ent.file, ent.rel);
+        const i = ent.rel.lastIndexOf('/');
+        rec.folderRel = i >= 0 ? ent.rel.slice(0, i) : '';
+        if (rec.folderRel) ensureFolder(rec.folderRel);
+        rec.folderId = relFolderIds.get(rec.folderRel) || 0;
+        rec.libraryId = lib.id; rec.libraryName = lib.name; rec.id = nextId(db);
+        rec.textChars = (rec.text || '').length; rec.note = rec.textNote || '';
+        recs.push(rec); added++;
+      }
+    }
+    db.folders = db.folders.filter((x) => x.libraryId !== lib.id).concat(folders);
+    db.files = db.files.filter((x) => x.libraryId !== lib.id).concat(recs);
+    lib.fileCount = recs.length; lib.totalBytes = recs.reduce((s, f) => s + (Number(f.size) || 0), 0);
+    lib.folderCount = folders.length; lib.textFiles = recs.filter((f) => (f.text || '').length > 0).length; lib.ocrFiles = 0;
+    lib.status = 'ready'; lib.error = '';
+    lib.lastScanAt = (data.library && data.library.lastScanAt) || Date.now(); lib.updatedAt = Date.now();
+    return { added, changed: 0, removed: 0, kept: dbRecs.length, total: recs.length, refreshed: false };
+  }
+  /* Use a folder database file chosen with the folder chooser (copied files, no handle). */
+  async function useFolderDatabaseFromFiles(filesEntries, dirs, sourceName, text, dbSlug, opts) {
+    const { db } = await resolveDb(dbSlug);
+    const data = folderDbData(text);
+    const files = (filesEntries || []).map((x) => ({ file: x.file, rel: String(x.rel || x.file.name).replace(/\\/g, '/').replace(/^\/+/, '') })).filter((x) => x.rel && !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop()));
+    const lib = makeLibRecord(db, (data.library && data.library.name) || sourceName || 'Folder', null);
+    lib.rootPath = sourceName || 'Folder';
+    db.libraries.push(lib);
+    const counts = await applyFolderDb(db, lib, data, files, opts, dirs);
+    const indexed = new Set(db.files.filter((f) => f.libraryId === lib.id).map((f) => f.relPath));
+    const keep = files.filter((x) => indexed.has(x.rel));
+    memoryFiles.set(db.slug + ':' + lib.id, keep);
+    await persistLibraryBytes(db, lib, keep);
+    await putDb(db);
+    return Object.assign(libOut(db, lib), { loaded: counts });
+  }
+  /* Use a folder database file found in a linked folder; the updated database file is written back into the folder. */
+  async function useFolderDatabase(handle, dbFile, text, dbSlug, opts) {
+    const { db } = await resolveDb(dbSlug);
+    if (!(await ensurePerm(handle, 'readwrite'))) throw err(403, 'Write access to the folder was not allowed.');
+    const data = folderDbData(text);
+    const walked = { files: [], dirs: [], errors: [] };
+    await walkHandle(handle, '', walked);
+    const lib = makeLibRecord(db, (data.library && data.library.name) || handle.name, handle);
+    lib.rootPath = handle.name;
+    lib.dbFile = String(dbFile || dbFileName(db));
+    handles.set(lib.handleKey, handle);
+    try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
+    db.libraries.push(lib);
+    const counts = await applyFolderDb(db, lib, data, walked.files, opts, walked.dirs);
+    await writeDbFile(db, lib, handle);
+    await putDb(db);
+    return Object.assign(libOut(db, lib), { loaded: counts, dbFile: lib.dbFile });
   }
 
   async function rescanLibrary(db, lib) {
@@ -1523,6 +1715,7 @@
 
   window.FileCraftBrowser = {
     api, readFile, addFolderFromHandle, addFolderFromFiles, exportFile,
+    parseDbFile, readFolderDbFile, folderFileList, useFolderDatabase, useFolderDatabaseFromFiles,
     saveAll, clearData, setDefault, exportDatabase, importDatabase,
     saveFolderFile, renameFolderFile, deleteFolderFile, loadFolderFile,
     tempList, tempPut, tempUpdate, tempDelete, tempClear,

@@ -563,6 +563,16 @@ body.lib-mode .fc-libbar { display: none; }
 .fc-lib-rmbody { padding: 4px 18px 0; overflow: auto; }
 .fc-lib-rmbody p { margin: 0 0 8px; line-height: 1.5; font-size: 13.5px; }
 .fc-lib-rmbody .fc-lib-hint { margin-bottom: 2px; }
+.fc-lib-foundbox { width: min(640px, 100%); }
+.fc-lib-foundbody { padding: 4px 18px 0; overflow: auto; }
+.fc-lib-foundbody p { margin: 0 0 8px; line-height: 1.5; font-size: 13.5px; }
+.fc-lib-foundbody .fc-lib-hint { margin: 6px 0 2px; }
+.fc-lib-found-check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; line-height: 1.4; cursor: pointer; }
+.fc-lib-found-check input { margin-top: 3px; flex: none; }
+.fc-lib-found-check b { display: block; font-weight: 700; font-size: 13px; }
+.fc-lib-found-check small { display: block; color: var(--dim); font-size: 11.5px; font-weight: 400; margin-top: 1px; line-height: 1.4; }
+.fc-lib-found-check input:disabled + span { opacity: .55; }
+.fc-lib-foundbox .fc-clean-err { padding: 0 18px; }
 .fc-ctx { z-index: 95; }
 .fc-ctx-note { font-size: 11.5px; color: var(--dim); padding: 4px 7px; line-height: 1.35; }
 .fc-item.sel { background: #f3e6ca; }
