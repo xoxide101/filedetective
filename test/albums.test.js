@@ -1125,3 +1125,44 @@ test('Discogs release details, Cover Art retry and the retry countdown text (Bui
   assert.equal(Albums.retryNote({ source: 'Cover Art Archive', status: 429, retry: 1, of: 6, seconds: 1 }), 'Cover Art Archive is rate limited (HTTP 429). Retry 1 of 6 in 1 s…');
   assert.match(Albums.retryNote({ source: 'Discogs', status: 502, retry: 1, of: 6, done: true }), /trying again now/);
 });
+
+test('Discogs token test and layout folders keep their names (Build 103)', async () => {
+  let seen = '', calls = 0;
+  const ok = await Albums.discogsTestToken('tok', { fetch: async (url) => { seen = url; calls++; return { ok: true, status: 200 }; } });
+  assert.equal(ok.ok, true);
+  assert.match(ok.message, /Token works/);
+  assert.ok(seen.indexOf('https://api.discogs.com/database/search?') === 0 && seen.indexOf('token=tok') > 0, seen);
+  const bad = await Albums.discogsTestToken('bad', { fetch: async () => ({ ok: false, status: 401 }) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /401/);
+  const none = await Albums.discogsTestToken('', { fetch: async () => { calls++; return { ok: true, status: 200 }; } });
+  assert.equal(none.ok, false);
+  assert.match(none.error, /token/i);
+  assert.equal(calls, 1);
+  const down = await Albums.discogsTestToken('tok', { fetch: async () => ({ ok: false, status: 500 }) });
+  assert.equal(down.ok, false);
+  assert.match(down.error, /HTTP 500/);
+  const net = await Albums.discogsTestToken('tok', { fetch: async () => { throw new Error('Failed to fetch'); } });
+  assert.equal(net.ok, false);
+  assert.match(net.error, /browser access/);
+
+  for (const n of ['Music', 'Lossless', 'Lossy', 'Discographies', 'Albums', 'Compilations', 'Soundtracks', 'Record Labels', 'Other', 'Live Recordings', 'Demos', 'Bootlegs', 'Radio Shows', 'Unsorted', 'Various Artists']) assert.equal(Albums.guessLevel(n), 'structure', n);
+  assert.equal(Albums.guessLevel('Various Artists - 80s'), 'compilation');
+  assert.equal(Albums.guessLevel('Sangatsu no Phantasia - Discography'), 'discography');
+  assert.equal(Albums.levelInfo('structure').short, 'Keep');
+  assert.equal(Albums.isStructureLevel('structure'), true);
+  assert.equal(Albums.isStructureLevel('album'), false);
+  assert.equal(Albums.isReleaseLevel('structure'), false);
+  const res = Albums.resolveLevels([{ name: 'Music' }, { name: 'Lossless' }, { name: 'Sangatsu no Phantasia' }, { name: '四角運命 (2020)' }], { 'Music / Lossless / Sangatsu no Phantasia': 'discography' });
+  assert.equal(res[0].level, 'structure');
+  assert.equal(res[1].level, 'structure');
+  assert.equal(res[2].key, 'Music / Lossless / Sangatsu no Phantasia');
+  assert.equal(res[2].level, 'discography');
+  assert.equal(res[2].context.label, '');
+  assert.equal(res[3].context.artist, 'Sangatsu no Phantasia');
+  assert.equal(res[3].context.album, '四角運命');
+  const music = { kind: 'folder', name: 'Music', level: 'structure', context: {}, en: null, guess: Albums.parseName('Music', { folder: true }) };
+  assert.equal(Albums.folderLevelName(music), 'Music');
+  assert.equal(Albums.renameNameFor(music), 'Music');
+  assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'Discographies', level: 'structure', context: {}, en: null, guess: {} }), 'Discographies');
+});

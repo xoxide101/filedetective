@@ -608,6 +608,23 @@ test('namesFromMask makes subfolders when the mask has / and drops empty parts',
   assert.equal(Tw.qualityOf('opus'), 'Lossy');
 });
 
+test('cleanLayouts keeps saved layouts clean and namesFromMask makes file names safe (Build 103)', () => {
+  const list = Tw.cleanLayouts([
+    { name: '  My   Tree ', mask: ' Music/%quality%/%albumartist%/%album%/$num(%track%,2) - %title% ' },
+    { name: 'my tree', mask: 'other' },
+    { name: '', mask: 'x' },
+    { name: 'No mask', mask: '  ' },
+    null,
+  ]);
+  assert.deepEqual(list, [{ name: 'My Tree', mask: 'Music/%quality%/%albumartist%/%album%/$num(%track%,2) - %title%' }]);
+  assert.deepEqual(Tw.cleanLayouts(null), []);
+  const many = [];
+  for (let i = 0; i < 50; i++) many.push({ name: 'L' + i, mask: '%title%' });
+  assert.equal(Tw.cleanLayouts(many).length, 40);
+  assert.equal(Tw.namesFromMask('Music/%albumartist%/%album%/$num(%track%,2) - %title%', { albumArtist: 'A:B*C?"D<E>F|G', album: 'Alb/um', track: '1', title: 'Hi: there?' }, '.mp3'), 'Music/A-B-C - D-E-F-G/Alb-um/01 - Hi- there.mp3');
+  assert.equal(Tw.namesFromMask('Music/%albumartist%/%album%/$num(%track%,2) - %title%', { albumArtist: 'A_B (C) & D', album: 'X, Y!', track: '1', title: 'Song - Mix' }, '.flac'), 'Music/A_B (C) & D/X, Y!/01 - Song - Mix.flac');
+});
+
 test('audioBytesForHash leaves out ID3v2 and FLAC metadata, so copies with other tags hash the same', () => {
   const audio = Buffer.from([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
   const a = Buffer.concat([id3v2Tag(3, [['TIT2', Buffer.concat([Buffer.from([3]), Buffer.from('One')])]]), audio]);

@@ -1177,3 +1177,9 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-covs.fc-cov-hero { width: 96px; height: 96px; border-radius: 9px; box-shadow: 0 2px 8px rgba(80, 60, 20, 0.18); }
 .fc-covthumb { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fc-tagfile .fc-covs { margin-right: 5px; }
+
+/* Build 103: scan more cover files, token buttons and saved naming layouts */
+.fc-covs.fc-cov-hero.has + .fc-cov-more { display: none; }
+.fc-cov-more { align-self: center; }
+.fc-token-note { font-weight: 600; }
+.fc-te-layoutbar { margin-top: 4px; }

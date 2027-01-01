@@ -1278,6 +1278,24 @@
     };
   }
   /* Full details of one MusicBrainz release (all tracks, label, catalog number, genres and sort names). */
+  /* Check a Discogs personal token with one small search request. Uses the same endpoint as discogsSearch. */
+  async function discogsTestToken(token, opts) {
+    const o = opts || {};
+    const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) return { ok: false, error: 'This browser cannot reach Discogs.' };
+    const tok = collapse(token || '');
+    if (!tok) return { ok: false, error: 'Paste your Discogs token first.' };
+    try {
+      const url = DISCOGS_API + '/database/search?type=release&per_page=1&q=test&token=' + encodeURIComponent(tok);
+      const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+      if (res.status === 401) return { ok: false, error: 'Discogs refused the token (HTTP 401). Check the token and try again.' };
+      if (!res.ok) return { ok: false, error: 'Discogs answered with HTTP ' + res.status + '.' };
+      return { ok: true, message: 'Token works. Discogs answered.' };
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      return { ok: false, error: /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token or the network.' : msg };
+    }
+  }
   async function mbRelease(id, opts) {
     const o = opts || {};
     const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
@@ -1397,6 +1415,7 @@
      artist, album, record number, year) and the release type (EP, Single, Compilation). */
   const LEVELS = [
     { id: 'auto', label: 'Auto (guess)', short: 'Auto', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
+    { id: 'structure', label: 'Layout folder (keep)', short: 'Keep', group: 'Structure', under: 'the folders and tracks to organize', keep: true, hint: 'A folder of your saved layout (Music, Lossless, Lossy, Discographies, Albums, Compilations, Soundtracks, Various Artists, Record Labels, Other, Live Recordings, Demos, Bootlegs, Radio Shows, Unsorted). FileCraft keeps its name and sorts the music under it.' },
     { id: 'label', label: 'Record label', short: 'Label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
     { id: 'discography', label: 'Discography (artist)', short: 'Discography', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
     { id: 'album', label: 'Album', short: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
@@ -1418,12 +1437,15 @@
   function isReleaseLevel(id) { return id === 'album' || id === 'album-tracks' || id === 'compilation' || id === 'ep' || id === 'single'; }
   function isMediaLevel(id) { return id === 'record' || id === 'cd' || id === '8track' || id === 'cassette' || id === 'media'; }
   function levelHasRelease(id) { return id === 'auto' || isReleaseLevel(id); }
+  function isStructureLevel(id) { return id === 'structure'; }
   function mediaLabel(id) { return levelInfo(id).media || ''; }
   /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette).
      Also Japanese words: シングル, ミニアルバム, コンピレーション, ベストアルバム, エンディングテーマ and 主題歌 (single), ディスク, アナログ, カセット. */
+  const STRUCTURE_RE = /^(?:music|lossless|lossy|discographies|albums|compilations|soundtracks|various artists|record labels|other|live recordings|demos|bootlegs|radio shows|unsorted)$/i;
   function guessLevel(name) {
     const s = collapse(name || '');
     if (!s) return 'auto';
+    if (STRUCTURE_RE.test(s)) return 'structure';
     if (/\bdiscography\b|ディスコグラフィ/i.test(s)) return 'discography';
     if (/\b(?:compilation|compilations|various artists)\b|コンピレーション|オムニバス|ベストアルバム|ベスト盤/i.test(s) || /(?:^|[\s._\-(\[])v\.?\s?a\.?(?=$|[\s._\-)\]])/i.test(s)) return 'compilation';
     if (/\b8[-\s]?track\b|8トラック/i.test(s)) return '8track';
@@ -1460,6 +1482,11 @@
     const g = guess || {}, up = above || {}, lv = level || 'auto';
     const out = blankContext(lv);
     if (lv === 'label') { out.label = g.label || g.artist || g.album || ''; return out; }
+    if (lv === 'structure') {
+      out.label = up.label || ''; out.artist = up.artist || ''; out.album = up.album || ''; out.catno = up.catno || '';
+      out.year = up.year || ''; out.type = up.type || ''; out.media = up.media || ''; out.disc = up.disc || '';
+      return out;
+    }
     if (lv === 'discography') {
       out.label = g.label || up.label || '';
       out.artist = g.albumArtist || g.artist || g.album || up.artist || '';
@@ -1551,6 +1578,7 @@
   /* Display name for a folder row with its level (not disk safe). */
   function folderLevelName(item) {
     const it = item || {}, g = it.guess || {}, en = it.en || null, lv = it.level || 'auto', above = it.context || {};
+    if (lv === 'structure') return cleanName(it.name);
     if (lv === 'label') return cleanName(g.label || g.album || g.artist || it.name);
     if (lv === 'discography') {
       const ar = g.albumArtist || g.artist || g.album || above.artist || it.name;
@@ -1716,9 +1744,9 @@
     AUDIO_EXT, parseTags, readFileTags, TAG_PREFIX, TAG_FULL_MAX, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, discogsDetails, retryNote, parseAmazon,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, discogsDetails, discogsTestToken, retryNote, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
-    LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
+    LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, isStructureLevel, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
