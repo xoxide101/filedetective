@@ -442,6 +442,15 @@
       const bin = new RegExp('<binary[^>]*id="' + ref[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*>([^<]+)</binary>').exec(xml);
       return bin ? new Blob([Uint8Array.from(atob(bin[1].replace(/\s+/g, '')), (c) => c.charCodeAt(0))]) : null;
     }
+    if ((item.ext === 'djvu' || item.ext === 'djv') && root.FileCraftDjvu) {
+      const file = await blobFor(item, false);
+      if (file.size > 80 * 1024 * 1024) return null;
+      const doc = await root.FileCraftDjvu.open(file);
+      try {
+        const { canvas } = await doc.render(0, { width: 320, height: 0 });
+        return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+      } finally { doc.close(); }
+    }
     if (item.ext === 'pdf' && root.pdfjsLib) {
       const file = await blobFor(item, false);
       if (file.size > 80 * 1024 * 1024) return null;
@@ -482,8 +491,8 @@
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
     if (own) return own.blob;
     const cached = await Store.get('covers', item.id);
-    // Earlier versions cached RAR/7-Zip comics and KF8 books as coverless (false), so those store 0 instead.
-    const packed = ['cbr', 'cb7', 'mobi', 'azw', 'azw3'].includes(item.ext);
+    // Earlier versions cached some formats as coverless (false), so those store 0 instead.
+    const packed = ['cbr', 'cb7', 'mobi', 'azw', 'azw3', 'djvu', 'djv'].includes(item.ext);
     if (cached !== undefined && !(packed && cached === false)) return cached || null;
     let blob = null;
     try {

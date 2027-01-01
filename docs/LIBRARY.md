@@ -25,13 +25,16 @@ Calibre `metadata.opf` and covers, Calibre's `metadata.db` (when the chosen fold
 | EPUB, FB2, MOBI, AZW, AZW3, PRC | Paged, with contents, bookmarks and saved position. |
 | PDF | Contents from the outline, fit and zoom. Scripts are not evaluated. |
 | CBZ, CBT, CBR, CB7 | Fit, zoom, two pages and right-to-left. |
+| DjVu | Page images with fit, zoom and two pages; no contents or text search. |
 | HTML, TXT, Markdown | Shown as sanitised text pages. |
+
+DjVu is read with the vendored [djvu-rs](../js/vendor/djvu/NOTICE.md). It needs the page served over http(s), refuses files over 512 MB, and opens single-file documents only, not ones split across several files.
 
 CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/libarchive/NOTICE.md), which is loaded only when one is opened. They need the page served over http(s), not opened from disk. Archives over 1 GB are refused, comics over 300 MB get a drawn cover, and their `ComicInfo.xml` is used by the reader but not when scanning.
 
 Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE.md) MOBI module. KF8/AZW3 and HUFF/CDIC books need the page served over http(s); opened from disk, only the simpler older MOBI books open.
 
-Not supported: DjVu. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
 
 ## Music and video
 

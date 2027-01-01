@@ -355,12 +355,31 @@
     };
   }
 
+  async function djvuSource(blob) {
+    const doc = await root.FileCraftDjvu.open(blob);
+    return {
+      count: doc.count, toc: [],
+      async render(i, boxW, boxH, fit, zoom) {
+        const dpr = Math.min(2, root.devicePixelRatio || 1);
+        const box = fit === 'actual' ? { actual: 96 * zoom * dpr } : { width: boxW * zoom * dpr, height: fit === 'width' ? 0 : boxH * zoom * dpr };
+        const { canvas, inchW, inchH } = await doc.render(i, box);
+        /* The picture is never decoded above its own resolution, so the display size is set separately. */
+        const scale = (fit === 'width' ? boxW / inchW : fit === 'actual' ? 96 : Math.min(boxW / inchW, boxH / inchH)) * zoom;
+        canvas.style.width = Math.floor(inchW * scale) + 'px';
+        canvas.style.height = Math.floor(inchH * scale) + 'px';
+        return canvas;
+      },
+      destroy() { doc.close(); },
+    };
+  }
+
   async function openSource(name, blob) {
     const n = name.toLowerCase(), x = extOf(n);
     if (x === 'epub') return epubSource(blob);
     if (x === 'fb2' || x === 'fbz' || n.endsWith('.fb2.zip')) return fb2Source(blob, n);
     if (['mobi', 'azw', 'azw3', 'prc'].includes(x)) return mobiSource(blob);
     if (x === 'pdf') return pdfSource(blob);
+    if (x === 'djvu' || x === 'djv') return djvuSource(blob);
     if (['cbz', 'cbt', 'cbr', 'cb7'].includes(x)) return comicSource(blob, n);
     if (['html', 'htm', 'xhtml'].includes(x)) return textSource(blob, true);
     if (x === 'txt' || x === 'md') return textSource(blob, false);

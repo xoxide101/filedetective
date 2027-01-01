@@ -6,7 +6,7 @@
   const Store = window.FileCraftLibStore;
   const Sources = window.FileCraftLibSources;
 
-  const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'txt', 'md', 'html', 'htm', 'xhtml'];
+  const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
 
   const view = { shelf: 'all', query: '', sort: 'title', group: null, limit: PAGE };
