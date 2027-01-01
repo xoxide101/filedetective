@@ -3,7 +3,17 @@ html.lib-open-page { overflow: hidden; }
 .fc-lib-ctx .fc-ctx-shelves button { width: auto; border: 1px solid var(--line-2); padding: 4px 9px; }
 .fc-tshelf, .lib-tag { display: inline-block; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 11px; color: var(--amber); white-space: nowrap; }
 /* The reading type: an icon the size of the file type chip (Bk, Mg, Np, Cm), each in its own colour. */
-.fc-typecol { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.fc-typecol { display: flex; align-items: center; gap: 2px; flex: none; }
+/* A compact two-line row: tick box, thumbnail, file type and reading icons side by side, then name over info. */
+#fc-list .fc-tree-row .fc-item-main { padding: 2px 3px; gap: 4px; }
+#fc-list .fc-tree-row .fc-item-main > .fc-chip.sm, #fc-list .fc-typecol .fc-chip.sm { min-width: 27px; height: 16px; padding: 0 3px; border-radius: 4px; }
+#fc-list .fc-typecol .fc-chip.fc-read { min-width: 21px; font-size: 9px; letter-spacing: 0; }
+/* Rows without a reading icon leave its place empty, so the names line up. */
+#fc-list:has(.fc-read) .fc-item-main > .fc-chip.sm { margin-right: 23px; }
+#fc-list .fc-covs.fc-cov-tree { width: 20px; height: 20px; margin: 0; }
+/* The blank spacer only lines files up with folder arrows; without folders it is wasted room. */
+#fc-list:not(:has(button.fc-twisty)) .fc-twisty-gap { display: none; }
+#fc-list:not(:has(button.fc-twisty)) .fc-tree-row .fc-selbox { margin-right: 3px; }
 .fc-chip.fc-read.books { --k: #1d4ed8; }
 .fc-chip.fc-read.magazines { --k: #a21caf; }
 .fc-chip.fc-read.newspapers { --k: #1f2937; }
