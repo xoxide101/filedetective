@@ -11,6 +11,30 @@ const Imports = require('../js/library/imports');
 const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
+const LibArchive = require('../js/reader/libarch');
+
+test('libarch: bulk reading unpacks once and matches by full path; protected and oversized archives are refused', async () => {
+  const fake = (over) => {
+    const log = { unpacked: 0, closed: 0 };
+    const client = Object.assign({
+      hasEncryptedData: async () => null,
+      listFiles: async () => [{ type: 'DIR', path: 'a/', size: 0 }, { type: 'FILE', path: 'a/1.png', size: 1 }, { type: 'FILE', path: '__proto__/2.png', size: 1 }],
+      extractFiles: async () => { log.unpacked++; return [{ path: 'a/1.png', fileData: 'one' }, { path: '__proto__/2.png', fileData: 'two' }]; },
+    }, over);
+    return { log, options: { bulk: true, connect: async () => ({ client, failed: new Promise(() => {}), close: () => log.closed++ }) } };
+  };
+  const ok = fake();
+  const arc = await LibArchive.open({ size: 10 }, ok.options);
+  assert.deepEqual(arc.entries.map((e) => e.name), ['a/1.png', '__proto__/2.png']);
+  assert.deepEqual(await Promise.all(arc.entries.map((e) => arc.read(e))), ['one', 'two']);
+  assert.equal(ok.log.unpacked, 1);
+
+  const locked = fake({ hasEncryptedData: async () => true });
+  await assert.rejects(LibArchive.open({ size: 10 }, locked.options), /password protected/);
+  assert.equal(locked.log.closed, 1);
+  const bomb = fake({ listFiles: async () => [{ type: 'FILE', path: 'x', size: 2 ** 32 }] });
+  await assert.rejects(LibArchive.open({ size: 10 }, bomb.options), /safety size limit/);
+});
 
 test('art: sidecar front, spine and back are found, and folder-wide names only when the folder holds one title', () => {
   const files = new Map(['dune.epub', 'dune.front.jpg', 'dune-back.png', 'binder.jpg', 'back.jpg'].map((n) => [n, n]));

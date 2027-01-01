@@ -397,12 +397,21 @@
       return r && r.cover ? new Blob([r.cover.bytes], { type: r.cover.mime }) : null;
     }
     const A = root.FileCraftArchive;
-    if (item.ext === 'cbz' || item.ext === 'epub') {
-      const zip = await A.zip(await blobFor(item, false));
-      const images = zip.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
-      let pick = images[0];
-      if (item.ext === 'epub') pick = images.find((e) => /cover/i.test(e.name)) || images[0];
-      return pick ? new Blob([await zip.read(pick)]) : null;
+    if (['cbz', 'cbr', 'cb7', 'epub'].includes(item.ext)) {
+      const file = await blobFor(item, false);
+      const L = root.FileCraftLibArchive;
+      const packed = item.ext !== 'epub' && L.kind(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+      // RAR and 7-Zip are unpacked in memory, so very large ones keep a plain cover.
+      if (packed && file.size > 300 * 1024 * 1024) return null;
+      const arc = packed ? await L.open(file) : await A.zip(file);
+      try {
+        const images = arc.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
+        let pick = images[0];
+        if (item.ext === 'epub') pick = images.find((e) => /cover/i.test(e.name)) || images[0];
+        return pick ? new Blob([await arc.read(pick)]) : null;
+      } finally {
+        if (arc.close) arc.close();
+      }
     }
     if (item.ext === 'mobi' || item.ext === 'azw' || item.ext === 'azw3') {
       const book = await A.mobi(await blobFor(item, false));
@@ -456,7 +465,9 @@
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
     if (own) return own.blob;
     const cached = await Store.get('covers', item.id);
-    if (cached !== undefined) return cached || null;
+    // Earlier versions cached RAR/7-Zip comics as coverless (false), so those store 0 instead.
+    const packed = item.ext === 'cbr' || item.ext === 'cb7';
+    if (cached !== undefined && !(packed && cached === false)) return cached || null;
     let blob = null;
     try {
       const source = await Store.get('sources', item.source);
@@ -468,7 +479,7 @@
       if (/permission|again/i.test(e.message)) return null; // try again once access returns
       blob = null;
     }
-    await Store.put('covers', item.id, blob || false);
+    await Store.put('covers', item.id, blob || (packed ? 0 : false));
     return blob;
   }
 

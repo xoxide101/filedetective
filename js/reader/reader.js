@@ -268,15 +268,23 @@
     const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
     let arc;
     if (head[0] === 0x50 && head[1] === 0x4b) arc = await A().zip(blob);
-    else if (head[0] === 0x52 && head[1] === 0x61 && head[2] === 0x72) throw new Error('This comic is a RAR archive (CBR). RAR comics are not supported yet.');
-    else if (head[0] === 0x37 && head[1] === 0x7a) throw new Error('This comic is a 7-Zip archive (CB7). CB7 comics are not supported yet.');
+    else if (root.FileCraftLibArchive.kind(head)) arc = await root.FileCraftLibArchive.open(blob, { bulk: true });
     else if (/\.cbt$/i.test(name)) arc = await A().tar(blob);
     else throw new Error('This is not a readable comic archive.');
     const pages = arc.entries.filter((e) => IMAGE.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name)).sort((a, b) => ARCHIVE_ORDER.compare(a.name, b.name));
-    if (!pages.length) throw new Error('No pictures were found in this comic.');
     const src = imagePages(pages, (e) => arc.read(e));
-    const info = arc.entries.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
-    if (info && root.FileCraftLibImports) src.rtl = root.FileCraftLibImports.comicInfo(decodeText(await arc.read(info))).rtl;
+    if (arc.close) {
+      const destroy = src.destroy;
+      src.destroy = () => { destroy(); arc.close(); };
+    }
+    try {
+      if (!pages.length) throw new Error('No pictures were found in this comic.');
+      const info = arc.entries.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
+      if (info && root.FileCraftLibImports) src.rtl = root.FileCraftLibImports.comicInfo(decodeText(await arc.read(info))).rtl;
+    } catch (e) {
+      src.destroy();
+      throw e;
+    }
     return src;
   }
 

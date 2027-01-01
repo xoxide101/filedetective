@@ -24,10 +24,12 @@ Calibre `metadata.opf` and covers, `ComicInfo.xml` and Kodi `.nfo` files are rea
 |---|---|
 | EPUB, FB2, MOBI, AZW, PRC | Paged, with contents, bookmarks and saved position. |
 | PDF | Contents from the outline, fit and zoom. Scripts are not evaluated. |
-| CBZ, CBT | Fit, zoom, two pages and right-to-left. |
+| CBZ, CBT, CBR, CB7 | Fit, zoom, two pages and right-to-left. |
 | HTML, TXT, Markdown | Shown as sanitised text pages. |
 
-Not supported: CBR, CB7, DjVu, KF8-only AZW3, HUFF/CDIC-compressed MOBI and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/libarchive/NOTICE.md), which is loaded only when one is opened. They need the page served over http(s), not opened from disk. Archives over 1 GB are refused, comics over 300 MB get a drawn cover, and their `ComicInfo.xml` is used by the reader but not when scanning.
+
+Not supported: DjVu, KF8-only AZW3, HUFF/CDIC-compressed MOBI and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
 
 ## Music and video
 
@@ -41,7 +43,7 @@ Art is taken, in this order, from:
 
 1. Pictures you load in the case view, including one full wrap that is cut into back, spine and front.
 2. Pictures next to the item: `Title.spine.jpg`, `Title.back.jpg`, or `spine.jpg` and `back.jpg` in its folder.
-3. Pictures inside an EPUB or CBZ.
+3. Pictures inside an EPUB or CBZ (front covers are also read from CBR and CB7).
 
 Online search is optional: Cover Art Archive (music), Open Library (books) and Openverse. Each shows what will be sent before you press **Search**. Check a picture's licence before sharing it.
 
