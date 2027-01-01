@@ -2132,8 +2132,11 @@
       if (scanned >= maxFiles || bytesRead >= maxBytes) { truncated = true; break; }
       scanned++;
       const name = it.file.name, ext = extOf(name);
-      if (!TEXT_EXT.has(ext)) continue;
-      if ((it.file.size || 0) > maxFileBytes) { skipped++; continue; }
+      const base = { key: id + ':' + it.rel, folderId: id, folderName: rec.name || '', rel: it.rel, name: name, size: it.file.size || 0, mtimeMs: it.file.lastModified || 0 };
+      if (typeof onProgress === 'function' && scanned % 10 === 0) { try { onProgress({ id: id, name: rec.name || '', done: scanned, total: Math.min(total, maxFiles), file: it.rel }); } catch (e) { /* ignore */ } }
+      /* Build 114: every scanned file is a name hit (name and path); text files also match on content. */
+      if (!TEXT_EXT.has(ext)) { docs.push(Object.assign({}, base, { text: '', nameOnly: true })); continue; }
+      if ((it.file.size || 0) > maxFileBytes) { skipped++; docs.push(Object.assign({}, base, { text: '', nameOnly: true, tooBig: true })); continue; }
       let text = '';
       try {
         const buf = await it.file.arrayBuffer();
@@ -2141,9 +2144,9 @@
         text = new TextDecoder('utf-8').decode(buf).replace(/\u0000/g, '');
         if (ext === 'html' || ext === 'htm' || ext === 'xml') text = text.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ');
         text = text.replace(/\s+/g, ' ').trim().slice(0, 200000);
-      } catch (e) { skipped++; continue; }
-      if (text) { docs.push({ key: id + ':' + it.rel, folderId: id, folderName: rec.name || '', rel: it.rel, name: name, size: it.file.size || 0, mtimeMs: it.file.lastModified || 0, text: text }); textFiles++; }
-      if (typeof onProgress === 'function' && scanned % 10 === 0) { try { onProgress({ id: id, name: rec.name || '', done: scanned, total: Math.min(total, maxFiles), file: it.rel }); } catch (e) { /* ignore */ } }
+      } catch (e) { skipped++; docs.push(Object.assign({}, base, { text: '', nameOnly: true })); continue; }
+      if (text) { docs.push(Object.assign({}, base, { text: text })); textFiles++; }
+      else docs.push(Object.assign({}, base, { text: '', nameOnly: true }));
     }
     return { id: id, name: rec.name || '', docs: docs, scanned: scanned, textFiles: textFiles, skipped: skipped, total: total, truncated: truncated || total > scanned, files: rec.files || [], dirs: rec.dirs || [] };
   }
