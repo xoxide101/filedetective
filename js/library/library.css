@@ -32,8 +32,10 @@ html.lib-open-page { overflow: hidden; }
 .fc-viewswitch { display: flex; align-self: flex-start; width: max-content; margin-bottom: 10px; padding: 3px; gap: 3px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--card); }
 .fc-viewswitch button { border: 0; border-radius: 999px; padding: 5px 16px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; }
 .fc-viewswitch button[aria-pressed="true"] { background: var(--amber-2); color: #fff; }
-/* Showing just what is selected in the file list: no shelves, search or sort. */
-.lib.is-scoped :is(.lib-tabs, .lib-bar input, .lib-bar select) { display: none; }
+/* Showing just what is selected in the file list: no shelves or sort. */
+.lib.is-scoped :is(.lib-tabs, .lib-bar select) { display: none; }
+.lib-track.is-playing { background: var(--card); }
+.lib-track.is-playing :is(i, b) { color: var(--amber); }
 .lib-album { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .lib-album-art { flex: none; width: min(200px, 100%); }
 .lib-album-info { flex: 1 1 260px; min-width: 0; }
@@ -46,8 +48,18 @@ html.lib-open-page { overflow: hidden; }
 .lib-track b { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
 .lib-track small { color: var(--dim); }
 .lib-track-play:hover b, .lib-track-play:focus-visible b { color: var(--amber); }
-.lib-one { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.lib-one .lib-card { width: min(260px, 100%); }
+.lib-one { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 16px; }
+.lib-one-item { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(220px, 100%); }
+.lib-one .lib-card { width: 100%; }
+.lib-preview { flex: 1 1 280px; min-width: 0; max-width: 620px; }
+.lib-preview h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 15px; }
+.lib-preview-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; height: clamp(320px, 60vh, 620px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); }
+.lib-preview-stage :is(img, canvas) { max-width: 100%; max-height: 100%; object-fit: contain; }
+.lib-preview-stage video { max-width: 100%; max-height: 100%; }
+.lib-preview-stage audio { width: 92%; }
+.lib-preview-stage iframe { width: 100%; height: 100%; border: 0; }
+.lib-preview-stage .lib-facts { padding: 12px; text-align: center; }
+.lib-preview-nav { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; color: var(--dim); }
 .lib-one .lib-more { display: none; }
 .lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--card); }
 .lib-bar b { font-family: var(--serif); font-size: 20px; }

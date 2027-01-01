@@ -33,10 +33,13 @@
     media = handle = null;
   }
 
+  const announce = (id) => root.dispatchEvent(new CustomEvent('fc-lib-playing', { detail: { id } }));
+
   function stop() {
     save(false);
     token++;
     release();
+    announce(null);
     if (bar) bar.remove();
     const closed = current;
     bar = current = null;
@@ -49,6 +52,7 @@
     const mine = ++token;
     const item = opts.queue[opts.index];
     current = { onSave: (s) => opts.onSave(item, s), onClose: opts.onClose };
+    announce(item.id);
     if (!bar) { bar = el('div', 'lib-player'); bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Player'); document.body.append(bar); }
     const video = window.FileCraftLibCore.VIDEO.test(item.name) || item.shelf === 'video';
     bar.classList.toggle('is-video', video);

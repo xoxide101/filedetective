@@ -291,9 +291,9 @@
   Core.registerAction({
     id: 'play', label: 'Play', order: 10,
     test: (i) => i.shelf === 'music' || i.shelf === 'video' || Core.AUDIO.test(i.name) || Core.VIDEO.test(i.name),
-    run: async (item) => {
+    run: async (item, list) => {
       const key = (item.shelf === 'music' ? item.album : item.series) || '';
-      const queue = key ? items.filter((x) => x.shelf === item.shelf && ((x.shelf === 'music' ? x.album : x.series) || '') === key).sort(Core.seriesOrder) : [item];
+      const queue = list || (key ? items.filter((x) => x.shelf === item.shelf && ((x.shelf === 'music' ? x.album : x.series) || '') === key).sort(Core.seriesOrder) : [item]);
       say('');
       await window.FileCraftPlayer.play({
         queue, index: Math.max(0, queue.findIndex((x) => x.id === item.id)),
@@ -338,9 +338,9 @@
     },
   });
 
-  async function runAction(action, item) {
+  async function runAction(action, item, list) {
     say('Opening ' + item.title + '…');
-    try { await action.run(item); }
+    try { await action.run(item, list); }
     catch (e) { say(e && e.name === 'AbortError' ? '' : (e && e.message) || String(e)); }
   }
   function primary(item) {
@@ -502,7 +502,7 @@
   const COVER_NAME = /^(cover|folder|front|poster)\.(jpe?g|png|webp|gif)$/i;
   const folderCovers = new WeakMap();
   const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
-  let drawn = '', picked = '', followedFor = '';
+  let drawn = '', picked = '', followedFor = '', playing = null;
 
   function itemsIn(node) {
     const seen = new Map();
@@ -562,9 +562,12 @@
     return holder;
   }
 
-  function trackRow(item) {
-    return el('li', { class: 'lib-track', oncontextmenu: (e) => { e.preventDefault(); itemMenu(item); } },
-      el('button', { type: 'button', class: 'lib-track-play', onclick: () => primary(item) },
+  /* A track plays on through the ones listed with it, tagged as an album or not. */
+  const playFrom = (item, tracks) => runAction(Core.actionsFor(item)[0], item, tracks);
+
+  function trackRow(item, at, tracks) {
+    return el('li', { class: 'lib-track' + (item.id === playing ? ' is-playing' : ''), 'data-id': item.id, oncontextmenu: (e) => { e.preventDefault(); itemMenu(item); } },
+      el('button', { type: 'button', class: 'lib-track-play', onclick: () => playFrom(item, tracks) },
         el('i', { text: item.index ? String(item.index) : '▶' }), el('b', { text: item.title }), el('small', { text: item.artist || item.ext.toUpperCase() })),
       el('button', { type: 'button', class: 'lib-track-more', title: 'More actions', 'aria-label': 'More actions for ' + item.title, text: '⋯', onclick: () => itemMenu(item) }));
   }
@@ -577,17 +580,42 @@
       el('div', { class: 'lib-album-info' },
         head.album && head.album !== sel.name ? el('h3', { text: head.album }) : null,
         el('p', { class: 'lib-facts', text: [head.albumArtist || head.artist, head.year, count(tracks.length, 'track')].filter(Boolean).join(' · ') }),
+        btn('▶ Play album', () => playFrom(head, tracks), 'primary'),
         el('ol', { class: 'lib-tracks' }, ...tracks.map(trackRow))));
+  }
+
+  /* One preview, kept while the same file stays selected so a redraw does not restart it. */
+  let peek = null;
+  function previewFor(sel) {
+    if (!peek || peek.key !== sel.key) {
+      dropPreview();
+      const made = window.FileCraftPreview && sel.file ? window.FileCraftPreview(sel.file) : null;
+      peek = made && Object.assign(made, { key: sel.key });
+    }
+    return peek && peek.node;
+  }
+  function dropPreview() {
+    if (peek) peek.destroy();
+    peek = null;
   }
 
   function renderOne(sel) {
     const item = known.get(keyOf(sel.name, sel.size));
     if (!item) {
-      body.append(el('p', { class: 'lib-empty', text: sel.name + ' is not a book, comic, magazine, newspaper, track or video. File details shows what it is.' }));
-      return Core.shelfFor(sel.name, sel.name);
+      const shelf = Core.shelfFor(sel.name, sel.name);
+      const shown = previewFor(sel);
+      body.append(el('p', { class: 'lib-empty', text: sel.name + (shelf ? ' is not in the Library yet.' : ' is not a book, comic, magazine, newspaper, track or video. File details shows what it is.') }));
+      if (shown) body.append(el('div', { class: 'lib-one' }, shown));
+      return shelf;
     }
-    body.append(el('div', { class: 'lib-one' }, card(item),
-      el('div', { class: 'lib-actions' }, ...Core.actionsFor(item).filter((a) => a.id !== 'inspect').map((a) => btn(a.label, () => runAction(a, item), a.order === 10 ? 'primary' : '')))));
+    const state = progress[item.id];
+    const label = (a) => (a.order === 10 && state && !state.done && state.fraction > 0
+      ? 'Continue ' + (a.id === 'play' ? 'playing' : 'reading') + ' · ' + Math.max(1, Math.round(state.fraction * 100)) + '%'
+      : a.label);
+    body.append(el('div', { class: 'lib-one' },
+      el('div', { class: 'lib-one-item' }, card(item),
+        el('div', { class: 'lib-actions' }, ...Core.actionsFor(item).filter((a) => a.id !== 'inspect').map((a) => btn(label(a), () => runAction(a, item), a.order === 10 ? 'primary' : '')))),
+      previewFor(sel)));
     return false;
   }
 
@@ -626,6 +654,9 @@
     scope.textContent = sel ? 'Whole library' : 'Selected item';
     const key = selectionKey(sel);
     if (key !== drawn) { drawn = key; body.scrollTop = 0; }
+    /* A search left over from the whole library has no say in what the selection shows. */
+    if (sel && view.query) { view.query = ''; view.searched = false; box.querySelector('input[type="search"]').value = ''; }
+    if (!sel || sel.node) dropPreview();
     if (sel) {
       body.replaceChildren();
       const missing = sel.node ? renderFolder(sel) : renderOne(sel);
@@ -678,11 +709,27 @@
     if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
   }
 
+  /* Searching looks through the whole library; clearing the search goes back to the selection. */
+  function search_(query) {
+    if (query && view.scope === 'selected' && selection()) {
+      view.searched = true;
+      view.scope = 'all';
+      view.shelf = 'all';
+      view.group = null;
+    } else if (!query && view.searched) {
+      view.searched = false;
+      view.scope = 'selected';
+    }
+    view.query = query;
+    view.limit = PAGE;
+    render();
+  }
+
   function build() {
     let timer = 0;
     const search = el('input', {
       type: 'search', placeholder: 'Search the library', 'aria-label': 'Search the library',
-      oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { view.query = e.target.value.trim(); view.limit = PAGE; render(); }, 150); },
+      oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
     const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; render(); } },
       ...[['title', 'Title'], ['author', 'Author / artist'], ['added', 'Newest files'], ['year', 'Year / issue date']].map(([v, t]) => el('option', { value: v, text: t })));
@@ -756,10 +803,17 @@
   function hide() {
     if (!box) return;
     box.hidden = true;
+    dropPreview();
+    drawn = '';
     place();
     remember(false);
     window.dispatchEvent(new Event('fc-lib-hidden'));
   }
+
+  window.addEventListener('fc-lib-playing', (e) => {
+    playing = e.detail.id;
+    if (box) for (const row of box.querySelectorAll('.lib-track')) row.classList.toggle('is-playing', row.dataset.id === playing);
+  });
 
   window.addEventListener('fc-lib-art', (e) => {
     const url = coverUrls.get(e.detail.id);
@@ -781,6 +835,7 @@
     if ((here ? here.key : '') !== picked) {
       view.scope = 'selected';
       view.limit = PAGE;
+      if (!busy) say('');
       render();
     } else if (view.scope === 'selected' && selectionKey(here) !== drawn) render();
   });
@@ -844,7 +899,28 @@
     return Core.SHELVES.filter((s) => names.some((n) => Core.canShelve(n, s.id)));
   }
 
-  window.FileCraftLibrary = { show, hide, assign, shelvesFor, placed, openItem };
+  /* The Read tab in File details: open the reader straight away, keeping the same place as the Library. */
+  const canRead = (name) => /\.fb2\.zip$/i.test(name) || (READABLE.includes(Core.ext(name)) && !/\.zip$/i.test(name));
+  async function read(file) {
+    let item = null;
+    try {
+      await Sources.syncFileCraft(() => {});
+      item = (await Store.all('items')).find((i) => i.name === file.name && i.size === file.size);
+    } catch (e) { /* the reader still opens; the place is kept by name and size */ }
+    const key = Sources.stateKey(item || { name: file.name, size: file.size });
+    window.FileCraftReader.open({
+      name: file.name, title: (item && item.title) || file.name, blob: file, rtl: item && item.rtl,
+      state: await Store.get('state', key).catch(() => null),
+      onSave: async (s) => {
+        const next = Object.assign({}, await Store.get('state', key), s, { at: Date.now() });
+        if (item) progress[item.id] = next;
+        await Store.put('state', key, next);
+      },
+      onClose: () => { if (shown()) render(); },
+    });
+  }
+
+  window.FileCraftLibrary = { show, hide, assign, shelvesFor, placed, openItem, canRead, read };
   /* What is already on the shelves, so the file list can say so before the Library is opened. */
   reload().catch(() => { /* no storage: badges fall back to the file name */ window.dispatchEvent(new CustomEvent('fc-lib-index')); });
 })();
