@@ -79,6 +79,15 @@
       if (!byDir.has(d)) byDir.set(d, new Map());
       byDir.get(d).set(e.name.toLowerCase(), e);
     }
+    // Calibre's database, if the chosen folder holds one: it is newer than the metadata.opf backups.
+    const calibre = new Map();
+    for (const e of entries) {
+      if (e.name.toLowerCase() !== 'metadata.db' || !root.FileCraftSqlite || e.size > 256 * 1024 * 1024) continue;
+      try {
+        const db = root.FileCraftSqlite.open(new Uint8Array(await (await e.blob()).arrayBuffer()));
+        for (const [folder, row] of Imports.calibre(db)) calibre.set((dirOf(e.path) + folder + '/').toLowerCase(), row);
+      } catch (err) { /* not a Calibre library, or damaged: use the files themselves */ }
+    }
     const calibreDirs = new Set();
     const items = [];
     const cache = new Map();
@@ -132,6 +141,8 @@
           } catch (err) { /* unknown encoding: keep the file name */ }
         }
         if (opf) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, await meta(opf, Imports.opf)); }
+        const row = calibre.get(dir.toLowerCase());
+        if (row) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, row); }
         const info = files.get('comicinfo.xml');
         if (info && item.shelf === 'comics') {
           const m = await meta(info, Imports.comicInfo);

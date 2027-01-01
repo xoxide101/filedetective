@@ -62,6 +62,32 @@
     };
   }
 
+  /* Calibre's metadata.db, read through FileCraftSqlite: book folder (lower case) -> details. */
+  function calibre(db) {
+    const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
+    const authors = byId(db.table('authors')), series = byId(db.table('series'));
+    const links = (name, column, names) => {
+      const out = new Map();
+      for (const l of db.table(name).sort((a, b) => a.id - b.id)) {
+        const hit = names.get(l[column]);
+        // Calibre stores a comma inside an author's name as "|".
+        if (hit) out.set(l.book, (out.get(l.book) || []).concat(String(hit.name).replace(/\|/g, ',')));
+      }
+      return out;
+    };
+    const writers = links('books_authors_link', 'author', authors);
+    const inSeries = links('books_series_link', 'series', series);
+    const out = new Map();
+    for (const b of db.table('books')) {
+      const name = (inSeries.get(b.id) || [])[0] || '';
+      out.set(String(b.path || '').toLowerCase(), {
+        title: b.title || '', author: (writers.get(b.id) || []).join(', '),
+        series: name, index: name ? numOf(b.series_index) : null, year: yearOf(b.pubdate),
+      });
+    }
+    return out;
+  }
+
   function comicInfo(xml) {
     const d = parseXml(xml);
     return {
@@ -237,7 +263,7 @@
     return out;
   }
 
-  const api = { parseXml, opf, comicInfo, fb2, nfo, itunes, matchByPath, opds, jellyfin, plex, audiobookshelf, resolveUrl, extForType };
+  const api = { parseXml, opf, calibre, comicInfo, fb2, nfo, itunes, matchByPath, opds, jellyfin, plex, audiobookshelf, resolveUrl, extForType };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibImports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

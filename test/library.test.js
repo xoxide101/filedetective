@@ -12,6 +12,40 @@ const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
 const LibArchive = require('../js/reader/libarch');
+const Sqlite = require('../js/library/sqlite');
+
+let DatabaseSync = null;
+try { ({ DatabaseSync } = require('node:sqlite')); } catch (e) { /* Node below 22.5 */ }
+
+test('calibre metadata.db: books, authors and series are read across many pages and overflowing rows', { skip: !DatabaseSync }, () => {
+  const file = path.join(os.tmpdir(), 'fc-calibre-' + process.pid + '.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`PRAGMA page_size=512;
+      CREATE TABLE books ( id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT 'Unknown' COLLATE NOCASE,
+        pubdate TIMESTAMP, series_index REAL NOT NULL DEFAULT 1.0, path TEXT NOT NULL DEFAULT "", UNIQUE(id, path));
+      CREATE TABLE authors ( id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, UNIQUE(name) );
+      CREATE TABLE series ( id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE );
+      CREATE TABLE books_authors_link ( id INTEGER PRIMARY KEY, book INTEGER NOT NULL, author INTEGER NOT NULL );
+      CREATE TABLE books_series_link ( id INTEGER PRIMARY KEY, book INTEGER NOT NULL, series INTEGER NOT NULL );`);
+    const add = db.prepare('INSERT INTO books (title, pubdate, series_index, path) VALUES (?, ?, ?, ?)');
+    for (let i = 1; i <= 300; i++) add.run('Book ' + i, '0101-01-01 00:00:00+00:00', 1, 'A/Book ' + i + ' (' + i + ')');
+    const long = 'Long '.repeat(600);
+    add.run(long, '1998-05-01 00:00:00+00:00', 2.5, 'Frank Herbert/Dune (301)');
+    db.exec(`INSERT INTO authors VALUES (1, 'Herbert| Frank'), (2, 'Émile Zola');
+      INSERT INTO series VALUES (7, 'Dune Saga');
+      INSERT INTO books_authors_link VALUES (1, 301, 1), (2, 301, 2);
+      INSERT INTO books_series_link VALUES (1, 301, 7);`);
+    db.close();
+    const books = Imports.calibre(Sqlite.open(new Uint8Array(fs.readFileSync(file))));
+    assert.equal(books.size, 301);
+    assert.deepEqual(books.get('frank herbert/dune (301)'), { title: long, author: 'Herbert, Frank, Émile Zola', series: 'Dune Saga', index: 2.5, year: '1998' });
+    assert.deepEqual(books.get('a/book 7 (7)'), { title: 'Book 7', author: '', series: '', index: null, year: '' });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+  assert.throws(() => Sqlite.open(new Uint8Array(1024)), /Not an SQLite/);
+});
 
 test('libarch: bulk reading unpacks once and matches by full path; protected and oversized archives are refused', async () => {
   const fake = (over) => {

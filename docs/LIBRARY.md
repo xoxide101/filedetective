@@ -12,7 +12,7 @@ Open it with the Library button, or add `#library` to the page address. Library 
 
 PDF and text files are shelved by folder name: put magazines under a `Magazines` folder and newspapers under `Newspapers`.
 
-Calibre `metadata.opf` and covers, `ComicInfo.xml` and Kodi `.nfo` files are read automatically. An iTunes or Apple Music library XML can be imported from **Sources**. Calibre's `metadata.db` is not read.
+Calibre `metadata.opf` and covers, Calibre's `metadata.db` (when the chosen folder holds the library root; title, authors, series and year), `ComicInfo.xml` and Kodi `.nfo` files are read automatically. An iTunes or Apple Music library XML can be imported from **Sources**.
 
 ### Library servers
 
