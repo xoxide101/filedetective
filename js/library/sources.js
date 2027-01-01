@@ -71,6 +71,29 @@
     return b.size > 40 * 1024 * 1024 ? '' : b.text();
   };
 
+  /* RAR and 7-Zip are unpacked in memory, so very large comics are not looked inside. */
+  const MAX_UNPACK = 300 * 1024 * 1024;
+
+  /* A ZIP, or RAR/7-Zip whatever the extension says; null when it is too large to unpack. */
+  async function openComic(blob) {
+    const L = root.FileCraftLibArchive;
+    if (!L || !L.kind(new Uint8Array(await blob.slice(0, 4).arrayBuffer()))) return root.FileCraftArchive.zip(blob);
+    return blob.size > MAX_UNPACK ? null : L.open(blob);
+  }
+
+  async function innerComicInfo(entry) {
+    // Do not fetch a whole large comic only to find it cannot be a ZIP.
+    if (entry.size > MAX_UNPACK && root.FileCraftLibArchive && root.FileCraftLibArchive.kind(await entry.head(4))) return '';
+    const arc = await openComic(await entry.blob());
+    if (!arc) return '';
+    try {
+      const inner = arc.entries.find((x) => /(^|\/)comicinfo\.xml$/i.test(x.name));
+      return inner ? new TextDecoder().decode(await arc.read(inner)) : '';
+    } finally {
+      if (arc.close) arc.close();
+    }
+  }
+
   /* ---------- scan: entries -> library items, reading other apps' metadata ---------- */
   async function buildItems(sourceId, entries, onProgress) {
     const byDir = new Map();
@@ -148,11 +171,10 @@
           const m = await meta(info, Imports.comicInfo);
           Core.applyMeta(item, { series: m.series, author: m.author, rtl: m.rtl });
         }
-        if ((item.ext === 'cbz') && root.FileCraftArchive) {
+        if (['cbz', 'cbr', 'cb7'].includes(item.ext) && root.FileCraftArchive) {
           try {
-            const zip = await root.FileCraftArchive.zip(await e.blob());
-            const inner = zip.entries.find((x) => /(^|\/)comicinfo\.xml$/i.test(x.name));
-            if (inner) Core.applyMeta(item, Imports.comicInfo(new TextDecoder().decode(await zip.read(inner))));
+            const xml = await innerComicInfo(e);
+            if (xml) Core.applyMeta(item, Imports.comicInfo(xml));
           } catch (err) { /* damaged archive: list it by name */ }
         }
       }
@@ -410,11 +432,8 @@
     const A = root.FileCraftArchive;
     if (['cbz', 'cbr', 'cb7', 'epub'].includes(item.ext)) {
       const file = await blobFor(item, false);
-      const L = root.FileCraftLibArchive;
-      const packed = item.ext !== 'epub' && L.kind(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
-      // RAR and 7-Zip are unpacked in memory, so very large ones keep a plain cover.
-      if (packed && file.size > 300 * 1024 * 1024) return null;
-      const arc = packed ? await L.open(file) : await A.zip(file);
+      const arc = item.ext === 'epub' ? await A.zip(file) : await openComic(file);
+      if (!arc) return null;
       try {
         const images = arc.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
         let pick = images[0];

@@ -30,7 +30,7 @@ Calibre `metadata.opf` and covers, Calibre's `metadata.db` (when the chosen fold
 
 DjVu is read with the vendored [djvu-rs](../js/vendor/djvu/NOTICE.md). It needs the page served over http(s), refuses files over 512 MB, and opens single-file documents only, not ones split across several files.
 
-CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/libarchive/NOTICE.md), which is loaded only when one is opened. They need the page served over http(s), not opened from disk. Archives over 1 GB are refused, comics over 300 MB get a drawn cover, and their `ComicInfo.xml` is used by the reader but not when scanning.
+CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/libarchive/NOTICE.md), which is loaded only when one is opened. They need the page served over http(s), not opened from disk. Archives over 1 GB are refused. Scanning reads their `ComicInfo.xml` for series and order; above 300 MB it is skipped and the comic gets a drawn cover.
 
 Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE.md) MOBI module. KF8/AZW3 and HUFF/CDIC books need the page served over http(s); opened from disk, only the simpler older MOBI books open.
 
