@@ -361,6 +361,15 @@
         await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
         return canvas;
       },
+      async detail(i, width) {
+        const page = await doc.getPage(i + 1);
+        const base = page.getViewport({ scale: 1 });
+        /* Capped so a broadsheet page does not run a phone out of canvas memory. */
+        const vp = page.getViewport({ scale: Math.min(width / base.width, Math.sqrt(16e6 / (base.width * base.height))) });
+        const canvas = el('canvas', { width: Math.ceil(vp.width), height: Math.ceil(vp.height) });
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        return canvas;
+      },
       destroy() { doc.destroy(); },
     };
   }
@@ -379,6 +388,7 @@
         canvas.style.height = Math.floor(inchH * scale) + 'px';
         return canvas;
       },
+      async detail(i, width) { return (await doc.render(i, { width: Math.min(width, 4000), height: 0 })).canvas; },
       destroy() { doc.close(); },
     };
   }
@@ -415,7 +425,7 @@
   async function open(opts) {
     close();
     const saved = opts.state || {};
-    const prefs = Object.assign({ size: 100, fit: 'page', zoom: 1, spread: false, rtl: null }, saved.prefs);
+    const prefs = Object.assign({ size: 100, fit: 'page', zoom: 1, spread: false, rtl: null, mag: 2.5 }, saved.prefs);
     const pos = Object.assign({ section: 0, frac: 0 }, saved.pos);
     const bookmarks = (saved.bookmarks || []).slice();
     const status = el('span', { class: 'rd-status', text: 'Opening…' });
@@ -424,15 +434,22 @@
     const tools = el('div', { class: 'rd-tools' });
     const slider = el('input', { type: 'range', class: 'rd-slider', min: '0', max: '1000', value: '0', 'aria-label': 'Position' });
     const btn = (label, title, fn) => el('button', { type: 'button', class: 'btn sm', title, 'aria-label': title, text: label, onclick: fn });
+    const view = el('div', { class: 'rd-view' }, stage);
+    const zoombar = el('div', { class: 'rd-zoom' });
     const box = el('div', { class: 'rd', role: 'dialog', 'aria-label': 'Reader' },
       el('header', { class: 'rd-bar' }, btn('✕', 'Close reader', close), el('b', { class: 'rd-title', text: opts.title || opts.name }), tools),
-      el('div', { class: 'rd-mid' }, side, stage),
-      el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status));
+      el('div', { class: 'rd-mid' }, side, view),
+      el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status, zoombar));
     document.body.append(box);
 
     const c = current = { opts, box, source: null, fraction: saved.fraction || 0, pageOverflow: document.documentElement.style.overflow };
     document.documentElement.style.overflow = 'hidden';
-    let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve();
+    let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve(), lens = null, lensButton = null;
+    const setLens = (on) => {
+      if (!lens) return;
+      lens.set(on);
+      lensButton.setAttribute('aria-pressed', String(lens.on));
+    };
 
     c.save = () => {
       if (!source || !opts.onSave) return;
@@ -460,6 +477,7 @@
         status.textContent = (n > 1 ? 'Part ' + (pos.section + 1) + '/' + n + ' · ' : '') + 'page ' + (page + 1) + '/' + pages;
       }
       slider.value = String(Math.round(c.fraction * 1000));
+      if (lens) lens.refresh();
       c.save();
     }
 
@@ -472,7 +490,11 @@
       if (prefs.spread && pos.section > 0 && pos.section + 1 < n) ids.push(pos.section + 1);
       const w = stage.clientWidth / ids.length, h = stage.clientHeight;
       const nodes = [];
-      for (const i of ids) nodes.push(await source.render(i, w, h, prefs.fit, prefs.zoom));
+      for (const i of ids) {
+        const node = await source.render(i, w, h, prefs.fit, prefs.zoom);
+        node.dataset.page = i;
+        nodes.push(node);
+      }
       if (current !== c) return;
       const wrap = el('div', { class: 'rd-pages fit-' + prefs.fit + (ids.length > 1 ? ' two' : '') });
       wrap.style.setProperty('--zoom', prefs.zoom);
@@ -592,7 +614,8 @@
     c.onKey = (e) => {
       if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.key !== 'Escape') return;
       const map = { ArrowRight: rtl() ? -1 : 1, ArrowLeft: rtl() ? 1 : -1, PageDown: 1, PageUp: -1, ' ': 1 };
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') { if (lens && lens.on) setLens(false); else close(); }
+      else if ((e.key === 'z' || e.key === 'Z') && !e.ctrlKey && !e.metaKey && !e.altKey && lens) setLens(!lens.on);
       else if (map[e.key] && source) turn(map[e.key]);
       else return;
       e.preventDefault();
@@ -626,15 +649,35 @@
       const fit = el('select', { 'aria-label': 'Fit', onchange: (e) => { prefs.fit = e.target.value; redraw(); } },
         el('option', { value: 'page', text: 'Fit page' }), el('option', { value: 'width', text: 'Fit width' }), el('option', { value: 'actual', text: 'Actual size' }));
       fit.value = prefs.fit;
-      tools.append(fit,
-        btn('−', 'Zoom out', () => { prefs.zoom = Math.max(0.4, prefs.zoom / 1.2); redraw(); }),
-        btn('+', 'Zoom in', () => { prefs.zoom = Math.min(5, prefs.zoom * 1.2); redraw(); }),
-        toggle('Two pages', 'spread', () => prefs.spread), toggle('Right to left', 'rtl', rtl));
+      const level = btn('', 'Reset zoom to 100%', () => setZoom(1));
+      const setZoom = (z) => {
+        prefs.zoom = Math.max(0.4, Math.min(5, z));
+        level.textContent = Math.round(prefs.zoom * 100) + '%';
+        redraw();
+      };
+      level.textContent = Math.round(prefs.zoom * 100) + '%';
+      zoombar.append(fit, btn('−', 'Zoom out', () => setZoom(prefs.zoom / 1.2)), level, btn('+', 'Zoom in', () => setZoom(prefs.zoom * 1.2)));
+      tools.append(toggle('Two pages', 'spread', () => prefs.spread), toggle('Right to left', 'rtl', rtl));
     } else {
-      tools.append(
-        btn('A−', 'Smaller text', () => { prefs.size = Math.max(70, prefs.size - 10); redraw(); }),
-        btn('A+', 'Larger text', () => { prefs.size = Math.min(220, prefs.size + 10); redraw(); }),
-        toggle('Two pages', 'spread', () => prefs.spread));
+      const level = btn('', 'Reset text size to 100%', () => setSize(100));
+      const setSize = (s) => {
+        prefs.size = Math.max(70, Math.min(220, s));
+        level.textContent = prefs.size + '%';
+        redraw();
+      };
+      level.textContent = prefs.size + '%';
+      zoombar.append(btn('A−', 'Smaller text', () => setSize(prefs.size - 10)), level, btn('A+', 'Larger text', () => setSize(prefs.size + 10)));
+      tools.append(toggle('Two pages', 'spread', () => prefs.spread));
+    }
+    if (root.FileCraftMagnifier) {
+      lens = root.FileCraftMagnifier(view, stage, { level: () => prefs.mag, detail: source.detail });
+      lensButton = btn('', 'Magnifier (Z)', () => setLens(!lens.on));
+      lensButton.setAttribute('aria-pressed', 'false');
+      lensButton.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4.5 4.5"/></svg>';
+      const power = el('select', { 'aria-label': 'Magnifier strength', title: 'Magnifier strength', onchange: (e) => { prefs.mag = Number(e.target.value); lens.refresh(); c.save(); } },
+        ...[1.5, 2, 2.5, 3, 4].map((m) => el('option', { value: String(m), text: m + '×' })));
+      power.value = String(prefs.mag);
+      zoombar.append(lensButton, power);
     }
     slider.addEventListener('change', () => {
       const f = Number(slider.value) / 1000;

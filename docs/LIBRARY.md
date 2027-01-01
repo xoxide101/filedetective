@@ -56,6 +56,12 @@ Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE
 
 DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
 
+### Zoom and magnifier
+
+The reader's status bar holds the zoom controls: fit and zoom for PDF, comic and DjVu pages, text size for books. Select the percentage to go back to 100%.
+
+The magnifying-glass button (or **Z**) puts a lens on the page that follows the mouse or a finger, at 1.5× to 4×. On a touch screen it sits above the finger. PDF and DjVu pages are redrawn more sharply inside it. While it is on, turn pages with the arrows; **Esc** turns it off.
+
 ## Music and video
 
 Playback uses the browser's own codecs. A file the browser cannot play says so, and can be saved to open in a desktop player.
