@@ -29,7 +29,7 @@ test('CHANGES.md lists every disk write function and file', () => {
   }
 });
 
-test('only the four listed files write to a folder handle', () => {
+test('only the five listed files write to a folder handle', () => {
   const dir = path.join(ROOT, 'js');
   const writers = [];
   const walk = (d) => {
@@ -42,7 +42,7 @@ test('only the four listed files write to a folder handle', () => {
     }
   };
   walk(dir);
-  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js']);
+  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js', 'js/undolog.js']);
   for (const w of writers) assert.ok(doc.includes('`' + w + '`'), 'CHANGES.md names writer ' + w);
 });
 
@@ -58,10 +58,11 @@ test('limits in CHANGES.md match the code', () => {
   /* tag editor: 300 files */
   assert.ok(app.includes('list.slice(0, 300)'), 'code limit 300 tag editor files');
   assert.ok(doc.includes('**300**'), 'doc limit 300 tag editor files');
-  /* undo: 30 steps */
-  assert.ok(app.includes('list.slice(-30)'), 'code limit 30 undo steps');
-  assert.ok(doc.includes('**30**'), 'doc limit 30 undo steps');
-  assert.ok(app.includes("filecraft-undo") && doc.includes('filecraft-undo'), 'undo store name');
+  /* undo history: 100 entries, ZIP copies up to 64 MB */
+  const undolog = read('js/undolog.js');
+  assert.ok(undolog.includes('KEEP = 100') && doc.includes('**100**'), 'undo history limit');
+  assert.ok(undolog.includes('ZIP_BACKUP_MAX = 64 * 1024 * 1024') && doc.includes('**64 MB**'), 'undo ZIP copy limit');
+  assert.ok(undolog.includes("'filecraft-history'") && doc.includes('filecraft-history'), 'undo store name');
   /* zip: 200 MB per entry, 512 MB total */
   assert.ok(/MAX_ENTRY\s*=\s*200\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_ENTRY 200 MB');
   assert.ok(/MAX_TOTAL\s*=\s*512\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_TOTAL 512 MB');

@@ -1,4 +1,5 @@
-FileCraft v1 (Build 112)
+FileCraft v1 (Build 113)
+- Build 113: one Undo history (top bar) for every rename, move and tag save on disk; it stays after closing the result screen and after a reload.
 - Build 112: readable book spines: the title on two lines in a normal-width font, a format label at the foot of every spine, and one spine for the same title in different formats.
 - Build 111: every Library cover says where it came from (Original, Found, Attached, Generated, Unknown), with filter, sort and correction; a book page of plain text is no longer used as its cover; exports can be loaded back.
 - Build 110: Find artwork and Find missing covers in the Library: one search over many sites, grouped and filterable, you pick the picture; your own search sites, drag or paste, and page pictures with the local server.
