@@ -21,6 +21,7 @@ footer.rd-bar { border-bottom: 0; border-top: 1px solid var(--line); }
 .rd-tap.right { right: 0; }
 .rd-pages { display: flex; min-width: 100%; min-height: 100%; width: max-content; align-items: center; justify-content: center; }
 .rd-pages > * { flex: none; display: block; margin: auto 0; }
+.rd-pages.two > * + * { border-left: 1px solid var(--line-2); }
 .rd-pages.fit-page img { max-width: calc(var(--page-w) * var(--zoom)); max-height: calc(var(--page-h) * var(--zoom)); }
 .rd-pages.fit-width img { width: calc(var(--page-w) * var(--zoom)); height: auto; }
 .rd-pages.fit-actual img { zoom: var(--zoom); }

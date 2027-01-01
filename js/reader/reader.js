@@ -344,6 +344,7 @@
     window.removeEventListener('keydown', c.onKey, true);
     window.removeEventListener('resize', c.onResize);
     c.box.remove();
+    document.documentElement.style.overflow = c.pageOverflow;
     if (c.opts.onClose) c.opts.onClose();
   }
 
@@ -365,7 +366,8 @@
       el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status));
     document.body.append(box);
 
-    const c = current = { opts, box, source: null, fraction: saved.fraction || 0 };
+    const c = current = { opts, box, source: null, fraction: saved.fraction || 0, pageOverflow: document.documentElement.style.overflow };
+    document.documentElement.style.overflow = 'hidden';
     let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve();
 
     c.save = () => {
@@ -431,7 +433,9 @@
       b.columnWidth = Math.floor((width - (cols - 1) * gap) / cols) + 'px';
       b.columnGap = gap + 'px';
       b.fontSize = prefs.size + '%';
-      b.marginLeft = Math.floor((w - width) / 2) + 'px';
+      /* The frame is only as wide as the visible columns, so the next ones are clipped. */
+      frame.style.width = width + 'px';
+      frame.style.marginLeft = Math.floor((w - width) / 2) + 'px';
       d.documentElement.style.setProperty('--page-h', (h - 40) + 'px');
       c.step = width + gap;
       b.transform = 'none';
