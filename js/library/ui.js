@@ -9,7 +9,7 @@
   const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
 
-  const view = { shelf: 'all', query: '', sort: 'title', group: null, limit: PAGE };
+  const view = { shelf: 'all', query: '', sort: 'title', group: null, limit: PAGE, scope: 'selected' };
   let items = [], sources = [], progress = {}, box = null, body = null, statusEl = null, tabs = null, observer = null;
   const coverUrls = new Map();
 
@@ -73,6 +73,7 @@
     const item = known.get(keyOf(name, size));
     if (!item) return say(name + ' is not in the Library yet. Use Add to Library.');
     if (mode === 'read') return primary(item);
+    view.scope = 'all';
     view.shelf = item.shelf;
     view.group = null;
     view.query = item.title;
@@ -191,6 +192,7 @@
         const r = await Sources.addPicked(picks, p, shelf);
         notes.push(r.added + ' added' + (r.duplicates ? ', ' + r.duplicates + ' already in the library' : '') + (r.skipped ? ', ' + r.skipped + ' not a supported type' : '') + (r.session ? ' (' + r.session + ' will need adding again after a reload)' : ''));
       }
+      view.scope = 'all';
       if (shelf) { view.shelf = shelf; view.group = null; }
       return { message: 'Library: ' + notes.join('; ') + '.' };
     });
@@ -493,9 +495,144 @@
     ? el('div', { class: 'lib-shelf' }, ...entries.map(spineOf))
     : el('div', { class: 'lib-grid' }, ...entries.map(card));
 
+  /* ---------- the pane can show only what is selected in the file list ---------- */
+  const selection = () => (box.classList.contains('is-pane') && window.FileCraftSelection ? window.FileCraftSelection() : null);
+  const selectionKey = (sel) => (sel ? sel.key + (sel.node && sel.node.loaded ? '+' : '') : '');
+  const isAudio = (name) => Core.AUDIO.test(name);
+  const COVER_NAME = /^(cover|folder|front|poster)\.(jpe?g|png|webp|gif)$/i;
+  const folderCovers = new WeakMap();
+  const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  let drawn = '', picked = '', followedFor = '';
+
+  function itemsIn(node) {
+    const seen = new Map();
+    for (const f of node.files || []) {
+      const item = f.file && known.get(keyOf(f.name, f.size));
+      if (item) seen.set(item.id, item);
+    }
+    return Array.from(seen.values());
+  }
+
+  /* A folder's picture: its own cover image, else the first cover inside it. */
+  async function findCover(node, load, depth) {
+    await load(node);
+    const art = (node.files || []).find((f) => f.file && COVER_NAME.test(f.name));
+    if (art) return art.file;
+    for (const item of itemsIn(node).sort(Core.seriesOrder).slice(0, 3)) {
+      const blob = await Sources.coverFor(item).catch(() => null);
+      if (blob) return blob;
+    }
+    if (depth < 3) for (const dir of (node.dirs || []).slice(0, 4)) {
+      const blob = await findCover(dir, load, depth + 1);
+      if (blob) return blob;
+    }
+    return null;
+  }
+
+  async function loadFolderCover(cover) {
+    const { node, load, done } = cover.folder;
+    await load(node);
+    done();
+    if (!folderCovers.has(node)) {
+      const blob = await findCover(node, load, 0).catch(() => null);
+      if (!blob) return;
+      folderCovers.set(node, URL.createObjectURL(blob));
+    }
+    cover.style.backgroundImage = 'url("' + folderCovers.get(node) + '")';
+    cover.classList.add('has-art');
+  }
+
+  function folderCover(node, load, done) {
+    const cover = el('span', { class: 'lib-cover' }, el('span', { text: node.name }));
+    cover.folder = { node, load, done };
+    observer.observe(cover);
+    return cover;
+  }
+
+  function folderCard(dir, sel) {
+    const sub = el('small', { text: 'Folder' });
+    const holder = el('div', { class: 'lib-card is-group' });
+    const cover = folderCover(dir, sel.load, () => {
+      const files = (dir.files || []).filter((f) => f.file);
+      const tracks = files.filter((f) => isAudio(f.name)).length;
+      sub.textContent = [dir.dirs.length ? count(dir.dirs.length, 'folder') : '', tracks ? count(tracks, 'track') : files.length ? count(files.length, 'file') : ''].filter(Boolean).join(' · ') || 'Empty';
+      holder.classList.toggle('square', tracks > 0);
+    });
+    holder.append(el('button', { type: 'button', class: 'lib-open', title: dir.name, onclick: () => sel.open(dir) }, cover, el('b', { text: dir.name }), sub));
+    return holder;
+  }
+
+  function trackRow(item) {
+    return el('li', { class: 'lib-track', oncontextmenu: (e) => { e.preventDefault(); itemMenu(item); } },
+      el('button', { type: 'button', class: 'lib-track-play', onclick: () => primary(item) },
+        el('i', { text: item.index ? String(item.index) : '▶' }), el('b', { text: item.title }), el('small', { text: item.artist || item.ext.toUpperCase() })),
+      el('button', { type: 'button', class: 'lib-track-more', title: 'More actions', 'aria-label': 'More actions for ' + item.title, text: '⋯', onclick: () => itemMenu(item) }));
+  }
+
+  function album(sel, tracks) {
+    const head = tracks[0];
+    const cover = folderCover(sel.node, sel.load, () => {});
+    return el('div', { class: 'lib-album' },
+      el('div', { class: 'lib-card square lib-album-art' }, cover),
+      el('div', { class: 'lib-album-info' },
+        head.album && head.album !== sel.name ? el('h3', { text: head.album }) : null,
+        el('p', { class: 'lib-facts', text: [head.albumArtist || head.artist, head.year, count(tracks.length, 'track')].filter(Boolean).join(' · ') }),
+        el('ol', { class: 'lib-tracks' }, ...tracks.map(trackRow))));
+  }
+
+  function renderOne(sel) {
+    const item = known.get(keyOf(sel.name, sel.size));
+    if (!item) {
+      body.append(el('p', { class: 'lib-empty', text: sel.name + ' is not a book, comic, magazine, newspaper, track or video. File details shows what it is.' }));
+      return Core.shelfFor(sel.name, sel.name);
+    }
+    body.append(el('div', { class: 'lib-one' }, card(item),
+      el('div', { class: 'lib-actions' }, ...Core.actionsFor(item).filter((a) => a.id !== 'inspect').map((a) => btn(a.label, () => runAction(a, item), a.order === 10 ? 'primary' : '')))));
+    return false;
+  }
+
+  /* Returns true when something in view should be in the library but is not read yet. */
+  function renderFolder(sel) {
+    const node = sel.node;
+    body.append(el('div', { class: 'lib-crumb' }, sel.up ? btn('‹ Up', sel.up) : null, el('h2', { text: sel.name })));
+    if (!node.loaded) {
+      body.append(el('p', { class: 'lib-empty', text: 'Reading…' }));
+      sel.load(node).then(() => { if (!box.hidden) render(); });
+      return false;
+    }
+    const files = (node.files || []).filter((f) => f.file);
+    const found = itemsIn(node).sort(Core.seriesOrder);
+    const dirs = node.dirs || [];
+    if (dirs.length) body.append(el('div', { class: 'lib-grid' }, ...dirs.map((d) => folderCard(d, sel))));
+    if (found.length) {
+      if (dirs.length) body.append(el('h2', { text: 'Files in this folder' }));
+      body.append(found.every((i) => isAudio(i.name)) ? album(sel, found) : grid(found.slice(0, view.limit)));
+      if (found.length > view.limit) body.append(btn('Show more (' + (found.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
+    } else if (!dirs.length) {
+      body.append(el('p', { class: 'lib-empty', text: files.length ? 'Nothing here to read or play. File details lists the ' + count(files.length, 'file') + '.' : 'This folder is empty.' }));
+    }
+    return files.some((f) => !known.has(keyOf(f.name, f.size)) && Core.shelfFor(f.name, f.name) && !/\.(txt|md|html?|xhtml)$/i.test(f.name));
+  }
+
   function render() {
     if (!box) return;
     observer.disconnect();
+    const here = selection();
+    picked = here ? here.key : '';
+    const sel = view.scope === 'selected' ? here : null;
+    box.classList.toggle('is-scoped', !!sel);
+    const scope = box.querySelector('.lib-scope');
+    scope.hidden = !here;
+    scope.textContent = sel ? 'Whole library' : 'Selected item';
+    const key = selectionKey(sel);
+    if (key !== drawn) { drawn = key; body.scrollTop = 0; }
+    if (sel) {
+      body.replaceChildren();
+      const missing = sel.node ? renderFolder(sel) : renderOne(sel);
+      /* Newly listed files: read them into the library, which redraws when done. */
+      if (missing && followedFor !== key) { followedFor = key; follow(); }
+      return;
+    }
     const counts = {};
     for (const i of items) counts[i.shelf] = (counts[i.shelf] || 0) + 1;
     tabs.replaceChildren(...[{ id: 'all', label: 'Home' }, ...Core.SHELVES].map((s) => el('button', {
@@ -554,7 +691,8 @@
     body = el('main', { class: 'lib-body' });
     box = el('div', { class: 'lib', role: 'dialog', 'aria-label': 'Library', hidden: true },
       el('header', { class: 'lib-bar' },
-        btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }), search, sort,
+        btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }),
+        btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
@@ -581,7 +719,7 @@
     for (const type of ['paste', 'keydown']) box.addEventListener(type, (e) => e.stopPropagation());
     document.body.append(box);
     observer = new IntersectionObserver((found) => {
-      for (const f of found) if (f.isIntersecting) { observer.unobserve(f.target); loadCover(f.target); }
+      for (const f of found) if (f.isIntersecting) { observer.unobserve(f.target); (f.target.folder ? loadFolderCover : loadCover)(f.target); }
     }, { root: body, rootMargin: '200px' });
   }
 
@@ -608,6 +746,7 @@
 
   async function show() {
     if (!box) build();
+    if (box.hidden) view.scope = 'selected';
     box.hidden = false;
     place();
     remember(true);
@@ -619,6 +758,7 @@
     box.hidden = true;
     place();
     remember(false);
+    window.dispatchEvent(new Event('fc-lib-hidden'));
   }
 
   window.addEventListener('fc-lib-art', (e) => {
@@ -634,9 +774,16 @@
   on('fc-libmode-btn', () => (shown() && box.classList.contains('is-pane') ? hide() : showHere()));
   on('fc-view-library', showHere);
   on('fc-view-details', hide);
-  /* Picking a file in the list shows that file. */
-  const list = document.getElementById('fc-list');
-  if (list) list.addEventListener('click', (e) => { if (shown() && e.target.closest('.fc-item-main')) hide(); }, true);
+  /* Picking something else in the list moves the view to it. */
+  window.addEventListener('fc-selection', () => {
+    if (!shown()) return;
+    const here = selection();
+    if ((here ? here.key : '') !== picked) {
+      view.scope = 'selected';
+      view.limit = PAGE;
+      render();
+    } else if (view.scope === 'selected' && selectionKey(here) !== drawn) render();
+  });
   if (app) new MutationObserver(() => {
     if (shown()) place();
     else if (!app.hidden && wanted()) show();
