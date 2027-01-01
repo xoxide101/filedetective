@@ -583,6 +583,9 @@
         a.rel = 'noopener noreferrer';
         about.append(a);
       }
+      if (where === 'front' && (flag === 'generated' || flag === 'unknown')) {
+        about.append(button('Find better art', () => guard(async () => { find.open = true; finder.node.scrollIntoView({ block: 'nearest' }); await finder.search(); })));
+      }
       if (passed) {
         about.append(el('span', 'lib-facts', 'The first page is mostly text, so a made cover is shown instead.'),
           button('Use the page anyway', () => guard(async () => { await set(item, 'front', page, 'first page of the file', { source: 'original' }); draw(); })));
@@ -651,5 +654,5 @@
 
   Core.registerAction({ id: 'art', label: 'Covers and spine', order: 40, test: () => true, run: async (item) => openCase(item) });
 
-  root.FileCraftArt = { get, set, setWrap, flagOf, setFlag, isTextPage, geom, paint, spine, finders, open: openCase };
+  root.FileCraftArt = { get, own: chosen, set, setWrap, flagOf, setFlag, isTextPage, geom, paint, spine, finders, open: openCase };
 })(typeof window !== 'undefined' ? window : globalThis);

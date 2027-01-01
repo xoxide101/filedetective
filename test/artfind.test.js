@@ -53,6 +53,19 @@ test('the server reads a page and a picture, and stops at robots.txt, refusals a
   await assert.rejects(pages.page('file:///etc/passwd'), /http/);
 });
 
+test('only the same ISBN, or title, name and year all agreeing, is certain enough to pick unasked', () => {
+  const q = Find.queryFor({ shelf: 'music', album: 'Abbey Road', title: 'Something', artist: 'The Beatles', year: 1969 });
+  const hit = { name: 'Abbey Road (Remastered)', by: 'The Beatles', year: '1969' };
+  assert.ok(Find.sameWork(q, hit));
+  for (const other of [{ year: '2019' }, { year: '' }, { by: 'Beatles Tribute Band' }, { name: 'Abbey Road (Live)' }, { name: 'Abbey Road Sessions' }]) {
+    assert.ok(!Find.sameWork(q, { ...hit, ...other }), JSON.stringify(other));
+  }
+  assert.ok(Find.sameWork({ title: 'Dune', who: 'Herbert, Frank', year: '1965' }, { name: 'Dune', by: 'Frank Herbert', year: '1965' }));
+  assert.ok(!Find.sameWork({ title: 'Dune', who: '', year: '1965' }, { name: 'Dune', by: '', year: '1965' }));
+  assert.ok(Find.sameWork({ isbn: '9780306406157' }, { isbn: '0306406152' }));
+  assert.ok(!Find.sameWork({ isbn: '' }, { isbn: '9780306406157' }));
+});
+
 test('ISBNs are checked, and searches use the best words known', () => {
   assert.strictEqual(Find.isbnClean('978-0-306-40615-7'), '9780306406157');
   assert.strictEqual(Find.isbnClean('0-8044-2957-X'), '080442957X');
