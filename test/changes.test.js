@@ -260,7 +260,7 @@ test('CHANGES.md and code cover test files for all extensions (Build 105)', () =
   assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
   assert.ok(app.includes('addFiles(files, { byNameOnly: true })') && app.includes('opts.byNameOnly') && doc.includes('`byNameOnly`'), 'test files add by name only');
   assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
-  assert.ok(idx.includes('id="fc-types-make-all"') && /\.\/js\/testfiles\.js\?v=10[5-7]/.test(idx) && /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
+  assert.ok(idx.includes('id="fc-types-make-all"') && /\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
   assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'testfiles.js')), 'testfiles.js exists');
 });
@@ -272,5 +272,17 @@ test('CHANGES.md and code cover name-only samples and real ZIP package parts (Bu
   assert.ok(tf.includes('function contentTypesXml(') && tf.includes('function rootRels(') && tf.includes('PPT_THEME') && tf.includes('OEBPS/toc.ncx') && tf.includes('mergedimage.png'), 'valid ZIP package parts');
   assert.ok(app.includes("'Make test files (' + c.total + ')'") && app.includes("t.how === 'name'") && app.includes('>Sample</button>'), 'Extension list counts all 682 and has Sample buttons');
   assert.ok(app.includes('makeTypeTestFiles(Types.types)') && app.includes('test files and samples'), 'Make all makes all 682 samples');
-  assert.ok(idx.includes('./js/testfiles.js?v=107') && /id="fc-build">Build 1(0[7-9]|[1-9]\d)</.test(idx) && idx.includes('>Make test files (682)<'), 'index Build 107 or later');
+  assert.ok(/\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 1(0[7-9]|[1-9]\d)</.test(idx) && idx.includes('>Make test files (682)<'), 'index Build 107 or later');
+});
+
+test('CHANGES.md and code cover item counts per folder, tree and album (Build 108)', () => {
+  const app = read('js/app.js'), ui = read('js/library/ui.js'), idx = read('index.html'), counts = read('js/counts.js');
+  assert.ok(doc.includes('| **A26** |') && doc.includes('| A26 |') && doc.includes('js/counts.js') && doc.includes('item counts'), 'doc A26 and code map');
+  assert.ok(counts.includes('FileCraftCounts') && counts.includes('function nodeCounts(') && counts.includes('function describe(') && counts.includes('function albumCount('), 'counts.js module');
+  assert.ok(app.includes('Counts.describe(c)') && app.includes('fcCounts') && app.includes('fc-fold-cnt') && app.includes('dirCountText') && app.includes('Counts.short(dc)'), 'app folder and album counts');
+  assert.ok(app.includes('treeFolders += 1 + c.treeFolders') && app.includes('if (ch.fcCounts) child.fcCounts = ch.fcCounts') && app.includes('if (root.fcCounts) node.fcCounts = root.fcCounts'), 'folder counts keep nested folders and picked-tree counts');
+  assert.ok(ui.includes('Counts.treeOnly(c)') && ui.includes('Counts.albumCount(tracks.length, c)') && ui.includes('lib-counts'), 'library counts');
+  assert.ok(idx.includes('./js/counts.js?v=108') && /id="fc-build">Build 1(0[89]|[1-9]\d)</.test(idx) && /js\/library\/ui\.js\?v=1[1-9]/.test(idx), 'index Build 108');
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'counts.js')) && fs.existsSync(path.join(ROOT, 'test', 'counts.test.js')), 'counts files exist');
+  assert.ok(read('README.md').includes('item counts') && doc.includes('N items'), 'docs mention item counts');
 });

@@ -16,9 +16,11 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 108** · 270 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 109** · 275 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
 
-Build 108 adds **Organize music…**: choose your music folder, create the layout, and sort and rename releases into it with your own naming formats, a preview first and **Undo last run** afterwards. Writing to disk needs Chrome or Edge on `https` or `localhost`; other browsers show the preview only. Book items now list cover and binding source links, each marked *free/public domain*, *check licence* or *paid/reference only*.
+Build 109 adds **Organize music…**: choose your music folder, create the layout, and sort and rename releases into it with your own naming formats, a preview first and **Undo last run** afterwards. Writing to disk needs Chrome or Edge on `https` or `localhost`; other browsers show the preview only. Book items now list cover and binding source links, each marked *free/public domain*, *check licence* or *paid/reference only*.
+
+Build 108 adds **item counts** per directory, per folder tree and per album. Folder rows, folder headers and the Album names dialog show items in that folder (files and folders), and the total in its folder tree when subfolders are loaded (a `+` marks an unknown part). The folder header also shows the audio count; Library folder cards show items in the tree; album facts show tracks and items. Counts come from the loaded folder tree or the known counts of a picked folder; nothing is read from disk again.
 
 Build 107 adds **name-only samples** for the 72 unsupported extensions, a **Sample** button on each name-only row, and **Make test files (682)** (610 test files and 72 name-only samples). ZIP package samples were fixed so they open in real readers and apps: DOCX, XLSX and PPTX (and their template and macro alias names, with matching content types), ODT, ODS, ODP, ODG, EPUB, IBOOKS, CBZ, ORA and KRA hold the parts their readers expect. A name-only sample stays **Name only**; it is a small binary file for testing and for apps that open the type.
 
@@ -1723,6 +1725,7 @@ js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
 js/history.js              document history helpers: text-file check, search in names and content, snippets, view list merge, when labels
+js/counts.js              item counts per folder, per loaded folder tree and per album (with a + for unknown parts)
 js/testfiles.js            test files and name-only samples: one small sample for each of the 682 extensions (real BMP/PNG/GIF, WAV/AIFF/MIDI/MP3, real ZIP packages, 72 name-only samples), shared by the app and the checker
 js/app.js                  screen, previews, conversions, samples, extension list, events
 js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
@@ -1733,7 +1736,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             260 node:test tests (identify, hash, zip, tables, types, testfiles, catalog, names, ai, albums, history, library)
+test/*.test.js             265 node:test tests (identify, hash, zip, tables, types, testfiles, counts, catalog, names, ai, albums, history, library)
 tools/check-types.js       runs the detector on the test files from js/testfiles.js, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

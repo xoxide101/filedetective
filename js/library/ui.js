@@ -5,6 +5,7 @@
   const Core = window.FileCraftLibCore;
   const Store = window.FileCraftLibStore;
   const Sources = window.FileCraftLibSources;
+  const Counts = window.FileCraftCounts || null;
 
   const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
@@ -552,12 +553,15 @@
   function folderCard(dir, sel) {
     const sub = el('small', { text: 'Folder' });
     const holder = el('div', { class: 'lib-card is-group' });
-    const cover = folderCover(dir, sel.load, () => {
+    const update = () => {
       const files = (dir.files || []).filter((f) => f.file);
       const tracks = files.filter((f) => isAudio(f.name)).length;
-      sub.textContent = [dir.dirs.length ? count(dir.dirs.length, 'folder') : '', tracks ? count(tracks, 'track') : files.length ? count(files.length, 'file') : ''].filter(Boolean).join(' · ') || 'Empty';
+      const c = Counts && Counts.nodeCounts(dir);
+      sub.textContent = [dir.dirs.length ? count(dir.dirs.length, 'folder') : '', tracks ? count(tracks, 'track') : files.length ? count(files.length, 'file') : '', Counts && c ? Counts.treeOnly(c) : ''].filter(Boolean).join(' · ') || 'Empty';
       holder.classList.toggle('square', tracks > 0);
-    });
+    };
+    if (dir.loaded || dir.fcCounts) update();
+    const cover = folderCover(dir, sel.load, update);
     holder.append(el('button', { type: 'button', class: 'lib-open', title: dir.name, onclick: () => sel.open(dir) }, cover, el('b', { text: dir.name }), sub));
     return holder;
   }
@@ -575,11 +579,13 @@
   function album(sel, tracks) {
     const head = tracks[0];
     const cover = folderCover(sel.node, sel.load, () => {});
+    const c = Counts && Counts.nodeCounts(sel.node);
+    const facts = [head.albumArtist || head.artist, head.year, Counts ? Counts.albumCount(tracks.length, c) : count(tracks.length, 'track')];
     return el('div', { class: 'lib-album' },
       el('div', { class: 'lib-card square lib-album-art' }, cover),
       el('div', { class: 'lib-album-info' },
         head.album && head.album !== sel.name ? el('h3', { text: head.album }) : null,
-        el('p', { class: 'lib-facts', text: [head.albumArtist || head.artist, head.year, count(tracks.length, 'track')].filter(Boolean).join(' · ') }),
+        el('p', { class: 'lib-facts', text: facts.filter(Boolean).join(' · ') }),
         btn('▶ Play album', () => playFrom(head, tracks), 'primary'),
         el('ol', { class: 'lib-tracks' }, ...tracks.map(trackRow))));
   }
@@ -622,7 +628,8 @@
   /* Returns true when something in view should be in the library but is not read yet. */
   function renderFolder(sel) {
     const node = sel.node;
-    body.append(el('div', { class: 'lib-crumb' }, sel.up ? btn('‹ Up', sel.up) : null, el('h2', { text: sel.name })));
+    const fc = Counts && Counts.nodeCounts(node);
+    body.append(el('div', { class: 'lib-crumb' }, sel.up ? btn('‹ Up', sel.up) : null, el('h2', { text: sel.name }), fc ? el('small', { class: 'lib-facts lib-counts', text: Counts.describe(fc) }) : null));
     if (!node.loaded) {
       body.append(el('p', { class: 'lib-empty', text: 'Reading…' }));
       sel.load(node).then(() => { if (!box.hidden) render(); });
@@ -644,6 +651,7 @@
 
   function render() {
     if (!box) return;
+    if (Counts) Counts.bump();
     observer.disconnect();
     const here = selection();
     picked = here ? here.key : '';
