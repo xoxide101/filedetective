@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 106** · 258 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make the test files for Case files: **Test file** on a supported row, or **Make test files (610)** for every supported extension.
+**Build 107** · 260 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 107 adds **name-only samples** for the 72 unsupported extensions, a **Sample** button on each name-only row, and **Make test files (682)** (610 test files and 72 name-only samples). ZIP package samples were fixed so they open in real readers and apps: DOCX, XLSX and PPTX (and their template and macro alias names, with matching content types), ODT, ODS, ODP, ODG, EPUB, IBOOKS, CBZ, ORA and KRA hold the parts their readers expect. A name-only sample stays **Name only**; it is a small binary file for testing and for apps that open the type.
 
 Build 106 adds **Library mode**: shelves for music, video, books, comics, magazines and newspapers, a built-in reader and player, and a **Library view** that shows what is selected in the file list. The phone or browser Back button closes the reader, and **Play album** plays a folder's tracks in order. The Library view previews the selected item, and File details has a **Read** tab for books and comics. Nothing is uploaded.
 
@@ -1594,9 +1596,11 @@ shows a card that says what the section is for:
   are alias names (`.jpeg`, `.docm`, `.cbr`, `.potx`…).
 - **— Unsupported** (72): name only; FileCraft has no byte check yet and marks
   such files **Name only**. This is the to-do list: each row shows apps that
-  open the file and the next step to add a real check.
+  open the file and the next step to add a real check. Each row also has a
+  **Sample** button that makes a small sample file; FileCraft still marks it
+  **Name only**.
 
-Every supported row has a **Test file** button, and the bar above the list has **Make test files (610)**: both make the same small test file as the checker and add it to Case files (Temp, this browser only; nothing is written to disk). Most test files are tiny made byte or text headers. BMP and PNG are real 64 × 40 pictures (GIF 1 × 1), WAV and AIFF are 8 seconds of 16-bit music with ID3 tags and a BMP cover, MIDI is a 4-second format 1 tune at 120 BPM in 4/4, and MP3 is a real file with ID3 tags and a BMP cover. ZIP packages (DOCX, XLSX, EPUB, CBZ, KRA …) are real ZIP archives. The samples come from `js/testfiles.js`, used by both the app and `tools/check-types.js`. The two `.ts` rows make `test-bytes.ts` and `test-text.ts`; every other test file is `test.<ext>`. A test file whose name is already in Case files is not added again; alias samples with the same bytes as their target type are all added.
+Every supported row has a **Test file** button, every name-only row has a **Sample** button, and the bar above the list has **Make test files (682)**: they make the same small files as the checker and add them to Case files (Temp, this browser only; nothing is written to disk). Most test files are tiny made byte or text headers. BMP and PNG are real 64 × 40 pictures (GIF 1 × 1), WAV and AIFF are 8 seconds of 16-bit music with ID3 tags and a BMP cover, MIDI is a 4-second format 1 tune at 120 BPM in 4/4, and MP3 is a real file with ID3 tags and a BMP cover. ZIP packages are real ZIP archives: DOCX, XLSX and PPTX (and their template and macro alias names, with matching content types) have the content types, relationships and parts their readers expect; ODT, ODS, ODP, ODG, EPUB and IBOOKS store `mimetype` first and uncompressed with manifest, styles, metadata and NCX; CBZ holds real PNG pages, and ORA and KRA hold real PNG images. The name-only samples are mostly neutral binary bytes with the extension in the file; DIB is a real 64 × 40 DIB body, COM is a tiny DOS program, and lz, lzo, hdf, vpk and wad carry the format start block. The samples come from `js/testfiles.js`, used by both the app and `tools/check-types.js`. The two `.ts` rows make `test-bytes.ts` and `test-text.ts`; every other file is `test.<ext>`. A file whose name is already in Case files is not added again; alias samples with the same bytes as their target type are all added.
 
 Rows also show **Apps that open it** where known: 407 of 682 rows have this
 line (335 supported, 72 unsupported). Supported rows get apps from the public
@@ -1717,7 +1721,7 @@ js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
 js/history.js              document history helpers: text-file check, search in names and content, snippets, view list merge, when labels
-js/testfiles.js            test files: one small sample for each supported extension (real BMP/PNG/GIF, WAV/AIFF/MIDI/MP3, real ZIP packages), shared by the app and the checker
+js/testfiles.js            test files and name-only samples: one small sample for each of the 682 extensions (real BMP/PNG/GIF, WAV/AIFF/MIDI/MP3, real ZIP packages, 72 name-only samples), shared by the app and the checker
 js/app.js                  screen, previews, conversions, samples, extension list, events
 js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
 server/server.js           local library server: static page, HTTP API, job queue
@@ -1727,7 +1731,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             256 node:test tests (identify, hash, zip, tables, types, testfiles, catalog, names, ai, albums, history)
+test/*.test.js             260 node:test tests (identify, hash, zip, tables, types, testfiles, catalog, names, ai, albums, history, library)
 tools/check-types.js       runs the detector on the test files from js/testfiles.js, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

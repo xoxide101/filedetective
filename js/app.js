@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 106;
+  const BUILD = 107;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -8412,9 +8412,10 @@
   const TYPES_ABOUT = {
     supported: '<article class="fc-tacard ok"><h3>✓ Supported extensions</h3>' +
       '<p><b>What this section is for:</b> These types are found from the file itself. FileCraft reads the bytes (a signature or the file structure) or the readable text, then checks the file name. Each one has a made test file in the automated tests.</p>' +
-      '<p>Each row shows how FileCraft finds the type, what it does with the file (view → convert), and, where known, apps that open it. Use <b>Test file</b> on a row to make one small valid test file for that type, or <b>Make test files</b> above to make one for every supported extension; both add the files to Case files (Temp, this browser only) and do not change files on disk.</p></article>',
+      '<p>Each row shows how FileCraft finds the type, what it does with the file (view → convert), and, where known, apps that open it. Use <b>Test file</b> on a row to make one small valid test file for that type, or <b>Make test files (682)</b> above to make one for every extension: 610 test files for supported types and 72 name-only samples. Both add the files to Case files (Temp, this browser only) and do not change files on disk.</p></article>',
     unsupported: '<article class="fc-tacard warn"><h3>— Unsupported extensions</h3>' +
       '<p><b>What this section is for:</b> These types are known by name only. FileCraft has no byte check for them yet. For these files it says "Only the name says …" and marks them <b>Name only</b>; the bytes are not proof.</p>' +
+      '<p><b>Each name-only row has a Sample button.</b> It makes a small sample file and adds it to Case files. FileCraft still marks it <b>Name only</b> (the name is the only clue), so you can test that path and open the file in apps that support the type.</p>' +
       '<p><b>This is the to-do list.</b> Each row shows apps that open the file and the next step to add a real check. When a check is added and passes, the row moves to Supported.</p></article>',
   };
   function openTypes() {
@@ -8434,7 +8435,7 @@
     const setCount = (id, n) => { const el = $(id); if (el) el.textContent = String(n); };
     setCount('fc-tsw-all', c.total); setCount('fc-tsw-sup', c.checked); setCount('fc-tsw-uns', c.name);
     const mkAll = $('fc-types-make-all');
-    if (mkAll) mkAll.textContent = 'Make test files (' + c.checked + ')';
+    if (mkAll) mkAll.textContent = 'Make test files (' + c.total + ')';
     const canMakeAll = !!(TestFiles && Types && TestFiles.count(all) > 0);
     if (mkAll) mkAll.disabled = !!state.busy || !canMakeAll;
     document.querySelectorAll('[data-action="types-state"]').forEach((b) => {
@@ -8467,7 +8468,9 @@
       const extra = (t.app ? '<i class="fc-tapp"><b>Apps that open it:</b> ' + esc(t.app) + '</i>' : '') + (!t.v && t.todo ? '<i class="fc-todo"><b>Next step:</b> ' + esc(t.todo) + '</i>' : '');
       const canMake = !!(TestFiles && TestFiles.has(t));
       const act = (t.v ? '<span class="fc-tyes" title="Supported: FileCraft finds this type from the bytes or text, and a made test file passes">✓ Supported</span>' : '<span class="fc-tno" title="Unsupported: name only, no byte test yet">— Unsupported</span>') +
-        (canMake ? '<button class="btn sm fc-tmake" type="button" data-action="types-make-one" data-ext="' + esc(t.ext) + '" data-how="' + esc(t.how) + '" title="Make a small valid test file for .' + esc(t.ext) + ' and add it to Case files">Test file</button>' : '');
+        (canMake ? (t.how === 'name'
+          ? '<button class="btn sm fc-tmake" type="button" data-action="types-make-one" data-ext="' + esc(t.ext) + '" data-how="name" title="Make a small sample file for .' + esc(t.ext) + ' (name only: FileCraft has no byte test for this type yet) and add it to Case files">Sample</button>'
+          : '<button class="btn sm fc-tmake" type="button" data-action="types-make-one" data-ext="' + esc(t.ext) + '" data-how="' + esc(t.how) + '" title="Make a small valid test file for .' + esc(t.ext) + ' and add it to Case files">Test file</button>') : '');
       html.push('<div class="fc-trow' + (t.v ? ' is-on' : '') + '">' +
         '<span class="fc-text">.' + esc(t.ext) + '</span>' +
         '<span class="fc-tinfo"><b>' + esc(t.name) + '</b><i>' + info + '</i>' + extra + '</span>' +
@@ -8478,7 +8481,7 @@
     const none = '<div class="fc-msg">No extensions match that search. ' + (st === 'supported' ? 'Press Unsupported to look at the name-only list.' : st === 'unsupported' ? 'Press Supported to look at the checked list.' : '') + '</div>';
     list.innerHTML = html.length ? html.join('') : none;
   }
-  /* Make test files for the given catalog entries (all supported entries when list is empty) and add them to Case files. */
+  /* Make a test file or name-only sample for the given catalog entries (all entries when list is empty) and add them to Case files. */
   async function makeTypeTestFiles(entries) {
     if (state.busy) return;
     if (!TestFiles) { toast('The test file maker is not loaded. Reload the page and try again.'); return; }
@@ -8486,17 +8489,20 @@
     const list = (entries && entries.length ? entries : all).filter((t) => TestFiles.has(t));
     if (!list.length) { toast('No test file is available for that type.'); return; }
     const one = list.length === 1;
+    const nName = list.filter((t) => t.how === 'name').length;
+    const nSup = list.length - nName;
+    const what = one ? (nName ? 'sample' : 'test file') : (nName && nSup ? 'test files and samples' : nName ? 'samples' : 'test files');
     state.busy = true;
     const mkAll = $('fc-types-make-all');
     const label = (text, off) => { if (mkAll) { mkAll.textContent = text; mkAll.disabled = !!off; } };
-    label(one ? 'Making the test file…' : 'Making test files…', true);
+    label(one ? (nName ? 'Making the sample…' : 'Making the test file…') : (nName && nSup ? 'Making test files and samples…' : nName ? 'Making samples…' : 'Making test files…'), true);
     try {
       const files = [];
       for (let i = 0; i < list.length; i++) {
         const s = await TestFiles.build(list[i], all);
         if (!s) continue;
         files.push(new File([s.bytes], s.name, { type: s.mime || 'application/octet-stream', lastModified: Date.now() }));
-        if (!one && i > 0 && i % 20 === 0) label('Making test files… ' + (i + 1) + ' of ' + list.length, true);
+        if (!one && i > 0 && i % 20 === 0) label('Making ' + what + '… ' + (i + 1) + ' of ' + list.length, true);
       }
       if (!files.length) { toast('No test file could be made.'); return; }
       closeTypes();
@@ -8505,9 +8511,9 @@
       const nAdded = typeof added === 'number' ? added : files.length;
       if (!nAdded) return; /* addFiles already said the names are in Case files */
       const skipped = files.length - nAdded;
-      toast(one ? 'Made ' + files[0].name + ' and added it to Case files.' : 'Made ' + nAdded + ' test files and added them to Case files.' + (skipped ? ' ' + skipped + ' already in Case files.' : ''));
+      toast(one ? 'Made ' + files[0].name + ' and added it to Case files.' : 'Made ' + nAdded + ' ' + what + ' and added them to Case files.' + (skipped ? ' ' + skipped + ' already in Case files.' : ''));
     } catch (e) {
-      toast('Could not make the test file' + (one ? '' : 's') + ': ' + (e.message || e));
+      toast('Could not make the ' + what + ': ' + (e.message || e));
     } finally {
       state.busy = false;
       if (mkAll) mkAll.disabled = false;
@@ -8728,7 +8734,7 @@
       return;
     }
     if (a === 'types-make-all') {
-      if (Types) makeTypeTestFiles(Types.types.filter((x) => x.v));
+      if (Types) makeTypeTestFiles(Types.types);
       return;
     }
     if (a === 'library') { openLibraryScreen(); return; }
