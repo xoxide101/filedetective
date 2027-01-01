@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 110** · 285 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 111** · 287 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 111 marks every Library cover **Original**, **Found**, **Attached**, **Generated** or **Unknown**, and lets you filter, sort and correct it. A book whose first page is only text now gets a made cover instead, with **Use the page anyway**.
 
 Build 110 adds **Find artwork** and **Find missing covers…** in the Library: one search over Open Library, iTunes, Internet Archive, Wikimedia Commons, Google Books, Cover Art Archive, Openverse, Discogs and TMDB, shown by source with filters, for you to pick from. You can add your own search sites and drag or paste a picture. It sends only the words you see to the ticked sites, when you press Search. With the local server it also reads pictures from a page you name and searches Deezer. Keys are optional and stay in your browser; Google Books often refuses searches without one.
 

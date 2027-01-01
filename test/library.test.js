@@ -11,6 +11,29 @@ const Imports = require('../js/library/imports');
 const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
+
+test('a picture is flagged by where it came from, never guessed', () => {
+  assert.equal(Art.autoFlag({}, true), 'original');
+  assert.equal(Art.autoFlag({ coverPath: 'a/cover.jpg', coverUrl: 'https://server/cover.jpg' }, true), 'original');
+  assert.equal(Art.autoFlag({ coverUrl: 'https://catalog/cover' }, true), 'unknown');
+  assert.equal(Art.autoFlag({}, false), 'generated');
+});
+
+test('a page of print is told apart from a cover', () => {
+  const W = 240, H = 360;
+  const page = (paint) => {
+    const data = new Uint8ClampedArray(W * H * 4).fill(255);
+    paint((x0, y0, w, h, rgb) => {
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) data.set(rgb, (y * W + x) * 4);
+    });
+    return Art.looksLikeText(data, W, H);
+  };
+  const lines = (box) => { for (let y = 30; y < 320; y += 11) for (let x = 20; x < 210; x += 14) box(x, y, 10, 4, [30, 30, 30]); };
+  assert.equal(page(lines), true);
+  assert.equal(page((box) => box(0, 0, W, H, [30, 60, 120])), false, 'a coloured cover');
+  assert.equal(page((box) => { box(40, 60, 160, 24, [20, 20, 20]); box(70, 110, 100, 10, [20, 20, 20]); }), false, 'a plain title page');
+  assert.equal(page((box) => { lines(box); box(40, 60, 160, 160, [40, 40, 40]); }), false, 'a page holding a large picture');
+});
 const LibArchive = require('../js/reader/libarch');
 const Kindle = require('../js/reader/kindle');
 const Sqlite = require('../js/library/sqlite');

@@ -13,6 +13,7 @@
   const view = { shelf: 'all', query: '', sort: 'title', group: null, limit: PAGE, scope: 'selected' };
   let items = [], sources = [], progress = {}, box = null, body = null, statusEl = null, tabs = null, observer = null;
   const coverUrls = new Map();
+  const artFlags = new Map();
 
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -445,17 +446,52 @@
   function paintCover(node, item) {
     node.dataset.id = item.id;
     const url = coverUrls.get(item.id);
+    badge(node, item.id);
     if (url) node.style.backgroundImage = 'url("' + url + '")';
     else observer.observe(node);
   }
+  /* Where the picture came from, worked out once per item. */
+  function badge(node, id) {
+    const flag = artFlags.get(id);
+    if (flag) node.dataset.art = window.FileCraftArtModel.FLAGS[flag];
+  }
+  async function flagFor(item) {
+    if (!artFlags.has(item.id) && window.FileCraftArt) artFlags.set(item.id, await window.FileCraftArt.flagOf(item).catch(() => 'unknown'));
+    return artFlags.get(item.id);
+  }
+  /* Filtering or sorting by source needs every flag first; draws again when they are in. */
+  let flagging = false;
+  function needFlags(list) {
+    const missing = list.filter((i) => !artFlags.has(i.id));
+    if (!missing.length) return false;
+    if (!flagging) {
+      flagging = true;
+      (async () => {
+        try {
+          for (const [n, item] of missing.entries()) {
+            if (n % 20 === 0) say('Checking covers… ' + n + ' of ' + missing.length);
+            await flagFor(item);
+          }
+          say('');
+        } finally { flagging = false; }
+        render();
+      })();
+    }
+    return true;
+  }
+  const FLAG_ORDER = ['generated', 'unknown', 'found', 'attached', 'original'];
+  const byFlag = (a, b) => FLAG_ORDER.indexOf(artFlags.get((a.group ? a.items[0] : a).id)) - FLAG_ORDER.indexOf(artFlags.get((b.group ? b.items[0] : b).id));
   async function loadCover(node) {
     const item = items.find((i) => i.id === node.dataset.id);
     if (!item) return;
     const blob = await Sources.coverFor(item).catch(() => null);
-    if (!blob) return;
-    if (!coverUrls.has(item.id)) coverUrls.set(item.id, URL.createObjectURL(blob));
-    node.style.backgroundImage = 'url("' + coverUrls.get(item.id) + '")';
-    node.classList.add('has-art');
+    if (blob) {
+      if (!coverUrls.has(item.id)) coverUrls.set(item.id, URL.createObjectURL(blob));
+      node.style.backgroundImage = 'url("' + coverUrls.get(item.id) + '")';
+      node.classList.add('has-art');
+    }
+    await flagFor(item);
+    badge(node, item.id);
   }
 
   function card(entry) {
@@ -690,7 +726,9 @@
       return;
     }
 
-    const shelfItems = view.shelf === 'all' ? items : items.filter((i) => i.shelf === view.shelf);
+    let shelfItems = view.shelf === 'all' ? items : items.filter((i) => i.shelf === view.shelf);
+    if ((view.art || view.sort === 'art') && needFlags(shelfItems)) return;
+    if (view.art) shelfItems = shelfItems.filter((i) => artFlags.get(i.id) === view.art);
     if (view.group) {
       const g = Core.group(shelfItems, 'title').find((x) => x.key === view.group);
       if (g) {
@@ -700,7 +738,7 @@
       view.group = null;
     }
 
-    if (view.shelf === 'all' && !view.query) {
+    if (view.shelf === 'all' && !view.query && !view.art) {
       const going = Core.continueList(items, progress, 12);
       if (going.length) body.append(el('h2', { text: 'Continue' }), grid(going));
       for (const s of Core.SHELVES) {
@@ -711,8 +749,10 @@
     }
 
     const found = shelfItems.filter((i) => Core.matches(i, view.query));
-    const entries = view.query ? Core.sortItems(found, view.sort) : Core.group(found, view.sort);
-    if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : 'Nothing on this shelf yet.' }));
+    const order = view.sort === 'art' ? 'title' : view.sort;
+    const entries = view.query ? Core.sortItems(found, order) : Core.group(found, order);
+    if (view.sort === 'art') entries.sort(byFlag);
+    if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : view.art ? 'No covers here are ' + window.FileCraftArtModel.FLAGS[view.art] + '.' : 'Nothing on this shelf yet.' }));
     if (view.shelf !== 'all' && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find missing covers…', () => window.FileCraftFind.batch(entries))));
     body.append(grid(entries.slice(0, view.limit)));
     if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
@@ -741,14 +781,22 @@
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
     const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; render(); } },
-      ...[['title', 'Title'], ['author', 'Author / artist'], ['added', 'Newest files'], ['year', 'Year / issue date']].map(([v, t]) => el('option', { value: v, text: t })));
+      ...[['title', 'Title'], ['author', 'Author / artist'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+    const artFilter = el('select', {
+      'aria-label': 'Show covers', onchange: (e) => {
+        view.art = e.target.value;
+        view.limit = PAGE;
+        if (view.art && view.scope === 'selected' && selection()) { view.scope = 'all'; view.group = null; }
+        render();
+      },
+    }, el('option', { value: '', text: 'Any cover' }), ...Object.entries((window.FileCraftArtModel || {}).FLAGS || {}).map(([v, t]) => el('option', { value: v, text: t })));
     statusEl = el('div', { class: 'lib-status', role: 'status', 'aria-live': 'polite' });
     tabs = el('nav', { class: 'lib-tabs', role: 'tablist' });
     body = el('main', { class: 'lib-body' });
     box = el('div', { class: 'lib', role: 'dialog', 'aria-label': 'Library', hidden: true },
       el('header', { class: 'lib-bar' },
         btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }),
-        btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort,
+        btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort, artFilter,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
@@ -828,6 +876,7 @@
     const url = coverUrls.get(e.detail.id);
     if (url) URL.revokeObjectURL(url);
     coverUrls.delete(e.detail.id);
+    artFlags.delete(e.detail.id);
     render();
   });
 

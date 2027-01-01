@@ -88,6 +88,9 @@ html.lib-open-page { overflow: hidden; }
 .lib-card.is-group .lib-cover { box-shadow: 4px -4px 0 -1px var(--line-2); }
 .lib-open:hover .lib-cover, .lib-open:focus-visible .lib-cover { border-color: var(--amber); }
 .lib-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--amber); }
+.lib-cover[data-art]::after { content: attr(data-art); position: absolute; right: 3px; bottom: 6px; padding: 0 5px; border-radius: 6px; background: var(--paper); border: 1px solid var(--line-2); color: var(--ink-2); font: 10px/1.5 system-ui, sans-serif; }
+.lib-cover[data-art="Generated"]::after { border-style: dashed; }
+.lib-flag { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; font-size: 13px; }
 .lib-more { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--paper); color: var(--ink); cursor: pointer; }
 .lib-empty { max-width: 520px; margin: 40px auto; text-align: center; color: var(--ink-2); }
 .lib-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }

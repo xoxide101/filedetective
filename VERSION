@@ -1,4 +1,5 @@
-FileCraft v1 (Build 110)
+FileCraft v1 (Build 111)
+- Build 111: every Library cover says where it came from (Original, Found, Attached, Generated, Unknown), with filter, sort and correction; a book page of plain text is no longer used as its cover; exports can be loaded back.
 - Build 110: Find artwork and Find missing covers in the Library: one search over many sites, grouped and filterable, you pick the picture; your own search sites, drag or paste, and page pictures with the local server.
 FileCraft v1 (Build 109)
 - Build 109: Organize music (a saved, editable folder layout: sort and rename with a preview and undo), book cover and binding source links with their terms, and fixes to renaming: Album names rename and Move into layout have Undo, and the record label folder is now Music Labels.

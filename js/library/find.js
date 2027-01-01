@@ -317,14 +317,14 @@
     const book = item.shelf !== 'music' && item.shelf !== 'video';
     const guard = async (fn) => { try { await fn(); } catch (e) { say((e && e.message) || String(e)); } };
 
-    async function apply(blob, credit) {
+    async function apply(blob, credit, meta) {
       const where = options.target();
       let size = '';
       try { const bmp = await createImageBitmap(blob); size = ' (' + bmp.width + '×' + bmp.height + ')'; bmp.close(); } catch (e) { /* set() reports a bad picture */ }
-      await options.use(blob, credit);
+      await options.use(blob, credit, meta);
       say('Used as the ' + where + size + '. ' + credit);
     }
-    const fromAddress = (url, credit) => guard(async () => { say('Fetching the picture…'); await apply(await fetchPicture(url), credit || url); });
+    const fromAddress = (url, credit) => guard(async () => { say('Fetching the picture…'); await apply(await fetchPicture(url), credit || url, { source: 'found', link: url }); });
 
     const results = el('div', { class: 'lib-results' });
     const problems = el('ul', { class: 'lib-problems' });
@@ -399,7 +399,7 @@
         say('Fetching the picture…');
         let blob;
         try { blob = await fetchPicture(r.image); } catch (e) { if (r.thumb === r.image) throw e; blob = await fetchPicture(r.thumb); }
-        await apply(blob, r.credit);
+        await apply(blob, r.credit, { source: 'found', link: r.image });
       });
       const b = el('button', { type: 'button', class: 'btn sm lib-thumb', title: r.label + '\n' + r.credit, onclick: use }, img, el('small', { text: r.label }), info);
       img.addEventListener('load', () => { if (r.thumb === r.image) info.textContent = [img.naturalWidth + '×' + img.naturalHeight, ...about].join(' · '); });
@@ -518,7 +518,7 @@
     /* A dropped or pasted picture file, or the address of one. */
     function take(data) {
       const file = Array.from((data && data.files) || []).find((f) => /^image\//.test(f.type));
-      if (file) { guard(() => apply(file, file.name)); return true; }
+      if (file) { guard(() => apply(file, file.name, { source: 'attached' })); return true; }
       const url = data && droppedAddress(data.getData('text/uri-list'), data.getData('text/html'), data.getData('text/plain'));
       if (url) { fromAddress(url); return true; }
       return false;
@@ -581,8 +581,8 @@
       const p = panel({
         item: t.head, target: () => 'front',
         say: (text) => { if (mine === turn) say(text); },
-        use: async (blob, credit) => {
-          for (const it of t.items) await Art.set(it, 'front', blob, credit);
+        use: async (blob, credit, meta) => {
+          for (const it of t.items) await Art.set(it, 'front', blob, credit, meta);
           used++;
           if (mine === turn) next();
         },
