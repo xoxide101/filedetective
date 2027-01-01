@@ -183,6 +183,43 @@ test('reads ZIP and TAR containers', async () => {
   assert.equal(new TextDecoder().decode(await tar.read(tar.entries[0])), 'hi');
 });
 
+test('reads a ZIP64 archive', async () => {
+  const name = Buffer.from('a.txt'), data = Buffer.from('hello');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(name.length, 26);
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt32LE(0xffffffff, 20);
+  cd.writeUInt32LE(0xffffffff, 24);
+  cd.writeUInt16LE(name.length, 28);
+  cd.writeUInt16LE(28, 30);
+  cd.writeUInt32LE(0xffffffff, 42);
+  const extra = Buffer.alloc(28);
+  extra.writeUInt16LE(1, 0);
+  extra.writeUInt16LE(24, 2);
+  extra.writeBigUInt64LE(5n, 4);
+  extra.writeBigUInt64LE(5n, 12);
+  extra.writeBigUInt64LE(0n, 20);
+  const cdAt = local.length + name.length + data.length, cdSize = cd.length + name.length + extra.length;
+  const end64 = Buffer.alloc(56);
+  end64.writeUInt32LE(0x06064b50, 0);
+  end64.writeBigUInt64LE(1n, 32);
+  end64.writeBigUInt64LE(BigInt(cdSize), 40);
+  end64.writeBigUInt64LE(BigInt(cdAt), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeBigUInt64LE(BigInt(cdAt + cdSize), 8);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0xffff, 10);
+  end.writeUInt32LE(0xffffffff, 12);
+  end.writeUInt32LE(0xffffffff, 16);
+  const z = await Archive.zip(new Blob([local, name, data, cd, name, extra, end64, locator, end]));
+  assert.deepEqual(z.entries.map((e) => e.name), ['a.txt']);
+  assert.equal(new TextDecoder().decode(await z.read(z.entries[0])), 'hello');
+});
+
 function mobiFile(text, encryption) {
   const r0 = Buffer.alloc(16);
   r0.writeUInt16BE(1, 0);

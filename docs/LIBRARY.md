@@ -31,7 +31,7 @@ CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/
 
 Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE.md) MOBI module. KF8/AZW3 and HUFF/CDIC books need the page served over http(s); opened from disk, only the simpler older MOBI books open.
 
-Not supported: DjVu and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+Not supported: DjVu. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
 
 ## Music and video
 
