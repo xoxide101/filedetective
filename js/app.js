@@ -1492,7 +1492,7 @@
   function folderCoverUrl(entry, node) {
     if (!node) return Promise.resolve('');
     if (node._folderCoverP) return node._folderCoverP;
-    node._folderCoverP = (async () => {
+    const p = (async () => {
       try {
         const im = ((node.files || []).find((f) => f && f.file && FOLDER_COVER_RE.test(f.name))) || null;
         if (im) { const u = await coverUrlForFile(im.file); if (u) return u; }
@@ -1501,7 +1501,10 @@
       } catch (e) { /* no cover */ }
       return '';
     })();
-    return node._folderCoverP;
+    node._folderCoverP = p;
+    /* No cover now (folder not loaded yet, or no cover): do not keep the empty answer, so the next render tries again. */
+    p.then((u) => { if (!u && node._folderCoverP === p) node._folderCoverP = null; });
+    return p;
   }
   function coverSlotHTML(factory, cls) {
     const id = 'cv' + (++coverSlotSeq);
