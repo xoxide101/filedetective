@@ -1,3 +1,5 @@
+FileCraft v1 (Build 106)
+- Build 106: Library mode (shelves, reader, player, Library view of the selected item with a preview), a Read tab in File details, Back closes the reader, Play album, and search from a selected item. Nothing is uploaded.
 FileCraft v1 (Build 105)
 - Build 105: test files for every supported extension. The Extension list has a Make test files (610) button and a Test file button on each supported row; both make the same small valid test file that tools/check-types.js uses (now from the shared js/testfiles.js) and add it to Case files as Temp entries (no disk write). Most are tiny made byte or text samples; BMP and PNG are real 64 x 40 pictures, GIF is a real 1 x 1 picture, WAV and AIFF are real 8 s 16-bit music with ID3 tags and a 64 x 40 BMP cover, MIDI is a real format 1 tune at 120 BPM in 4/4, MP3 is a real file with ID3 tags and the BMP cover, and ZIP packages (DOCX, XLSX, EPUB, CBZ, KRA ...) are real ZIP archives. js/tagwrite.js imageInfo now reads BMP width and height for covers.
 FileCraft v1 (Build 104)

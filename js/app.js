@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 105;
+  const BUILD = 106;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -8242,6 +8242,8 @@
       return;
     }
     if (tabs) tabs.hidden = false;
+    const readTab = $('fc-tab-read');
+    if (readTab) readTab.hidden = !(entry.file && window.FileCraftLibrary && window.FileCraftLibrary.canRead(entry.file.name));
     noteHistoryView(entry);
     const previewOn = state.tab === 'preview';
     if (mainEl) mainEl.classList.toggle('preview-on', previewOn);
@@ -8517,6 +8519,10 @@
     const a = btn.dataset.action;
     const entry = activeEntry();
     if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
+    if (a === 'read') {
+      if (entry && entry.file) window.FileCraftLibrary.read(entry.file);
+      return;
+    }
     if (a === 'library-go') {
       if (entry && entry.file) window.FileCraftLibrary.openItem(entry.file.name, entry.size, btn.dataset.mode);
       return;

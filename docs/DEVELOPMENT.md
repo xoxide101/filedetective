@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 105** · 256 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make the test files for Case files: **Test file** on a supported row, or **Make test files (610)** for every supported extension.
+**Build 106** · 258 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make the test files for Case files: **Test file** on a supported row, or **Make test files (610)** for every supported extension.
+
+Build 106 adds **Library mode**: shelves for music, video, books, comics, magazines and newspapers, a built-in reader and player, and a **Library view** that shows what is selected in the file list. The phone or browser Back button closes the reader, and **Play album** plays a folder's tracks in order. The Library view previews the selected item, and File details has a **Read** tab for books and comics. Nothing is uploaded.
 
 ## Run it
 

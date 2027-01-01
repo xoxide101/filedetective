@@ -409,7 +409,22 @@
   /* ---------- the window ---------- */
   let current = null;
 
+  /* The reader takes one history entry, so the browser's or phone's Back button closes it. */
+  let leaving = false;
+  const inHistory = () => !!(root.history.state && root.history.state.fcReader);
+  const enterHistory = () => { if (!inHistory()) root.history.pushState({ fcReader: true }, ''); };
+  root.addEventListener('popstate', () => {
+    /* Our own step back may arrive after the next book has opened. */
+    if (leaving) { leaving = false; if (current) enterHistory(); } else if (current) shut();
+  });
+
   function close() {
+    if (!current) return;
+    shut();
+    if (inHistory()) { leaving = true; root.history.back(); }
+  }
+
+  function shut() {
     if (!current) return;
     const c = current;
     current = null;
@@ -423,7 +438,8 @@
   }
 
   async function open(opts) {
-    close();
+    shut();
+    if (!leaving) enterHistory();
     const saved = opts.state || {};
     const prefs = Object.assign({ size: 100, fit: 'page', zoom: 1, spread: false, rtl: null, mag: 2.5 }, saved.prefs);
     const pos = Object.assign({ section: 0, frac: 0 }, saved.pos);
