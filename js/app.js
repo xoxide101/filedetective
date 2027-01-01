@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 101;
+  const BUILD = 102;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1459,7 +1459,8 @@
      A cover is the picture inside an audio file (ID3 APIC, FLAC PICTURE, MP4 covr, Ogg METADATA_BLOCK_PICTURE, WMA) or
      a folder image file (cover.jpg, folder.jpg, front.jpg, albumart.jpg and the same names as PNG/WebP/GIF). The cover
      bytes become a blob URL, cached per File (WeakMap), so each row shows its own cover and the folder shows its cover
-     image file, or else the cover of its first audio file that has one. Nothing is written to disk. */
+     image file, or else the cover of its first audio file that has one. Only the first 20 audio files are scanned
+     (FOLDER_COVER_SCAN) so a large folder does not read hundreds of files just to draw one thumbnail. Nothing is written to disk. */
   const coverFileCache = new WeakMap();
   const coverSlots = new Map();
   let coverSlotSeq = 0;
@@ -1489,6 +1490,7 @@
     if (rec) { rec._coverChecked = false; rec._cover = null; }
   }
   const FOLDER_COVER_RE = /^(?:cover|folder|front|albumart|album|thumb|thumbnail)(?:\s*\(?\d*\)?)?\.(?:jpe?g|png|webp|gif|bmp)$/i;
+  const FOLDER_COVER_SCAN = 20;
   function folderCoverUrl(entry, node) {
     if (!node) return Promise.resolve('');
     if (node._folderCoverP) return node._folderCoverP;
@@ -1496,7 +1498,7 @@
       try {
         const im = ((node.files || []).find((f) => f && f.file && FOLDER_COVER_RE.test(f.name))) || null;
         if (im) { const u = await coverUrlForFile(im.file); if (u) return u; }
-        const audio = ((node.files || []).filter((f) => f && f.file && ALBUM_EXTS.test(f.name))).slice(0, 300);
+        const audio = ((node.files || []).filter((f) => f && f.file && ALBUM_EXTS.test(f.name))).slice(0, FOLDER_COVER_SCAN);
         for (const f of audio) { const u = await coverUrlForFile(f.file); if (u) return u; }
       } catch (e) { /* no cover */ }
       return '';
@@ -2555,7 +2557,8 @@
       const c = r.c;
       const albumName = A.formatAlbumName({ label: c.label, album: c.title, artist: c.artist, catno: c.catno, year: c.year, type: A.releaseTypeOf(c) });
       const meta = [c.year, c.type, c.tracks ? c.tracks + ' track' + (c.tracks === 1 ? '' : 's') : '', c.label, c.catno ? 'Cat ' + c.catno : '', c.country].filter(Boolean).join(' · ');
-      out += '<div class="fc-album-srcbar"><span><span class="fc-pill dim">' + esc(c.source || '?') + '</span> <strong>' + esc(albumName || c.title || '?') + '</strong>' + (meta ? ' <span class="fc-dim">' + esc(meta) + '</span>' : '') + '</span><button class="btn sm' + (i === 0 ? ' primary' : '') + '" type="button" data-action="album-pick-use" data-ci="' + r.ci + '">Use this result</button></div>';
+      const dgId = (c.source === 'Discogs' && /^discogs-\d+$/.test(String(c.id || ''))) ? String(c.id).slice(8) : '';
+      out += '<div class="fc-album-srcbar"><span><span class="fc-pill dim">' + esc(c.source || '?') + '</span> <strong>' + esc(albumName || c.title || '?') + '</strong>' + (meta ? ' <span class="fc-dim">' + esc(meta) + '</span>' : '') + '</span><button class="btn sm' + (i === 0 ? ' primary' : '') + '" type="button" data-action="album-pick-use" data-ci="' + r.ci + '">Use this result</button>' + (dgId ? ' <button class="fc-mini" type="button" data-action="album-discogs-details" data-release="' + esc(dgId) + '" data-from="pick" title="Show the release details from Discogs: labels, catalog number, format, country, genres, styles, notes and tracklist">Details…</button>' : '') + '</div>';
     });
     out += '</div>';
     return out;
@@ -3170,10 +3173,10 @@
     cov.cfg = cfg; state.albumCoverCfg = cfg; state.dialog = cfg; openDialog(cfg);
   }
   /* ---------- Discogs release details: labels, catalog number, format, country, genres, styles, notes and tracklist ---------- */
-  function openDiscogsDetails(releaseId) {
+  function openDiscogsDetails(releaseId, fromPick) {
     const A = window.FileCraftAlbums;
     if (!A || typeof A.discogsRelease !== 'function') return;
-    const d = { releaseId: String(releaseId || ''), step: 'busy', details: null, images: 0, retry: '', error: '', cfg: null };
+    const d = { releaseId: String(releaseId || ''), step: 'busy', details: null, images: 0, retry: '', error: '', cfg: null, fromPick: !!fromPick };
     state.discogsDetails = d;
     renderDiscogsDetails();
     (async () => {
@@ -3186,18 +3189,26 @@
       renderDiscogsDetails();
     })();
   }
+  /* Close the details dialog; when it came from the "What do you want to use?" picker, go back to the picker. */
+  function albumDetailsBack() {
+    const p = state.albumPick;
+    state.discogsDetails = null;
+    if (p && p.cfg) { p.cfg.html = albumPickDialogHTML(p); openDialog(p.cfg); return; }
+    closeDialog();
+  }
   function renderDiscogsDetails() {
     const d = state.discogsDetails;
     if (!d) return;
     const dt = d.details || {};
     let html = '', buttons = [];
+    const closeBtn = { label: d.fromPick && state.albumPick ? 'Back to results' : 'Close', primary: true, act: d.fromPick && state.albumPick ? albumDetailsBack : closeDialog };
     const sub = dt.artist && dt.title ? (dt.artist + ' — ' + dt.title) : 'Release ' + d.releaseId;
     if (d.step === 'busy') {
       html = '<p id="fc-dg-busy">' + esc(d.retry || 'Loading the release details from Discogs…') + '</p>';
       buttons = [{ label: 'Loading…' }];
     } else if (d.step === 'error') {
       html = '<div class="fc-rename-err">' + esc(d.error) + '</div><p class="fc-dim">Discogs release details need your free personal token. Set Source to Discogs in Album names, paste the token and select Save token, then try again.</p>';
-      buttons = [{ label: 'Close', primary: true, act: closeDialog }];
+      buttons = [closeBtn];
     } else {
       const rows = [];
       const add = (k, v) => { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
@@ -3224,7 +3235,7 @@
         html += '</tbody></table>';
       } else html += '<p class="fc-dim">Discogs has no tracklist for this release.</p>';
       html += '<p class="fc-dim">Only the release id and your Discogs token went to Discogs. Nothing changed on disk.</p>';
-      buttons = [{ label: 'Close', primary: true, act: closeDialog }];
+      buttons = [closeBtn];
     }
     const cfg = { title: 'Discogs release details', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
     d.cfg = cfg; state.dialog = cfg; openDialog(cfg);
@@ -7947,7 +7958,7 @@
     }
     if (a === 'album-pick-use') { albumPickUse(btn.dataset.ci); return; }
     if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || '', btn.dataset.source || '', btn.dataset.release || ''); return; }
-    if (a === 'album-discogs-details') { openDiscogsDetails(btn.dataset.release || ''); return; }
+    if (a === 'album-discogs-details') { openDiscogsDetails(btn.dataset.release || '', btn.dataset.from === 'pick'); return; }
     if (a === 'album-cover-next') { albumCoverNext(); return; }
     if (a === 'album-cover-write') { runAlbumCoverWrite(); return; }
     if (a === 'album-cover-back') { albumCoverBack(); return; }
