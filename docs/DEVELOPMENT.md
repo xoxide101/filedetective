@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 107** · 260 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 108** · 270 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 108 adds **Organize music…**: choose your music folder, create the layout, and sort and rename releases into it with your own naming formats, a preview first and **Undo last run** afterwards. Writing to disk needs Chrome or Edge on `https` or `localhost`; other browsers show the preview only. Book items now list cover and binding source links, each marked *free/public domain*, *check licence* or *paid/reference only*.
 
 Build 107 adds **name-only samples** for the 72 unsupported extensions, a **Sample** button on each name-only row, and **Make test files (682)** (610 test files and 72 name-only samples). ZIP package samples were fixed so they open in real readers and apps: DOCX, XLSX and PPTX (and their template and macro alias names, with matching content types), ODT, ODS, ODP, ODG, EPUB, IBOOKS, CBZ, ORA and KRA hold the parts their readers expect. A name-only sample stays **Name only**; it is a small binary file for testing and for apps that open the type.
 

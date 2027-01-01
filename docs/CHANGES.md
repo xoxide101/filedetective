@@ -17,7 +17,7 @@ This document lists every change FileCraft can make, as FROM → TO pairs. Read 
 3. **Tag save, cover write and undo change a file in its place.** FileCraft reads the bytes, changes them, and writes the complete file again at the same path.
 4. **Disk changes need edit access.** The folder must be dropped in FileCraft or linked in the Library with edit permission (`readwrite`). FileCraft cannot write to a path that you type.
 5. **Errors do not stop a run.** FileCraft lists each failed item. Items that succeeded stay changed. A second run lets you retry the failed items.
-6. **Undo is limited.** Only these disk changes have Undo: Tag editor *Save tags*, Tag editor *Rename or move files*, Tag editor *Move copies to Duplicates*, and *Album cover*. Undo keeps the last **30** steps, in the same browser, with the same folder handle and edit access. *Album names* rename and **Move into layout…** have an Undo button on the result screen only; after you close that screen there is no undo. Library *Clean names…* on disk has **no undo**.
+6. **Undo is limited.** Only these disk changes have Undo: Tag editor *Save tags*, Tag editor *Rename or move files*, Tag editor *Move copies to Duplicates*, *Album cover*, and *Organize music* (**Undo last run**). Undo keeps the last **30** steps, in the same browser, with the same folder handle and edit access. *Album names* rename and **Move into layout…** have an Undo button on the result screen only; after you close that screen there is no undo. Library *Clean names…* on disk has **no undo**.
 7. **The folder database file is FileCraft's own file.** FileCraft writes `FileCraft-<db>-<browser tag>.filedb.json` in a linked folder after a scan, a rescan, a clean run and *Save database*. It never contains your file bytes. A scan skips this file.
 
 ## 2. Disk changes — the FROM → TO table
@@ -48,6 +48,9 @@ This document lists every change FileCraft can make, as FROM → TO pairs. Read 
 | **D8.4** | Library → database file → **Delete** | `<dir>/FileCraft-*.filedb.json` | File removed from the folder | The library stays in the browser, without a file link. Your other files stay. |
 | **D8.5** | Library → **Empty / Clear all** | `<dir>/FileCraft-*.filedb.json` | Same file, short `{ "cleared": true }` marker | Only when browser access to the folder is already granted; FileCraft does not open a permission prompt and waits at most 1.5 s per folder. Your other files stay. |
 | **D9** | Tag editor → **Save tags** on an MP3, WAV or AIFF with an ID3v2.3 tag: the Year cell | `TDRC` frame in an ID3v2.3 tag (a frame for ID3v2.4 only; v2.3 players do not read it) | `TYER` frame with the 4 digits of the year (for example `2024`); `TDRC` stays only in ID3v2.4 tags | The old `TYER`, `TDRC` and `TDAT` frames are replaced. A full date in the Year cell keeps only the 4-digit year in `TYER`. A v2.4 file keeps `TDRC`. Same save, confirm and undo rules as D4. |
+| **D10.1** | **Organize music…** → **Create folder layout** | Music folder without some of the layout folders | The same folder with the missing layout folders (empty) | Creates folders only. Folders that exist are left as they are. No undo (the folders are empty). |
+| **D10.2** | **Organize music…** → Preview → **Apply** | `<picked folder>/<old path>` (audio files, and the covers, logs and other files that belong to them) | `<music folder or picked folder>/<new path from the saved formats>` | Only the rows in the preview. No overwrite: a name clash is listed and not moved. Missing folders are created; a file is moved with `move()` or copied then the old file is removed. A name that differs only in capitals, or a name swap, goes through a temporary folder `.fc-organize-<stamp>`. Folders that become empty are removed; the layout folders stay. Maximum **20000** files. The preview shows at most **500** rows and **300** releases; **Apply** moves every planned file. |
+| **D10.3** | **Organize music…** → **Undo last run** | The new paths | The old paths | Reverses the last run only. The journal is in IndexedDB in this browser, with the folder handles. Needs edit access. |
 
 **Not changed by D1 (Clean names… on disk):** file contents of plain files, unticked items, names in the FileCraft list of Case files, names inside ZIP archives that were not ticked. The *Clean names* dialog in Case files has its own buttons that do not change disk files (section 3).
 
@@ -125,6 +128,7 @@ Checks to do before a live run:
 | D1.1–D1.4 | `cleanLibraryNames` (uses `createWritable`, `removeEntry`, `move`) | `js/catalog-browser.js` |
 | D2.1–D2.3 | `renameEntriesInDir` → `renameOneEntry` | `js/albums.js` |
 | D3.1–D3.2, D5, D7.2 | `moveFileInDir` (`createWritable`, `removeEntry`, `move`) | `js/tagwrite.js` |
+| D10.1–D10.3 | `createSkeleton` (folders only), `runPhase`, `undo` → `moveFileBetween`, `removeEmptyDirs` (planner: `FileCraftOrganize.plan`) | `js/organize/ui.js`, `js/organize/core.js`, `js/tagwrite.js` |
 | D4, D7.1 | `runTagSave`, `runTagUndo` (`editTags`, `setCover`, `createWritable`) | `js/app.js` (tags: `js/tagwrite.js`) |
 | D6 | `runAlbumCoverWrite` (`setCover`, `createWritable`) | `js/app.js` (tags: `js/tagwrite.js`) |
 | D8.1–D8.5 | `writeDbFile`, `autoSaveFolderFiles`, `renameFolderFile`, `deleteFolderFile`, `clearData` | `js/catalog-browser.js` |

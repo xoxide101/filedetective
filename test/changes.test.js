@@ -272,5 +272,5 @@ test('CHANGES.md and code cover name-only samples and real ZIP package parts (Bu
   assert.ok(tf.includes('function contentTypesXml(') && tf.includes('function rootRels(') && tf.includes('PPT_THEME') && tf.includes('OEBPS/toc.ncx') && tf.includes('mergedimage.png'), 'valid ZIP package parts');
   assert.ok(app.includes("'Make test files (' + c.total + ')'") && app.includes("t.how === 'name'") && app.includes('>Sample</button>'), 'Extension list counts all 682 and has Sample buttons');
   assert.ok(app.includes('makeTypeTestFiles(Types.types)') && app.includes('test files and samples'), 'Make all makes all 682 samples');
-  assert.ok(idx.includes('./js/testfiles.js?v=107') && idx.includes('id="fc-build">Build 107<') && idx.includes('>Make test files (682)<'), 'index Build 107');
+  assert.ok(idx.includes('./js/testfiles.js?v=107') && /id="fc-build">Build 1(0[7-9]|[1-9]\d)</.test(idx) && idx.includes('>Make test files (682)<'), 'index Build 107 or later');
 });
