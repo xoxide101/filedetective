@@ -2112,14 +2112,14 @@
      (up to opts.maxFiles files, opts.maxBytes bytes, opts.maxFileBytes for one file). No permission prompt here. */
   async function histFolderScan(id, opts, onProgress) {
     const rec = await histFolderGet(id);
-    if (!rec || !rec.handle) return { id: id, name: '', error: 'This folder is not remembered in this browser now.', docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false };
+    if (!rec || !rec.handle) return { id: id, name: '', error: 'This folder is not remembered in this browser now.', docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false, files: [], dirs: [] };
     const o = opts || {};
     const maxFiles = Math.max(1, Number(o.maxFiles) || 500), maxBytes = Math.max(1024, Number(o.maxBytes) || 32 * 1024 * 1024), maxFileBytes = Math.max(1024, Number(o.maxFileBytes) || 2 * 1024 * 1024);
     let st = 'granted';
     try { if (typeof rec.handle.queryPermission === 'function') st = await rec.handle.queryPermission({ mode: 'read' }); } catch (e) { st = 'error'; }
-    if (st !== 'granted') return { id: id, name: rec.name || '', needAccess: true, state: st, docs: [], scanned: 0, textFiles: 0, skipped: 0, total: Number(rec.fileCount) || 0, truncated: false };
+    if (st !== 'granted') return { id: id, name: rec.name || '', needAccess: true, state: st, docs: [], scanned: 0, textFiles: 0, skipped: 0, total: Number(rec.fileCount) || 0, truncated: false, files: rec.files || [], dirs: rec.dirs || [] };
     const walked = { files: [], dirs: [], errors: [] };
-    try { await walkHandle(rec.handle, '', walked, null); } catch (e) { return { id: id, name: rec.name || '', error: (e && e.message) || String(e), docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false }; }
+    try { await walkHandle(rec.handle, '', walked, null); } catch (e) { return { id: id, name: rec.name || '', error: (e && e.message) || String(e), docs: [], scanned: 0, textFiles: 0, skipped: 0, total: 0, truncated: false, files: rec.files || [], dirs: rec.dirs || [] }; }
     walked.files.sort((a, b) => a.rel.localeCompare(b.rel));
     rec.files = walked.files.slice(0, HIST_INDEX_MAX).map((x) => ({ rel: x.rel, name: x.file.name, size: x.file.size || 0, mtimeMs: x.file.lastModified || 0 }));
     rec.fileCount = walked.files.length; rec.truncated = walked.files.length > HIST_INDEX_MAX;
@@ -2145,7 +2145,7 @@
       if (text) { docs.push({ key: id + ':' + it.rel, folderId: id, folderName: rec.name || '', rel: it.rel, name: name, size: it.file.size || 0, mtimeMs: it.file.lastModified || 0, text: text }); textFiles++; }
       if (typeof onProgress === 'function' && scanned % 10 === 0) { try { onProgress({ id: id, name: rec.name || '', done: scanned, total: Math.min(total, maxFiles), file: it.rel }); } catch (e) { /* ignore */ } }
     }
-    return { id: id, name: rec.name || '', docs: docs, scanned: scanned, textFiles: textFiles, skipped: skipped, total: total, truncated: truncated || total > scanned };
+    return { id: id, name: rec.name || '', docs: docs, scanned: scanned, textFiles: textFiles, skipped: skipped, total: total, truncated: truncated || total > scanned, files: rec.files || [], dirs: rec.dirs || [] };
   }
   async function histViews() {
     let rows = [];
