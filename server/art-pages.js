@@ -197,7 +197,19 @@ function createArtPages(options) {
     return res.body.toString('utf8');
   }
 
-  /* POST /api/art-page, /api/art-image and /api/art-deezer, for FileCraft's own page on this computer only. */
+  /* One book's record from the Library of Congress catalogue, which only answers over plain http.
+     One fixed address; only a digits-only ISBN changes. */
+  async function congress(isbn) {
+    const digits = String(isbn || '');
+    if (!/^(\d{9}[\dX]|\d{13})$/.test(digits)) throw fail(400, 'Bad ISBN.');
+    const url = new URL('http://lx2.loc.gov:210/lcdb?version=1.1&operation=searchRetrieve&maximumRecords=1&recordSchema=mods');
+    url.searchParams.set('query', 'bath.isbn=' + digits);
+    const res = await request(url, ROBOTS_LIMIT, 'text/xml');
+    if (res.status !== 200) throw fail(502, 'The Library of Congress answered with HTTP ' + res.status + '.');
+    return res.body.toString('utf8');
+  }
+
+  /* POST /api/art-page, /api/art-image, /api/art-deezer and /api/art-ddc, for FileCraft's own page on this computer only. */
   async function handle(req, res, kind, body) {
     assertAllowed(req);
     const head = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
@@ -205,6 +217,11 @@ function createArtPages(options) {
       const text = kind === 'page' ? JSON.stringify(await page(body && body.url)) : await deezer(body && body.q);
       res.writeHead(200, Object.assign(head, { 'Content-Type': 'application/json; charset=utf-8' }));
       return res.end(text);
+    }
+    if (kind === 'ddc') {
+      const xml = await congress(body && body.isbn);
+      res.writeHead(200, Object.assign(head, { 'Content-Type': 'text/plain; charset=utf-8' }));
+      return res.end(xml);
     }
     const got = await image(body && body.url);
     res.writeHead(200, Object.assign(head, { 'Content-Type': got.type, 'Content-Length': got.body.length, 'Content-Disposition': 'attachment' }));

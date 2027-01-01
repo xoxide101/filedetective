@@ -11,6 +11,34 @@ const Imports = require('../js/library/imports');
 const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
+const Catalogue = require('../js/library/catalogue');
+
+test('Dewey numbers: read from the file, ranked by source, guessed only when labelled, and sorted', () => {
+  assert.equal(Catalogue.cleanDdc('005.13/3'), '005.133');
+  assert.equal(Catalogue.cleanDdc('813/.54'), '813.54');
+  assert.equal(Catalogue.cleanDdc('[Fic]'), '');
+  assert.equal(Catalogue.findIsbn('Effective Java 9780134685991.pdf'), '9780134685991');
+  assert.equal(Catalogue.findIsbn('Report 9780134685999.pdf'), '');
+  const meta = Imports.opf('<package><metadata><dc:title>T</dc:title><dc:identifier opf:scheme="ISBN">9780134685991</dc:identifier><dc:subject opf:authority="DDC">005.133</dc:subject></metadata></package>');
+  assert.deepEqual([meta.isbn, meta.ddc], ['9780134685991', '005.133']);
+  assert.deepEqual(Catalogue.numberFor({ ddc: '813.54' }, { typed: '641.5', found: '100' }), { ddc: '641.5', source: 'typed' });
+  assert.equal(Catalogue.numberFor({ ddc: '813.54' }, { found: '100' }).source, 'file');
+  assert.equal(Catalogue.numberFor({}, { guess: '900' }).source, 'guessed');
+  const books = [
+    { title: 'Unknown', author: 'A Zed', dewey: '' }, { title: 'Novel', author: 'B Young', dewey: '813.54' },
+    { title: 'Java', author: 'Joshua Bloch', dewey: '005.133' }, { title: 'Soup', author: 'C Cook', dewey: '641.5' },
+  ];
+  assert.deepEqual(Core.sortItems(books, 'dewey').map((b) => b.title), ['Java', 'Soup', 'Novel', 'Unknown']);
+  assert.deepEqual(Core.sortItems(books, 'dewey', true).map((b) => b.title), ['Novel', 'Soup', 'Java', 'Unknown']);
+});
+
+test('Dewey lookup asks Open Library, then the Library of Congress, and records nothing it did not get', async () => {
+  const fetch = (docs) => async (url) => { assert.match(url, /^https:\/\/openlibrary\.org\/search\.json\?q=isbn:9780134685991&fields=ddc/); return { ok: true, json: async () => ({ docs }) }; };
+  const congress = async () => '<mods><classification authority="lcc">QA76</classification><classification authority="ddc" edition="23">005.133</classification></mods>';
+  assert.deepEqual(await Catalogue.lookup('9780134685991', { fetch: fetch([{}, { ddc: ['[Fic]', '005.13/3'] }]) }), { found: '005.133', where: 'Open Library' });
+  assert.deepEqual(await Catalogue.lookup('9780134685991', { fetch: fetch([]), congress }), { found: '005.133', where: 'Library of Congress' });
+  assert.deepEqual(await Catalogue.lookup('9780134685991', { fetch: fetch([]) }), { found: '', where: '' });
+});
 
 test('sorting skips The/A/An, files authors surname first and series in reading order', () => {
   const titles = (list) => list.map((i) => i.title);
