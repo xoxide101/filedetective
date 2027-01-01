@@ -1062,6 +1062,25 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-tagfile { min-width: 170px; }
 .fc-tagfile button { border: 0; background: transparent; padding: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); overflow-wrap: anywhere; }
 .fc-tagfile button:hover { text-decoration-color: currentColor; }
+/* ---------- tag editor ---------- */
+.fc-te-bar { align-items: center; gap: 8px; flex-wrap: wrap; }
+.fc-te-tools { margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; padding: 6px 10px; font-size: 12.5px; }
+.fc-te-tools > summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.fc-te-group { margin: 8px 0 2px; }
+.fc-te-group h4 { margin: 6px 0 4px; font: 600 12px/1.4 var(--sans); color: var(--ink-2); }
+.fc-te-steps { margin: 4px 0 6px; padding-left: 20px; font-size: 12.5px; }
+.fc-te-steps li { margin: 2px 0; }
+.fc-te-check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.fc-tescroll { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.fc-tetable { min-width: 1500px; }
+.fc-tetable th, .fc-tetable td { padding: 3px 4px; }
+.fc-tetable td.fc-tagfile { padding: 4px 8px; }
+.fc-te-cell { width: 100%; min-width: 84px; box-sizing: border-box; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--ink); }
+.fc-te-cell:focus { outline: 2px solid #8a6d1f; outline-offset: 0; }
+.fc-te-cell.fc-te-dirty { border-color: #b45309; background: #fff7e6; }
+.fc-te-changes { margin: 3px 0 4px; padding-left: 18px; font-size: 12px; }
+.fc-te-res { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; }
+.fc-te-res .fc-album-srcbar { margin: 4px 0; }
 /* ---------- album rename preview ---------- */
 .fc-rename-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
 .fc-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; line-height: 1.4; cursor: pointer; }

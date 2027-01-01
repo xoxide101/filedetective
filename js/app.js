@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 82;
+  const BUILD = 83;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1189,6 +1189,7 @@
   function closeDialog() {
     const m = $('fc-dialog');
     if (m) m.hidden = true;
+    if (state.tagEditor && state.dialog && (state.dialog === state.tagEditor.cfg || state.dialog === state.tagEditor.saveCfg)) state.tagEditor = null;
     state.dialog = null;
   }
   async function openEmptyDbDialog(slug, name) {
@@ -1501,6 +1502,7 @@
       '</div>' +
       '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + folderLevelChipHTML(entry, node) +
       '<button class="btn sm" type="button" data-action="album-folder" data-id="' + entry.id + '" title="Guess the album name and artist of each folder and audio file here, look them up on MusicBrainz, iTunes or Discogs, and compare the names and years.">Album names…</button>' +
+      '<button class="btn sm" type="button" data-action="tag-edit" data-id="' + entry.id + '" title="Edit the audio tags in this folder in a table, save them into the audio files, use masks and functions, and look up tracks on AcoustID.">Tag editor…</button>' +
       dbAddCaseBtnHTML(entry, node) + '</div>';
   }
   /* Tags of the audio files in a folder, shown as a table with columns (read once per folder). */
@@ -2759,6 +2761,478 @@
     closeDialog();
     const entry = r && state.entries.find((x) => x.id === r.entryId);
     if (r && entry && r.node) openAlbumFolderDialog(entry, r.node);
+  }
+
+  /* ---------- Tag editor: edit tag cells, save tags into the audio files, masks, functions, Actions, AcoustID ---------- */
+  const TAG_ACTIONS_KEY = 'fc.tagActions.v1';
+  const ACOUSTID_KEY = 'fc.acoustidKey.v1';
+  function tagActionsAll() {
+    try { const a = JSON.parse(localStorage.getItem(TAG_ACTIONS_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string' && Array.isArray(x.steps)) : []; } catch (e) { return []; }
+  }
+  function tagActionsSave(list) { try { localStorage.setItem(TAG_ACTIONS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) { /* ignore */ } }
+  function acoustidKey() { try { return localStorage.getItem(ACOUSTID_KEY) || ''; } catch (e) { return ''; } }
+  function acoustidKeySet(v) { const t = String(v == null ? '' : v).trim(); try { if (t) localStorage.setItem(ACOUSTID_KEY, t); else localStorage.removeItem(ACOUSTID_KEY); } catch (e) { /* ignore */ } }
+  function tagEditorTools(te) {
+    if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
+    return te.tools;
+  }
+  function teOrig(it, f) { return String((it.tags && it.tags[f]) || ''); }
+  function teVal(it, f) { return it.edits && Object.prototype.hasOwnProperty.call(it.edits, f) ? String(it.edits[f]) : teOrig(it, f); }
+  function teIsDirty(it, f) { return teVal(it, f) !== teOrig(it, f); }
+  function teDirtyFields(it) { return window.FileCraftTagWrite.FIELDS.filter((f) => teIsDirty(it, f)); }
+  function teDirtyRows(te) { return te.files.filter((it) => teDirtyFields(it).length > 0); }
+  function teMerged(it) {
+    const Tw = window.FileCraftTagWrite;
+    const out = Object.assign({}, it.tags || {});
+    for (const f of Tw.ALL_FIELDS) {
+      const v = it.edits && Object.prototype.hasOwnProperty.call(it.edits, f) ? it.edits[f] : out[f];
+      const c = Tw.clean(v);
+      if (c) out[f] = c; else delete out[f];
+    }
+    return Tw.cleanAll(out);
+  }
+  async function openTagEditorDialog(entry, node) {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite;
+    if (!A || !Tw) { toast('The tag editor is not available.'); return; }
+    const rootNode = findFolderNode(entry.node, entry.openPath) || entry.node;
+    const dirNode = node || rootNode;
+    if (!dirNode.loaded) { toast('Reading the folder…'); try { await loadFolderNode(dirNode); } catch (e) { /* shown as a note */ } }
+    const list = (dirNode.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name));
+    if (!list.length) { toast('This folder has no audio files to edit.'); return; }
+    const files = [];
+    for (const rec of list.slice(0, 300)) {
+      let tags = rec.tags;
+      if (tags === undefined) {
+        try { const buf = await rec.file.slice(0, 512 * 1024).arrayBuffer(); tags = A.parseTags(buf); }
+        catch (e) { tags = {}; }
+        rec.tags = tags;
+      }
+      files.push({ name: rec.name, rec: rec, tags: Object.assign({}, tags || {}), edits: {}, busy: false, res: null, error: '' });
+    }
+    const cfg = { title: 'Tag editor — "' + dirNode.name + '"', sub: 'Edit a cell, then select Save tags to write the changes into the audio files. Nothing is written to disk until you confirm.', html: '', msg: '', buttons: [{ label: 'Close', act: closeTagEditorDialog }], wide: true };
+    const te = { entryId: entry.id, node: dirNode, rootNode: rootNode, files: files, steps: [], message: '', running: false, cfg: cfg, tools: null, toolsOpen: false };
+    state.tagEditor = te;
+    tagEditorTools(te);
+    te.tools.saved = (tagActionsAll()[0] && tagActionsAll()[0].name) || '';
+    showTagEditor();
+  }
+  function closeTagEditorDialog() {
+    if (state.tagEditor && state.tagEditor.running) return;
+    state.tagEditor = null;
+    closeDialog();
+  }
+  function showTagEditor() {
+    const te = state.tagEditor;
+    if (!te) return;
+    openDialog(te.cfg);
+    syncTagEditorDialog();
+  }
+  function syncTagEditorDialog() {
+    const te = state.tagEditor;
+    if (!te || !state.dialog || state.dialog !== te.cfg) return;
+    te.cfg.html = tagEditorHTML(te);
+    const body = $('fc-dialog-body');
+    if (body) body.innerHTML = te.cfg.html;
+  }
+  function tagStepText(s) {
+    const Tw = window.FileCraftTagWrite;
+    const fld = s.field && s.field !== 'all' ? (Tw.FIELD_LABELS[s.field] || s.field) : 'all text fields';
+    if (s.fn === 'replace') return 'Replace "' + s.find + '" with "' + (s.with || '') + '" in ' + fld + (s.cs ? ' (match case)' : ' (any case)');
+    if (s.fn === 'regex') return 'RegExp /' + s.pattern + '/' + (s.flags || '') + ' → "' + (s.with || '') + '" in ' + fld;
+    if (s.fn === 'trim') return 'Trim spaces in ' + fld;
+    if (s.fn === 'case') return 'Case ' + s.mode + ' in ' + fld;
+    if (s.fn === 'prefix') return 'Add "' + s.text + '" at the start of ' + fld;
+    if (s.fn === 'suffix') return 'Add "' + s.text + '" at the end of ' + fld;
+    return String(s.fn);
+  }
+  function tagEditorHTML(te) {
+    const Tw = window.FileCraftTagWrite, t = tagEditorTools(te), nDirty = teDirtyRows(te).length;
+    let out = '';
+    if (!te.node.handle) out += '<p class="fc-fold-note">This folder has no directory handle with edit access. FileCraft can change the cells, but it cannot write the tags into the files or rename them. Drop the folder in FileCraft again and keep Allow when the browser asks for edit access.</p>';
+    out += '<div class="fc-album-bar fc-te-bar"><span class="fc-dim" id="fc-te-count">' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' · ' + nDirty + ' with unsaved edits' + (te.running ? ' · working…' : '') + '</span><span class="fc-album-item-act"><button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
+    if (te.message) out += '<div class="fc-fold-note" id="fc-te-msg">' + esc(te.message) + '</div>';
+    out += '<details class="fc-te-tools" id="fc-te-tools"' + (te.toolsOpen ? ' open' : '') + '><summary>Masks, functions and Actions, AcoustID</summary>';
+    out += '<div class="fc-te-group"><h4>Masks</h4>' +
+      '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %comment% %composer% %bpm%</span></div>' +
+      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button><span class="fc-dim">$num(%track%,2) adds a leading zero. The new name uses the tag cells as they are now, also unsaved edits.</span></div></div>';
+    const fnOpts = [['replace', 'Replace text'], ['regex', 'Replace with RegExp'], ['trim', 'Trim spaces'], ['case-upper', 'Case to UPPER'], ['case-lower', 'Case to lower'], ['case-title', 'Case to Title'], ['case-sentence', 'Case to Sentence'], ['prefix', 'Add text at the start'], ['suffix', 'Add text at the end']];
+    out += '<div class="fc-te-group"><h4>Functions and Actions</h4>' +
+      '<div class="fc-album-srcbar"><label for="fc-te-fn">Function</label><select id="fc-te-fn">' + fnOpts.map((o) => '<option value="' + o[0] + '"' + (t.fn === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
+      '<label for="fc-te-field">Field</label><select id="fc-te-field"><option value="all"' + (t.field === 'all' ? ' selected' : '') + '>All text fields</option>' + Tw.FIELDS.map((f) => '<option value="' + f + '"' + (t.field === f ? ' selected' : '') + '>' + Tw.FIELD_LABELS[f] + '</option>').join('') + '</select>' +
+      '<input id="fc-te-arg1" value="' + esc(t.arg1) + '" placeholder="Text to find, pattern, or text" autocomplete="off" spellcheck="false">' +
+      '<input id="fc-te-arg2" value="' + esc(t.arg2) + '" placeholder="Replace with" autocomplete="off" spellcheck="false">' +
+      '<label class="fc-te-check"><input type="checkbox" id="fc-te-cs"' + (t.cs ? ' checked' : '') + '> Match case</label>' +
+      '<button class="btn sm" type="button" data-action="te-fn-add">Add step</button>' +
+      '<button class="btn sm" type="button" data-action="te-fn-apply"' + (!te.steps.length || te.running ? ' disabled' : '') + '>Apply steps to cells</button></div>';
+    if (te.steps.length) {
+      out += '<ol class="fc-te-steps">';
+      te.steps.forEach((s, i) => { out += '<li>' + esc(tagStepText(s)) + ' <button class="btn sm" type="button" data-action="te-step-del" data-index="' + i + '" title="Remove this step">✕</button></li>'; });
+      out += '</ol>';
+    } else out += '<div class="fc-dim">No steps yet. Add one or more steps; Apply runs them in order on the cells. Empty cells are not changed.</div>';
+    const acts = tagActionsAll();
+    out += '<div class="fc-album-srcbar"><label for="fc-te-saved">Saved Actions</label><select id="fc-te-saved"><option value="">Pick a saved Action…</option>' + acts.map((a) => '<option value="' + esc(a.name) + '"' + (t.saved === a.name ? ' selected' : '') + '>' + esc(a.name) + ' (' + a.steps.length + ' step' + (a.steps.length === 1 ? '' : 's') + ')</option>').join('') + '</select>' +
+      '<button class="btn sm" type="button" data-action="te-action-load">Load</button><button class="btn sm" type="button" data-action="te-action-del">Delete</button>' +
+      '<input id="fc-te-action-name" value="' + esc(t.actionName) + '" placeholder="Action name" autocomplete="off"><button class="btn sm" type="button" data-action="te-action-save">Save Action</button><span class="fc-dim">Saved in this browser only.</span></div></div>';
+    out += '<div class="fc-te-group"><h4>AcoustID</h4>' +
+      '<div class="fc-album-srcbar"><label for="fc-acoustid-key">AcoustID key</label><input id="fc-acoustid-key" type="password" value="' + esc(t.key || acoustidKey()) + '" placeholder="Paste your AcoustID application key" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-acoustid-save">Save key</button><span class="fc-dim">Free key: acoustid.org/new-application. The audio stays in this browser: FileCraft decodes it, makes a Chromaprint fingerprint with a WebAssembly module from the jsDelivr CDN (MIT, about 120 KB, first use only), and sends only the fingerprint, the length and your key to AcoustID. Then select <strong>AcoustID</strong> on a row.</span></div></div>';
+    out += '</details>';
+    out += '<div class="fc-tagscroll fc-tescroll"><table class="fc-tagtable fc-tetable"><thead><tr><th>File</th>' + Tw.FIELDS.map((f) => '<th>' + Tw.FIELD_LABELS[f] + '</th>').join('') + '<th>Match</th></tr></thead><tbody>';
+    te.files.forEach((it, i) => {
+      out += '<tr><td class="fc-tagfile">' + esc(it.name) + '</td>';
+      Tw.FIELDS.forEach((f) => {
+        out += '<td><input class="fc-te-cell' + (teIsDirty(it, f) ? ' fc-te-dirty' : '') + '" data-te-i="' + i + '" data-te-f="' + f + '" value="' + esc(teVal(it, f)) + '" autocomplete="off" spellcheck="false"' + (te.running ? ' disabled' : '') + ' aria-label="' + esc(Tw.FIELD_LABELS[f] + ' for ' + it.name) + '"></td>';
+      });
+      out += '<td>' + (it.busy ? '<span class="fc-dim">Listening…</span>' : '<button class="btn sm" type="button" data-action="te-acoustid" data-index="' + i + '"' + (te.running ? ' disabled' : '') + ' title="Make a fingerprint of this file in the browser and look it up on AcoustID">AcoustID</button>') + '</td></tr>';
+    });
+    out += '</tbody></table></div>';
+    const withRes = te.files.map((it, i) => ({ it: it, i: i })).filter((x) => x.it.res || x.it.error);
+    if (withRes.length) {
+      out += '<div class="fc-te-group"><h4>AcoustID results</h4>';
+      for (const x of withRes) {
+        const it = x.it;
+        if (it.error) { out += '<div class="fc-rename-err">✗ ' + esc(it.name) + ': ' + esc(it.error) + '</div>'; continue; }
+        if (!it.res || !it.res.cands || !it.res.cands.length) { out += '<div class="fc-dim">' + esc(it.name) + ': AcoustID found no match' + (it.res && it.res.note ? ' (' + esc(it.res.note) + ')' : '') + '.</div>'; continue; }
+        out += '<div class="fc-te-res"><b>' + esc(it.name) + '</b>';
+        it.res.cands.forEach((c, j) => {
+          out += '<div class="fc-album-srcbar"><span class="fc-dim">' + Math.round((c.score || 0) * 100) + '%</span><span><strong>' + esc(c.title || '?') + '</strong> · ' + esc(c.artist || '?') + (c.album ? ' · ' + esc(c.album) : '') + (c.year ? ' (' + esc(c.year) + ')' : '') + '</span><button class="btn sm" type="button" data-action="te-acoustid-use" data-index="' + x.i + '" data-cand="' + j + '">Use these tags</button></div>';
+        });
+        out += '</div>';
+      }
+      out += '</div>';
+    }
+    return out;
+  }
+  function tagEditorMaskRead() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw) return;
+    const mask = String(tagEditorTools(te).readMask || '').trim();
+    te.toolsOpen = true;
+    if (!mask) { te.message = 'Type a mask for the file names first, for example %artist% - %title%.'; syncTagEditorDialog(); return; }
+    let filled = 0, missed = 0, fields = 0;
+    te.files.forEach((it) => {
+      const got = Tw.tagsFromMask(mask, it.name);
+      if (!got) { missed++; return; }
+      filled++;
+      for (const k of Object.keys(got)) { it.edits[k] = got[k]; fields++; }
+    });
+    te.message = filled ? 'Filled cells in ' + filled + ' file' + (filled === 1 ? '' : 's') + ' (' + fields + ' value' + (fields === 1 ? '' : 's') + ') from the mask' + (missed ? '. ' + missed + ' name' + (missed === 1 ? '' : 's') + ' did not match the mask.' : '.') + ' Select Save tags to write them.' : 'No file name matches the mask. Check the mask and the file names.';
+    syncTagEditorDialog();
+  }
+  function tagEditorMaskNames() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw) return;
+    const mask = String(tagEditorTools(te).nameMask || '').trim();
+    te.toolsOpen = true;
+    if (!mask) { te.message = 'Type a mask for the new names first, for example %albumartist% - $num(%track%,2) - %title%.'; syncTagEditorDialog(); return; }
+    const rows = [];
+    te.files.forEach((it, i) => {
+      const ext = (it.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0];
+      const nn = Tw.namesFromMask(mask, teMerged(it), ext);
+      if (nn && nn !== it.name) rows.push({ oldName: it.name, newName: nn, kind: 'file', on: true, index: i });
+    });
+    if (!rows.length) { te.message = 'No file name would change with this mask. Check that the tag cells have the values named in the mask.'; syncTagEditorDialog(); return; }
+    te.renames = { rows: rows, mask: mask, step: 'confirm', result: null, cfg: null };
+    renderTagRename();
+  }
+  function renderTagRename() {
+    const te = state.tagEditor, r = te && te.renames;
+    if (!r) return;
+    let html = '', buttons = [];
+    if (r.step === 'confirm') {
+      html = '<p><strong>Rename ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>. FileCraft renames the files on your disk and cannot undo this rename. Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
+      r.rows.forEach((x) => { html += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
+      html += '</ul>';
+      buttons = [{ label: 'Back to tag editor', act: closeTagRename }, { label: 'Yes, rename ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's'), primary: true, act: runTagRename }];
+    } else if (r.step === 'busy') { html = '<p>Renaming ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk…</p>'; buttons = [{ label: 'Renaming…' }]; }
+    else {
+      const res = r.result || { done: [], errors: [] };
+      html = '<p><strong>' + res.done.length + ' renamed</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not renamed.' : '.') + '</p>';
+      if (res.done.length) { html += '<ul class="fc-rename-done">'; res.done.forEach((x) => { html += '<li>✓ ' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; }); html += '</ul>'; }
+      if (res.errors.length) { html += '<ul class="fc-rename-err">'; res.errors.forEach((x) => { html += '<li>✗ ' + esc(x) + '</li>'; }); html += '</ul>'; }
+      buttons = [{ label: 'Close', primary: true, act: tagRenameClose }];
+    }
+    const cfg = { title: r.step === 'done' ? 'Rename result' : (r.step === 'confirm' ? 'Confirm rename on disk' : 'Renaming…'), sub: 'Folder "' + te.node.name + '"', html: html, msg: '', buttons: buttons, wide: true };
+    r.cfg = cfg;
+    state.dialog = cfg;
+    openDialog(cfg);
+  }
+  function closeTagRename() {
+    const te = state.tagEditor;
+    if (!te) { closeDialog(); return; }
+    if (te.renames && te.renames.step === 'busy') return;
+    te.renames = null;
+    showTagEditor();
+  }
+  async function runTagRename() {
+    const A = window.FileCraftAlbums, te = state.tagEditor, r = te && te.renames;
+    if (!A || !te || !r || r.step !== 'confirm') return;
+    const dir = te.node.handle;
+    if (!dir) { te.renames = null; te.message = 'This folder has no directory handle with edit access, so FileCraft cannot rename its files. Nothing changed.'; showTagEditor(); return; }
+    r.step = 'busy'; renderTagRename();
+    const on = r.rows.map((x) => ({ oldName: x.oldName, newName: x.newName, kind: x.kind }));
+    let result = { done: [], errors: [] };
+    try { result = await A.renameEntriesInDir(dir, on); } catch (e) { result = { done: [], errors: [((e && e.message) || String(e))] }; }
+    r.result = result; r.step = 'done';
+    if (result.done.length) {
+      te.node.loaded = false; te.node._albumItems = null; te.node._tagsDone = false; te.node._tagsBusy = false; te.node.error = '';
+      try { await loadFolderNode(te.node); } catch (e) { /* shown on the next open */ }
+      renderMain();
+    }
+    if (state.tagEditor === te) renderTagRename();
+  }
+  async function tagRenameClose() {
+    const te = state.tagEditor, r = te && te.renames;
+    if (!te) { closeDialog(); return; }
+    te.renames = null;
+    const entry = state.entries.find((x) => x.id === te.entryId) || null;
+    const node = te.node;
+    if (r && r.result && r.result.done && r.result.done.length && entry) { await openTagEditorDialog(entry, node); return; }
+    showTagEditor();
+  }
+  function openTagSaveConfirm() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw || te.running) return;
+    const rows = teDirtyRows(te);
+    if (!rows.length) { toast('No tag cells are changed.'); return; }
+    let html = '<p><strong>Write changed tags into ' + rows.length + ' audio file' + (rows.length === 1 ? '' : 's') + '?</strong></p><p class="fc-dim">FileCraft rewrites the tags of these files on your disk. There is no backup copy and FileCraft cannot undo this change. An empty cell removes that tag.</p><ul class="fc-rename-confirm">';
+    for (const it of rows) {
+      html += '<li><b>' + esc(it.name) + '</b><ul class="fc-te-changes">';
+      for (const f of teDirtyFields(it)) html += '<li>' + esc(Tw.FIELD_LABELS[f]) + ': ' + (teOrig(it, f) ? esc(teOrig(it, f)) : '<span class="fc-dim">(empty)</span>') + ' → <strong>' + (teVal(it, f) ? esc(teVal(it, f)) : '<span class="fc-dim">(empty)</span>') + '</strong></li>';
+      html += '</ul></li>';
+    }
+    html += '</ul>';
+    const cfg = { title: 'Confirm tag save on disk', sub: 'Folder "' + te.node.name + '"', html: html, msg: '', buttons: [{ label: 'Back to tag editor', act: closeTagSaveConfirm }, { label: 'Yes, write tags to ' + rows.length + ' file' + (rows.length === 1 ? '' : 's'), primary: true, act: runTagSave }], wide: true };
+    te.saveCfg = cfg;
+    openDialog(cfg);
+  }
+  function closeTagSaveConfirm() { if (state.tagEditor) showTagEditor(); }
+  async function runTagSave() {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw || te.running) return;
+    const rows = teDirtyRows(te);
+    if (!rows.length) { showTagEditor(); return; }
+    const dir = te.node.handle;
+    if (!dir) { te.message = 'This folder has no directory handle with edit access. Drop the folder in FileCraft again and keep Allow when the browser asks for edit access. Nothing changed.'; showTagEditor(); return; }
+    let perm = 'granted';
+    try {
+      if (typeof dir.queryPermission === 'function') perm = await dir.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
+    } catch (e) { perm = 'denied'; }
+    if (perm !== 'granted') { te.message = 'FileCraft does not have edit access to this folder. Allow edit access (or drop the folder again), then select Save tags. Nothing changed.'; showTagEditor(); return; }
+    te.running = true; te.message = 'Writing tags into ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') + '…'; showTagEditor();
+    const done = [], errors = [];
+    for (const it of rows) {
+      try {
+        if (!it.rec || !it.rec.file) throw new Error('The file cannot be read.');
+        const buf = new Uint8Array(await it.rec.file.arrayBuffer());
+        const res = Tw.editTags(buf, teMerged(it));
+        if (!res.ok) throw new Error(res.error || 'This file cannot hold these tags.');
+        const fh = await dir.getFileHandle(it.name, { create: false });
+        const w = await fh.createWritable();
+        await w.write(res.bytes);
+        await w.close();
+        let nf = null;
+        try { nf = await fh.getFile(); } catch (e2) { nf = null; }
+        if (nf) { it.rec.file = nf; it.rec.size = nf.size || 0; it.rec.mtime = nf.lastModified || it.rec.mtime; }
+        const parsed = A ? A.parseTags(res.bytes) : {};
+        it.rec.tags = parsed; it.tags = Object.assign({}, parsed); it.edits = {};
+        done.push(it.name + ' — ' + res.format);
+      } catch (e) { errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
+    }
+    te.running = false;
+    te.node._tagsDone = true; te.node._tagsBusy = false;
+    if (done.length) { const fmts = []; done.forEach((d) => { const f = d.split(' — ')[1]; if (fmts.indexOf(f) < 0) fmts.push(f); }); te.message = 'Saved tags into ' + done.length + ' file' + (done.length === 1 ? '' : 's') + ' (' + fmts.join(', ') + ').' + (errors.length ? ' ' + errors.length + ' not saved: ' + errors.join('; ') : ''); }
+    else te.message = 'No tags were saved. ' + errors.join('; ');
+    renderMain();
+    if (state.tagEditor === te) showTagEditor();
+  }
+  function tagEditorFnAdd() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw) return;
+    const t = tagEditorTools(te), fn = t.fn || '';
+    te.toolsOpen = true;
+    const a1 = String(t.arg1 || ''), a2 = String(t.arg2 || '');
+    let step = null;
+    if (fn === 'replace') { if (!a1) { te.message = 'Type the text to find in the first box, then select Add step.'; syncTagEditorDialog(); return; } step = { fn: 'replace', find: a1, with: a2, cs: !!t.cs, field: t.field }; }
+    else if (fn === 'regex') {
+      if (!a1) { te.message = 'Type the regular expression in the first box, then select Add step.'; syncTagEditorDialog(); return; }
+      try { new RegExp(a1, 'g' + (t.cs ? '' : 'i')); } catch (e) { te.message = 'Bad regular expression: ' + ((e && e.message) || String(e)); syncTagEditorDialog(); return; }
+      step = { fn: 'regex', pattern: a1, with: a2, flags: 'g' + (t.cs ? '' : 'i'), field: t.field };
+    }
+    else if (fn === 'trim') step = { fn: 'trim', field: t.field };
+    else if (fn.indexOf('case-') === 0) step = { fn: 'case', mode: fn.slice(5), field: t.field };
+    else if (fn === 'prefix') { if (!a1) { te.message = 'Type the text to add at the start in the first box, then select Add step.'; syncTagEditorDialog(); return; } step = { fn: 'prefix', text: a1, field: t.field }; }
+    else if (fn === 'suffix') { if (!a1) { te.message = 'Type the text to add at the end in the first box, then select Add step.'; syncTagEditorDialog(); return; } step = { fn: 'suffix', text: a1, field: t.field }; }
+    if (!step) return;
+    te.steps.push(step);
+    te.message = 'Step added (' + tagStepText(step) + '). Select Apply steps to cells to run the ' + te.steps.length + ' step' + (te.steps.length === 1 ? '' : 's') + ' on the tag cells.';
+    syncTagEditorDialog();
+  }
+  function tagEditorStepDel(i) {
+    const te = state.tagEditor;
+    if (!te || !te.steps[i]) return;
+    te.steps.splice(i, 1);
+    te.toolsOpen = true;
+    syncTagEditorDialog();
+  }
+  function tagEditorFnApply() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw || !te.steps.length) return;
+    te.toolsOpen = true;
+    let cells = 0, files = 0;
+    try {
+      for (const it of te.files) {
+        const before = teMerged(it);
+        const after = Tw.applySteps(before, te.steps);
+        let hit = false;
+        for (const f of Tw.FIELDS) {
+          const b = String(before[f] || ''), a = String(after[f] || '');
+          if (a === b) continue;
+          it.edits[f] = a;
+          cells++; hit = true;
+        }
+        if (hit) files++;
+      }
+    } catch (e) { te.message = 'The steps did not run: ' + ((e && e.message) || String(e)); syncTagEditorDialog(); return; }
+    te.message = files ? 'Ran ' + te.steps.length + ' step' + (te.steps.length === 1 ? '' : 's') + ' on the cells: ' + cells + ' cell' + (cells === 1 ? '' : 's') + ' in ' + files + ' file' + (files === 1 ? '' : 's') + ' changed. Select Save tags to write them into the files.' : 'The steps did not change any tag cell.';
+    syncTagEditorDialog();
+  }
+  function tagEditorActionLoad() {
+    const te = state.tagEditor;
+    if (!te) return;
+    te.toolsOpen = true;
+    const name = tagEditorTools(te).saved || '';
+    const a = tagActionsAll().find((x) => x.name === name);
+    if (!a) { te.message = 'Pick a saved Action first.'; syncTagEditorDialog(); return; }
+    te.steps = a.steps.map((s) => Object.assign({}, s));
+    te.message = 'Loaded Action "' + a.name + '" (' + te.steps.length + ' step' + (te.steps.length === 1 ? '' : 's') + '). Select Apply steps to cells to run it.';
+    syncTagEditorDialog();
+  }
+  function tagEditorActionSave() {
+    const te = state.tagEditor;
+    if (!te) return;
+    const t = tagEditorTools(te);
+    te.toolsOpen = true;
+    const name = String(t.actionName || '').trim();
+    if (!name) { te.message = 'Type a name for the Action in the Action name box.'; syncTagEditorDialog(); return; }
+    if (!te.steps.length) { te.message = 'Add at least one step before you save the Action.'; syncTagEditorDialog(); return; }
+    const list = tagActionsAll();
+    const steps = te.steps.map((s) => Object.assign({}, s));
+    const i = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (i >= 0) list[i] = { name: name, steps: steps }; else list.push({ name: name, steps: steps });
+    tagActionsSave(list);
+    t.saved = name;
+    te.message = 'Saved Action "' + name + '" in this browser (' + steps.length + ' step' + (steps.length === 1 ? '' : 's') + ').';
+    syncTagEditorDialog();
+  }
+  function tagEditorActionDel() {
+    const te = state.tagEditor;
+    if (!te) return;
+    const t = tagEditorTools(te);
+    te.toolsOpen = true;
+    const name = String(t.saved || '').trim();
+    if (!name) { te.message = 'Pick a saved Action to delete first.'; syncTagEditorDialog(); return; }
+    const list = tagActionsAll().filter((x) => x.name !== name);
+    tagActionsSave(list);
+    t.saved = (list[0] && list[0].name) || '';
+    te.message = 'Deleted Action "' + name + '" from this browser.';
+    syncTagEditorDialog();
+  }
+  function tagEditorKeySave() {
+    const te = state.tagEditor;
+    if (!te) return;
+    acoustidKeySet(tagEditorTools(te).key);
+    te.toolsOpen = true;
+    te.message = acoustidKey() ? 'AcoustID key saved in this browser.' : 'AcoustID key removed.';
+    syncTagEditorDialog();
+  }
+  let chromaprintLoad = null;
+  function loadChromaprint() {
+    /* Chromaprint (AcoustID fingerprint) compiled to WebAssembly: @unimusic/chromaprint 0.1.4 (MIT) from the jsDelivr CDN. It loads only on first use. */
+    if (chromaprintLoad) return chromaprintLoad;
+    chromaprintLoad = (async () => {
+      const mod = await import('https://cdn.jsdelivr.net/npm/@unimusic/chromaprint@0.1.4/dist/index.js');
+      if (typeof mod.processAudioFile !== 'function') throw new Error('The Chromaprint module did not load.');
+      return mod.processAudioFile;
+    })().catch((e) => { chromaprintLoad = null; throw e; });
+    return chromaprintLoad;
+  }
+  function acoustidCandidates(json) {
+    const out = [];
+    const results = (json && json.results) || [];
+    for (const r of results) {
+      for (const rec of r.recordings || []) {
+        if (!rec || !rec.title) continue;
+        const artist = (rec.artists || []).map((a) => (a.name || '') + (a.joinphrase || '')).join('').trim();
+        let album = '', year = '';
+        for (const rg of rec.releasegroups || []) {
+          if (!album && rg && rg.title) album = rg.title;
+          for (const rel of (rg && rg.releases) || []) { const y = String((rel && rel.date) || '').match(/(?:19|20)\d{2}/); if (y && !year) year = y[0]; }
+        }
+        const cand = { score: Number(r.score) || 0, title: rec.title, artist: artist, album: album, year: year };
+        if (!out.some((c) => c.title === cand.title && c.artist === cand.artist && c.album === cand.album)) out.push(cand);
+        if (out.length >= 5) break;
+      }
+      if (out.length >= 5) break;
+    }
+    return out.slice(0, 3);
+  }
+  async function runTagAcoustid(index) {
+    const te = state.tagEditor, Tw = window.FileCraftTagWrite;
+    const it = te && te.files[index];
+    if (!te || !it || !Tw || it.busy) return;
+    const key = String(acoustidKey() || tagEditorTools(te).key || '').trim();
+    if (!key) { te.toolsOpen = true; te.message = 'Add an AcoustID key first (free key at acoustid.org/new-application), select Save key, then select AcoustID again.'; syncTagEditorDialog(); return; }
+    if (!it.rec || !it.rec.file || typeof it.rec.file.arrayBuffer !== 'function') { it.error = 'This file cannot be read in this browser.'; syncTagEditorDialog(); return; }
+    it.busy = true; it.error = ''; it.res = null;
+    syncTagEditorDialog();
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('This browser cannot decode audio (no AudioContext).');
+      const ab = await it.rec.file.arrayBuffer();
+      let duration = 0;
+      try {
+        const actx = new AC();
+        let audio = null;
+        try { audio = await new Promise((res, rej) => { let p; try { p = actx.decodeAudioData(ab.slice(0), res, rej); } catch (e) { rej(e); } if (p && typeof p.then === 'function') p.then(res, rej); }); }
+        finally { try { if (actx.close) actx.close(); } catch (e) { /* ignore */ } }
+        if (audio && audio.length) duration = audio.duration || (audio.length / audio.sampleRate) || 0;
+      } catch (e) { duration = 0; }
+      if (!duration) throw new Error('This browser cannot decode the audio in this file.');
+      const processAudioFile = await loadChromaprint();
+      let print = '';
+      for await (const fp of processAudioFile(ab.slice(0))) { print = fp; break; }
+      if (!print) throw new Error('Chromaprint made no fingerprint from this audio.');
+      const dur = Math.max(1, Math.round(duration));
+      const body = new URLSearchParams();
+      body.set('client', key); body.set('duration', String(dur)); body.set('fingerprint', print); body.set('meta', 'recordings releasegroups releases tracks'); body.set('format', 'json');
+      let resp;
+      try { resp = await fetch('https://api.acoustid.org/v2/lookup', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() }); }
+      catch (e) { throw new Error('AcoustID did not answer with browser access. Check the network or the content blocker.'); }
+      let json = null;
+      try { json = await resp.json(); } catch (e) { json = null; }
+      if (json && json.status === 'error') {
+        const msg = (json.error && json.error.message) || 'unknown error';
+        if (/api key|client/i.test(msg)) throw new Error('AcoustID did not accept the key. Check the AcoustID key in the Key box (free key at acoustid.org/new-application).');
+        throw new Error('AcoustID said: ' + msg);
+      }
+      if (!resp.ok || !json || json.status !== 'ok') throw new Error('AcoustID did not answer (HTTP ' + (resp ? resp.status : '?') + ').');
+      it.res = { cands: acoustidCandidates(json), note: 'duration ' + dur + ' s' };
+    } catch (e) { it.error = (e && e.message) || String(e); }
+    it.busy = false;
+    if (state.tagEditor === te) syncTagEditorDialog();
+  }
+  function tagEditorUseAcoustid(index, candIndex) {
+    const te = state.tagEditor, it = te && te.files[index];
+    if (!te || !it || !it.res || !it.res.cands) return;
+    const c = it.res.cands[candIndex];
+    if (!c) return;
+    if (c.title) it.edits.title = c.title;
+    if (c.artist) it.edits.artist = c.artist;
+    if (c.album) it.edits.album = c.album;
+    if (c.year) it.edits.year = c.year;
+    te.message = 'Put the AcoustID match for "' + it.name + '" into the cells (' + [c.title, c.artist, c.album, c.year].filter(Boolean).join(' · ') + '). Select Save tags to write them into the file.';
+    syncTagEditorDialog();
   }
   async function runAlbumFolderRenames() {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
@@ -5520,6 +5994,24 @@
       if (target) openAlbumFolderDialog(target);
       return;
     }
+    if (a === 'tag-edit') {
+      const eid = Number(btn.dataset.id) || 0;
+      const target = state.entries.find((x) => x.id === eid) || (entry && entry.type === 'folder' ? entry : null);
+      if (target) openTagEditorDialog(target);
+      return;
+    }
+    if (a === 'te-save') { openTagSaveConfirm(); return; }
+    if (a === 'te-mask-read') { tagEditorMaskRead(); return; }
+    if (a === 'te-mask-names') { tagEditorMaskNames(); return; }
+    if (a === 'te-fn-add') { tagEditorFnAdd(); return; }
+    if (a === 'te-fn-apply') { tagEditorFnApply(); return; }
+    if (a === 'te-step-del') { tagEditorStepDel(Number(btn.dataset.index)); return; }
+    if (a === 'te-action-load') { tagEditorActionLoad(); return; }
+    if (a === 'te-action-del') { tagEditorActionDel(); return; }
+    if (a === 'te-action-save') { tagEditorActionSave(); return; }
+    if (a === 'te-acoustid-save') { tagEditorKeySave(); return; }
+    if (a === 'te-acoustid') { runTagAcoustid(Number(btn.dataset.index)); return; }
+    if (a === 'te-acoustid-use') { tagEditorUseAcoustid(Number(btn.dataset.index), Number(btn.dataset.cand)); return; }
     if (a === 'album-english') {
       const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
       const target = state.entries.find((x) => x.id === eid) || entry;
@@ -5848,7 +6340,15 @@
         if (row) row.on = !!t.checked;
         albumRenameSyncPick();
       }
+      else if (t && t.id === 'fc-te-fn' && state.tagEditor) tagEditorTools(state.tagEditor).fn = t.value;
+      else if (t && t.id === 'fc-te-field' && state.tagEditor) tagEditorTools(state.tagEditor).field = t.value;
+      else if (t && t.id === 'fc-te-cs' && state.tagEditor) tagEditorTools(state.tagEditor).cs = !!t.checked;
+      else if (t && t.id === 'fc-te-saved' && state.tagEditor) tagEditorTools(state.tagEditor).saved = t.value;
     });
+    document.addEventListener('toggle', (e) => {
+      const t = e.target;
+      if (t && t.id === 'fc-te-tools' && state.tagEditor) state.tagEditor.toolsOpen = !!t.open;
+    }, true);
     const empty = $('fc-dropzone');
     if (empty) {
       empty.addEventListener('click', (e) => { if (!e.target.closest('button')) $('fc-file').click(); });
@@ -5891,7 +6391,30 @@
     const tmodal = $('fc-types');
     if (tmodal) tmodal.addEventListener('mousedown', (e) => { if (e.target === tmodal) closeTypes(); });
     document.addEventListener('input', (e) => {
-      if (e.target && e.target.id === 'fc-hist-q') histState().q = e.target.value;
+      const t = e.target;
+      if (!t) return;
+      if (t.id === 'fc-hist-q') histState().q = t.value;
+      const te = state.tagEditor;
+      if (!te) return;
+      if (t.dataset && t.dataset.teF && t.dataset.teI !== undefined) {
+        const it = te.files[Number(t.dataset.teI)];
+        if (!it) return;
+        it.edits[t.dataset.teF] = t.value;
+        t.classList.toggle('fc-te-dirty', teIsDirty(it, t.dataset.teF));
+        const nDirty = teDirtyRows(te).length;
+        const cnt = $('fc-te-count');
+        if (cnt) cnt.textContent = te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' · ' + nDirty + ' with unsaved edits' + (te.running ? ' · working…' : '');
+        const sb = document.querySelector('#fc-dialog-body [data-action="te-save"]');
+        if (sb) sb.disabled = !nDirty || te.running;
+        return;
+      }
+      const tl = tagEditorTools(te);
+      if (t.id === 'fc-te-readmask') tl.readMask = t.value;
+      else if (t.id === 'fc-te-namemask') tl.nameMask = t.value;
+      else if (t.id === 'fc-te-arg1') tl.arg1 = t.value;
+      else if (t.id === 'fc-te-arg2') tl.arg2 = t.value;
+      else if (t.id === 'fc-te-action-name') tl.actionName = t.value;
+      else if (t.id === 'fc-acoustid-key') tl.key = t.value;
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target && e.target.id === 'fc-hist-q') { e.preventDefault(); histState().q = e.target.value; runHistorySearch(false); return; }
