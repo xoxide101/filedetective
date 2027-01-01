@@ -366,6 +366,7 @@
     if (ne) return say + ' The name ends in .' + ne + ', which gives no clue.';
     return say + ' The name has no extension.';
   }
+  const LIB_ADD_BTN = '<button class="btn sm" type="button" data-action="library-add" title="Put this on a Library shelf: music, video, books, comics, magazines or newspapers">Add to Library…</button>';
   function verdictHTML(entry) {
     const v = entry.verdict;
     const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
@@ -1145,6 +1146,8 @@
       html += '<div class="fc-ctx-note">' + esc(dbErr || 'No named database yet. Make one below.') + '</div>';
     }
     html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
+    html += '<div class="fc-lib-ctx-sub">Library</div>';
+    html += '<button type="button" role="menuitem" data-action="ctx-library">Add to Library as…</button>';
     html += '<div class="fc-lib-ctx-sub">Archive</div>';
     html += '<button type="button" role="menuitem" data-action="ctx-archive">Add checked items to an archive (ZIP)</button>';
     if (inDbs.length) {
@@ -1618,7 +1621,7 @@
       '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + folderLevelChipHTML(entry, node) +
       '<button class="btn sm" type="button" data-action="album-folder" data-id="' + entry.id + '" title="Guess the album name and artist of each folder and audio file here, look them up on MusicBrainz, iTunes or Discogs, and compare the names and years.">Album names…</button>' +
       '<button class="btn sm" type="button" data-action="tag-edit" data-id="' + entry.id + '" title="Edit the audio tags in this folder in a table, save them into the audio files, use masks and functions, and look up tracks on AcoustID.">Tag editor…</button>' +
-      dbAddCaseBtnHTML(entry, node) + '</div>';
+      dbAddCaseBtnHTML(entry, node) + LIB_ADD_BTN + '</div>';
   }
   /* Tags of the audio files in a folder, shown as a table with columns (read once per folder). */
   /* Column order for the Audio tags table (Build 97 shows all tag fields). Labels come from FileCraftTagWrite,
@@ -7852,6 +7855,11 @@
     const info = state.ctx;
     if (a === 'ctx-clear-sel') { hideTreeCtx(); state.sel.clear(); state.selAnchor = ''; renderSidebar(); return; }
     if (a === 'ctx-archive') { hideTreeCtx(); addSelectionToArchive(); return; }
+    if (a === 'ctx-library') {
+      hideTreeCtx();
+      if (info && info.kind === 'tree') window.FileCraftLibrary.assign(info.items, loadFolderNode, state.entries);
+      return;
+    }
     if (a === 'ctx-remove') {
       hideTreeCtx();
       if (!info || info.kind !== 'tree') return;
@@ -8300,6 +8308,11 @@
     const a = btn.dataset.action;
     const entry = activeEntry();
     if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
+    if (a === 'library-add') {
+      const node = entry && entry.type === 'folder' ? findFolderNode(entry.node, entry.openPath) || entry.node : null;
+      if (entry) window.FileCraftLibrary.assign([node && node !== entry.node ? { kind: 'folder', entry, node } : { kind: 'root', entry }], loadFolderNode, state.entries);
+      return;
+    }
     if (a === 'home') { goHome(); return; }
     if (a === 'home-db-use') { homeUseDb(($('fc-home-db') && $('fc-home-db').value) || ''); return; }
     if (a === 'home-db-new') { homeNewDb(($('fc-home-db-name') && $('fc-home-db-name').value) || ''); return; }

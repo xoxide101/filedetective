@@ -95,7 +95,8 @@
   }
 
   /* ---------- scan: entries -> library items, reading other apps' metadata ---------- */
-  async function buildItems(sourceId, entries, onProgress) {
+  /* `forced` is a shelf the user picked for everything in this batch that can go on it. */
+  async function buildItems(sourceId, entries, onProgress, forced) {
     const byDir = new Map();
     for (const e of entries) {
       const d = dirOf(e.path);
@@ -127,7 +128,12 @@
       const dir = dirOf(e.path);
       const files = byDir.get(dir);
       const stem = Core.stem(e.name).toLowerCase();
-      const item = Core.makeItem({ id: sourceId + '\u0001' + e.path, source: sourceId, path: e.path, name: e.name, size: e.size, mtime: e.mtime, added: e.mtime, url: e.url });
+      const rec = { id: sourceId + '\u0001' + e.path, source: sourceId, path: e.path, name: e.name, size: e.size, mtime: e.mtime, added: e.mtime, url: e.url };
+      // A shelf the user chose wins over the guess, and survives rescans.
+      const shelfKey = 'shelf|' + stateKey(rec);
+      if (forced && Core.canShelve(e.name, forced)) await Store.put('state', shelfKey, forced);
+      rec.shelf = await Store.get('state', shelfKey);
+      const item = Core.makeItem(rec);
       const sidecar = ['-poster', '-cover', ''].map((s) => ['.jpg', '.jpeg', '.png', '.webp'].map((x) => files.get(stem + s + x)).find(Boolean)).find(Boolean)
         || ['cover.jpg', 'poster.jpg', 'folder.jpg', 'cover.png', 'poster.png', 'folder.png'].map((n) => files.get(n)).find(Boolean);
       if (sidecar) { item.coverPath = sidecar.path; if (sidecar.url) item.coverUrl = sidecar.url; }
@@ -138,7 +144,7 @@
         for (const face of ['spine', 'back']) if (found[face]) item.art = Object.assign({}, item.art, { [face]: { path: found[face].path, url: found[face].url || '' } });
       }
 
-      if (item.shelf === 'music') {
+      if (Core.AUDIO.test(e.name)) {
         if (root.FileCraftAlbums) {
           try {
             let tags = root.FileCraftAlbums.parseTags(await e.head(TAG_HEAD));
@@ -147,6 +153,7 @@
           } catch (err) { /* keep the file name */ }
         }
         if (!item.album) item.album = e.path.split('/').slice(-2, -1)[0] || '';
+        if (item.shelf !== 'music' && !item.series) item.series = item.album; // audiobooks group by album
       } else if (item.shelf === 'video') {
         const videos = Array.from(files.keys()).filter((n) => Core.VIDEO.test(n)).length;
         const nfo = files.get(stem + '.nfo') || (videos === 1 ? files.get('movie.nfo') : null);
@@ -212,6 +219,7 @@
     for (const o of old) {
       const next = keep.get(o.id);
       if (next) next.added = o.added;
+      if (next && o.hash && next.size === o.size && next.mtime === o.mtime) next.hash = o.hash;
       if (!next || next.size !== o.size || next.mtime !== o.mtime || next.coverPath !== o.coverPath) await Store.del('covers', o.id);
       if (!next) await Store.del('items', o.id);
     }
@@ -224,15 +232,19 @@
   /* ---------- adding and rescanning ---------- */
   const canPickFolders = () => typeof root.showDirectoryPicker === 'function';
 
-  async function scanHandle(source, handle, onProgress) {
+  async function scanHandle(source, handle, onProgress, forced) {
     const entries = [];
     await walkHandle(handle, handle.name + '/', entries, onProgress);
-    await replaceItems(source, await buildItems(source.id, entries, onProgress));
+    await replaceItems(source, await buildItems(source.id, entries, onProgress, forced));
     return source;
   }
 
   async function addFolder(onProgress) {
-    const handle = await root.showDirectoryPicker({ mode: 'read' });
+    return addHandle(await root.showDirectoryPicker({ mode: 'read' }), onProgress);
+  }
+
+  /* A folder handle, from the picker or from a drop. */
+  async function addHandle(handle, onProgress, forced) {
     const sources = await Store.all('sources');
     let source = null;
     for (const s of sources) {
@@ -240,11 +252,11 @@
     }
     source = source || { id: newId(), type: 'folder', name: handle.name, handle };
     sessionHandles.set(source.id, handle);
-    return scanHandle(source, handle, onProgress);
+    return scanHandle(source, handle, onProgress, forced);
   }
 
   /* Fallback where folders cannot be remembered: the browser hands over File objects. */
-  async function addFiles(fileList, onProgress) {
+  async function addFiles(fileList, onProgress, forced) {
     const files = Array.from(fileList);
     if (!files.length) return null;
     const first = files[0].webkitRelativePath || '';
@@ -253,8 +265,119 @@
     const source = sources.find((s) => s.type === 'files' && first && s.name === name) || { id: newId(), type: 'files', name };
     const entries = files.map((f) => fileEntry(f.webkitRelativePath || f.name, f));
     memoryFiles.set(source.id, new Map(files.map((f) => [f.webkitRelativePath || f.name, f])));
-    await replaceItems(source, await buildItems(source.id, entries, onProgress));
+    await replaceItems(source, await buildItems(source.id, entries, onProgress, forced));
     return source;
+  }
+
+  /* ---------- duplicates: a hash of the whole content, read a piece at a time ---------- */
+  const PIECE = 8 * 1024 * 1024;
+  const KEEP_COPY = 500 * 1024 * 1024;
+
+  async function contentHash(blob) {
+    const H = root.FileCraftHash;
+    const subtle = root.crypto && root.crypto.subtle; // missing on plain http pages
+    const parts = [];
+    for (let at = 0; at < blob.size; at += PIECE) {
+      const bytes = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer());
+      parts.push(subtle ? await H.sha256Hex(bytes) : H.md5Hex(bytes));
+    }
+    if (parts.length === 1) return parts[0];
+    const joined = new TextEncoder().encode(parts.join(''));
+    return subtle ? H.sha256Hex(joined) : H.md5Hex(joined);
+  }
+
+  /* Only files of the same size can be identical, so only those are read. */
+  async function markDuplicates(onProgress) {
+    const local = new Set((await Store.all('sources')).filter((s) => s.type === 'folder' || s.type === 'files' || s.type === 'picked').map((s) => s.id));
+    const bySize = new Map();
+    for (const i of await Store.all('items')) {
+      if (!i.size || !local.has(i.source)) continue;
+      if (!bySize.has(i.size)) bySize.set(i.size, []);
+      bySize.get(i.size).push(i);
+    }
+    const todo = [].concat(...Array.from(bySize.values()).filter((g) => g.length > 1)).filter((i) => !i.hash);
+    let done = 0;
+    for (const item of todo) {
+      onProgress('Checking for duplicates ' + (++done) + ' of ' + todo.length + '…');
+      try { item.hash = await contentHash(await blobFor(item, false)); } catch (e) { continue; }
+      await Store.putItems([item]);
+    }
+  }
+
+  /* ---------- single files, dropped or sent over from the inspector ---------- */
+  const PICKED = { id: 'picked', type: 'picked', name: 'Added by hand' };
+
+  /* picks: [{ file, handle? }]. A file already in the library is not added twice.
+     Without a file handle a copy is kept in the browser, so it still opens later. */
+  async function addPicked(picks, onProgress, forced) {
+    const source = (await Store.get('sources', PICKED.id)) || Object.assign({ handles: {} }, PICKED);
+    const all = await Store.all('items');
+    const result = { added: 0, duplicates: 0, skipped: 0, session: 0 };
+    const session = memoryFiles.get(PICKED.id) || new Map();
+    memoryFiles.set(PICKED.id, session);
+    for (const { file, handle } of picks) {
+      if (!(forced && Core.canShelve(file.name, forced)) && !Core.shelfFor(file.name, file.name)) { result.skipped++; continue; }
+      onProgress('Adding ' + file.name + '…');
+      const hash = await contentHash(file);
+      let same = null;
+      for (const other of all) {
+        if (other.size !== file.size) continue;
+        if (!other.hash) {
+          try { other.hash = await contentHash(await blobFor(other, false)); await Store.putItems([other]); } catch (e) { continue; }
+        }
+        if (other.hash === hash) { same = other; break; }
+      }
+      if (same) {
+        result.duplicates++;
+        // Choosing a shelf for a file that is already here moves it.
+        if (forced && same.shelf !== forced && Core.canShelve(same.name, forced)) Object.assign(same, await setShelf(same, forced));
+        continue;
+      }
+      let path = PICKED.name + '/' + file.name;
+      for (let n = 2; all.some((i) => i.source === PICKED.id && i.path === path); n++) path = PICKED.name + '/' + n + '/' + file.name;
+      session.set(path, file);
+      const [item] = await buildItems(PICKED.id, [fileEntry(path, file)], onProgress, forced);
+      item.added = Date.now();
+      item.hash = hash;
+      if (handle) source.handles[path] = handle;
+      else {
+        try {
+          if (file.size > KEEP_COPY) throw new Error('too large to copy');
+          await Store.put('covers', 'file\u0001' + item.id, file);
+        } catch (e) { result.session++; }
+      }
+      await Store.putItems([item]);
+      all.push(item);
+      result.added++;
+    }
+    source.count = all.filter((i) => i.source === PICKED.id).length;
+    if (source.count) await Store.put('sources', PICKED.id, source);
+    return result;
+  }
+
+  /* Files like `like` under a folder the user picked. */
+  async function findSimilar(dir, like, onProgress, depth) {
+    const out = [];
+    for await (const handle of dir.values()) {
+      if (out.length >= 2000) break;
+      if (handle.name.startsWith('.') || handle.name === '$RECYCLE.BIN' || handle.name === 'node_modules') continue;
+      try {
+        if (handle.kind === 'directory') { if ((depth || 0) < 6) out.push(...await findSimilar(handle, like, onProgress, (depth || 0) + 1)); }
+        else if (Core.similar(handle.name, like)) {
+          out.push({ file: await handle.getFile(), handle });
+          if (out.length % 100 === 0) onProgress('Found ' + out.length + ' similar files…');
+        }
+      } catch (e) { /* unreadable: leave it out */ }
+    }
+    return out;
+  }
+
+  async function setShelf(item, shelf) {
+    await Store.put('state', 'shelf|' + stateKey(item), shelf);
+    const next = Core.reshelve(item, shelf);
+    await Store.putItems([next]);
+    await Store.del('covers', next.id);
+    return next;
   }
 
   async function addServer(onProgress) {
@@ -348,14 +471,16 @@
     const source = existing || { id: newId(), type: 'remote', name: config.name || config.type + ' · ' + url.host };
     source.config = config;
     const records = await remoteRecords(config, onProgress);
-    const items = records.slice(0, MAX_ITEMS).map((r) => {
+    const items = await Promise.all(records.slice(0, MAX_ITEMS).map(async (r) => {
       const name = (r.title || 'Untitled') + (r.ext ? '.' + r.ext : '');
       const item = Core.makeItem({ id: source.id + '\u0001' + r.remoteId, source: source.id, remoteId: r.remoteId, name, path: name, shelf: r.shelf || Core.shelfFor(name, name) || 'books', added: Date.now() });
       const known = Object.assign({}, r);
       delete known.shelf;
       Core.applyMeta(item, known);
+      const moved = await Store.get('state', 'shelf|' + stateKey(item));
+      if (moved) item.shelf = moved;
       return item;
-    });
+    }));
     await replaceItems(source, items);
     return source;
   }
@@ -390,6 +515,20 @@
       if (!f) throw new Error('Choose "' + source.name + '" again (Sources → Choose again). This browser cannot keep access after a reload.');
       return f;
     }
+    if (source.type === 'picked') {
+      const held = memoryFiles.get(source.id) && memoryFiles.get(source.id).get(path);
+      if (held) return held;
+      const handle = source.handles && source.handles[path];
+      if (handle) {
+        if (handle.queryPermission && (await handle.queryPermission({ mode: 'read' })) !== 'granted') {
+          if (!ask || (await handle.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('FileCraft needs your permission to read "' + handle.name + '" again.');
+        }
+        return handle.getFile();
+      }
+      const copy = await Store.get('covers', 'file\u0001' + source.id + '\u0001' + path);
+      if (!copy) throw new Error('Add this file again: the browser could not keep it.');
+      return copy;
+    }
     let dir = await folderHandle(source, ask);
     const parts = path.split('/').slice(1);
     const name = parts.pop();
@@ -400,7 +539,7 @@
   async function blobFor(item, ask) {
     const source = await Store.get('sources', item.source);
     if (!source) throw new Error('This source was removed.');
-    if (source.type === 'folder' || source.type === 'files') return localFile(source, item.path, ask);
+    if (source.type === 'folder' || source.type === 'files' || source.type === 'picked') return localFile(source, item.path, ask);
     const res = source.type === 'remote' ? await remoteFetch(source.config, item.url) : await fetch(item.url);
     if (!res.ok) throw new Error('The server could not read this file.');
     return res.blob();
@@ -428,7 +567,7 @@
   }
 
   async function embeddedCover(item) {
-    if (item.shelf === 'music') {
+    if (Core.AUDIO.test(item.name)) {
       if (!root.FileCraftTagWrite) return null;
       const file = await blobFor(item, false);
       if (file.size > 60 * 1024 * 1024) return null;
@@ -543,7 +682,7 @@
       const source = await Store.get('sources', item.source);
       if (item.coverUrl) blob = await (source.type === 'remote' ? await remoteFetch(source.config, item.coverUrl) : await fetch(item.coverUrl)).blob();
       else if (item.coverPath) blob = await localFile(source, item.coverPath, false);
-      else if (source.type === 'folder' || source.type === 'files') blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
+      else if (source.type === 'folder' || source.type === 'files' || source.type === 'picked') blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
       if (blob) blob = await shrink(blob);
     } catch (e) {
       if (/permission|again/i.test(e.message)) return null; // try again once access returns
@@ -558,6 +697,12 @@
   root.FileCraftLibSources = {
     canPickFolders, addFolder, addFiles, addServer, addRemote, rescan, applyItunes, buildItems,
     blobFor, mediaUrl, coverFor, artFile, stateKey,
-    forget: (id) => { memoryFiles.delete(id); sessionHandles.delete(id); return Store.removeSource(id); },
+    addHandle, addPicked, findSimilar, setShelf, markDuplicates,
+    forget: async (id) => {
+      memoryFiles.delete(id);
+      sessionHandles.delete(id);
+      if (id === PICKED.id) for (const i of await Store.all('items')) if (i.source === id) await Store.del('covers', 'file\u0001' + i.id);
+      return Store.removeSource(id);
+    },
   };
 })(window);
