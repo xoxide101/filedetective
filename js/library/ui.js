@@ -765,7 +765,7 @@
     if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : view.art ? 'No covers here are ' + window.FileCraftArtModel.FLAGS[view.art] + '.' : 'Nothing on this shelf yet.' }));
     /* Build 113: the number of matches for the search text. */
     if (view.query && found.length) body.append(el('p', { class: 'lib-facts lib-search-count', text: (Counts ? Counts.count(found.length, 'item') : count(found.length, 'item')) + ' for “' + view.query + '”.' }));
-    if (view.shelf !== 'all' && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find missing covers…', () => window.FileCraftFind.batch(entries))));
+    if ((view.shelf !== 'all' || view.art) && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find better art…', () => window.FileCraftFind.batch(entries))));
     body.append(grid(entries.slice(0, view.limit)));
     if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
   }

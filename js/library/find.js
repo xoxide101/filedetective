@@ -72,6 +72,18 @@
     return want.length ? want.filter((w) => have.has(w)).length / want.length : 0;
   }
 
+  /* Certain enough to pick without asking: the same ISBN, or title, author or artist and year all agree.
+     Anything less is left for the person. */
+  const EDITIONS = /[([][^)\]]*\b(remaster(ed)?|deluxe|expanded|edition|anniversary)\b[^)\]]*[)\]]/gi;
+  const sameName = (s) => wordsOf(String(s || '').replace(EDITIONS, ' ')).join(' ');
+  const samePerson = (s) => wordsOf(s).sort().join(' ');
+  function sameWork(q, r) {
+    if (r.isbn) return isbnForms(q.isbn).includes(r.isbn);
+    return !!(sameName(q.title) && samePerson(q.who) && q.year && r.year) && String(q.year) === String(r.year) &&
+      sameName(q.title) === sameName(r.name) && samePerson(q.who) === samePerson(r.by);
+  }
+  const yearOf = (s) => (/^\d{4}/.exec(String(s || '')) || [''])[0];
+
   /* ---------- each source: the address to ask, and how to read the answer ---------- */
   function itunesUrl(q, shelf) {
     const media = shelf === 'music' ? 'media=music&entity=album' : shelf === 'video' ? 'media=movie' : 'media=ebook';
@@ -84,6 +96,7 @@
       image: https(r.artworkUrl100).replace(/\/\d+x\d+bb\./, '/1200x1200bb.'),
       type: r.kind === 'feature-movie' ? 'movie' : r.kind || (r.collectionType || r.wrapperType || '').toLowerCase(),
       label: join(name, r.artistName ? '· ' + r.artistName : ''), credit: 'iTunes artwork for ' + name,
+      name, by: r.artistName || '', year: yearOf(r.releaseDate),
     };
   });
 
@@ -91,12 +104,13 @@
     q.isbn ? 'isbn:' + q.isbn : join(q.title && 'intitle:' + q.title, q.who && 'inauthor:' + q.who)) + (key ? '&key=' + encodeURIComponent(key) : '');
   const googleBooksResults = (d) => ((d && d.items) || []).map((v) => v.volumeInfo || {}).filter((v) => v.imageLinks && v.imageLinks.thumbnail).map((v) => {
     const url = https(v.imageLinks.thumbnail).replace('&edge=curl', '');
-    return { thumb: url, image: url, type: String(v.printType || 'book').toLowerCase(), label: join(v.title, v.authors ? '· ' + v.authors[0] : ''), credit: 'Google Books cover of ' + v.title };
+    return { thumb: url, image: url, type: String(v.printType || 'book').toLowerCase(), label: join(v.title, v.authors ? '· ' + v.authors[0] : ''), credit: 'Google Books cover of ' + v.title,
+      name: v.title || '', by: (v.authors || [])[0] || '', year: yearOf(v.publishedDate) };
   });
 
   const isbnCover = (isbn) => {
     const url = 'https://covers.openlibrary.org/b/isbn/' + isbn + '-L.jpg?default=false';
-    return { thumb: url, image: url, type: 'book', optional: true, label: 'ISBN ' + isbn, credit: 'Open Library cover for ISBN ' + isbn };
+    return { thumb: url, image: url, type: 'book', optional: true, isbn, label: 'ISBN ' + isbn, credit: 'Open Library cover for ISBN ' + isbn };
   };
 
   const discogsUrl = (q, token) => 'https://api.discogs.com/database/search?type=release&per_page=12&' +
@@ -105,6 +119,8 @@
   const discogsResults = (d) => ((d && d.results) || []).filter((r) => /^https?:/.test(r.cover_image || '') && !/spacer\.gif/.test(r.cover_image)).map((r) => ({
     thumb: https(r.thumb || r.cover_image), image: https(r.cover_image),
     type: [].concat(r.format || 'release')[0], label: join(r.title, r.year ? '(' + r.year + ')' : '', r.country), credit: 'Discogs release ' + r.id,
+    /* Discogs titles read "Artist - Album", with "(2)" after a name several artists share. */
+    name: String(r.title || '').split(' - ').slice(1).join(' - '), by: String(r.title || '').split(' - ')[0].replace(/\s\(\d+\)$/, ''), year: yearOf(r.year),
   }));
 
   const tmdbUrl = (q, key) => 'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(key) + '&query=' + encodeURIComponent(q.title);
@@ -199,7 +215,7 @@
     return first(img && img[1].replace(/&amp;/g, '&')) || first(uriList) || first(text);
   }
 
-  const model = { isbnClean, isbnForms, queryFor, variants, score, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
+  const model = { isbnClean, isbnForms, queryFor, variants, score, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
     archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftFindModel = model;
@@ -543,7 +559,7 @@
     });
   }
 
-  /* ---------- go through the items that have no front cover, one at a time ---------- */
+  /* ---------- better art for fronts that are made up, or of unknown origin ---------- */
   function missingTasks(entries) {
     const out = [];
     for (const e of entries) {
@@ -553,30 +569,48 @@
     return out;
   }
 
+  const nameOf = (t) => t.title + (t.head.artist || t.head.author ? ' · ' + (t.head.artist || t.head.author) : '');
+  const covers = (n) => n + ' cover' + (n === 1 ? '' : 's');
+
+  /* Searches the ticked-by-default sites with the item's own words only, and returns the first certain picture. */
+  async function certainCover(item, server) {
+    const q = queryFor(item);
+    if (!q.isbn && !(q.title && q.who && q.year)) return null; // nothing could be certain, so nothing is sent
+    for (const s of sourcesFor(item, server, () => ({})).filter((x) => x.on)) {
+      const hits = await politely(s.id, () => s.run(q)).catch(() => []);
+      for (const r of hits.filter((x) => sameWork(q, x))) {
+        const blob = await fetchPicture(r.image).catch(() => null);
+        if (blob) return { blob, r };
+      }
+    }
+    return null;
+  }
+
   function batch(entries) {
     const Art = root.FileCraftArt;
-    const tasks = missingTasks(entries);
+    let tasks = missingTasks(entries);
     const status = el('p', { class: 'lib-facts', role: 'status' });
     const say = (t) => { status.textContent = t || ''; };
     const heading = el('h4', {});
     const body = el('div', {});
-    const d = el('dialog', { class: 'lib-dialog lib-case' }, el('h3', { text: 'Find missing covers' }), heading, body, status);
-    let at = -1, turn = 0, closed = false, auto = false, used = 0;
+    const d = el('dialog', { class: 'lib-dialog lib-case' }, el('h3', { text: 'Find better art' }), heading, body, status);
+    let at = -1, turn = 0, closed = false, started = false, used = 0;
 
     async function next() {
       const mine = ++turn; // a second Skip makes the first search for the next item give up
       current = null;
       body.replaceChildren();
-      say('Looking for the next item without a cover…');
+      say('Looking for the next made or unknown cover…');
+      let flag = '';
       while (++at < tasks.length) {
-        const has = await Art.get(tasks[at].head, 'front').catch(() => null);
+        flag = await Art.flagOf(tasks[at].head, 'front').catch(() => '');
         if (closed || mine !== turn) return;
-        if (!has) break;
+        if (flag === 'generated' || flag === 'unknown') break;
       }
       if (closed) return;
-      if (at >= tasks.length) { heading.textContent = used ? 'Done: ' + used + ' cover' + (used === 1 ? '' : 's') + ' added.' : 'Done.'; say(''); return; }
+      if (at >= tasks.length) { heading.textContent = used ? 'Done: ' + covers(used) + ' added.' : 'Done.'; say(''); return; }
       const t = tasks[at];
-      heading.textContent = t.title + (t.head.artist || t.head.author ? ' · ' + (t.head.artist || t.head.author) : '') + ' (' + (at + 1) + ' of ' + tasks.length + ')';
+      heading.textContent = nameOf(t) + ' (' + (at + 1) + ' of ' + tasks.length + ') · cover now: ' + root.FileCraftArtModel.FLAGS[flag];
       say('');
       const p = panel({
         item: t.head, target: () => 'front',
@@ -589,17 +623,68 @@
       });
       current = p;
       body.append(p.node);
-      if (auto) p.search().catch((e) => say(e.message));
+      if (started) p.search().catch((e) => say(e.message));
     }
 
     let current = null;
     listen(d, () => current);
 
-    const startButton = button('Start searching', () => { auto = true; startButton.remove(); if (current) current.search().catch((e) => say(e.message)); }, 'primary');
-    const note = el('p', { class: 'lib-facts', text: 'Start searches the ticked sites for each item in turn, sending its title and author or artist. Nothing is applied until you pick it.' });
+    /* Picks only certain matches, only where there is no picture of the person's own; the rest wait for them. */
+    async function pickCertain() {
+      const mine = ++turn;
+      current = null;
+      body.replaceChildren();
+      const done = el('ul', { class: 'lib-picked' }), left = [];
+      const stop = button('Stop', () => { turn++; finish('Stopped.'); });
+      body.append(stop, done);
+      let picked = 0;
+      function finish(text) {
+        stop.remove();
+        heading.textContent = text + ' ' + covers(picked) + ' picked automatically; ' + left.length + ' need your pick.';
+        say('');
+        if (left.length) body.prepend(button('Choose the ' + left.length + ' yourself', () => { tasks = left; at = -1; started = true; skip.hidden = false; next(); }, 'primary'));
+      }
+      const server = await localServer();
+      for (const [i, t] of tasks.entries()) {
+        if (closed || mine !== turn) return;
+        heading.textContent = 'Checking ' + (i + 1) + ' of ' + tasks.length + ': ' + nameOf(t);
+        const flag = await Art.flagOf(t.head, 'front').catch(() => '');
+        if (flag !== 'generated' && flag !== 'unknown') continue;
+        const bare = [];
+        for (const it of t.items) if (!(await Art.own(it, 'front'))) bare.push(it);
+        const found = flag === 'generated' && bare.length === t.items.length ? await certainCover(t.head, server) : null;
+        if (closed || mine !== turn) { if (!closed) left.push(...tasks.slice(i)); return; }
+        try {
+          if (!found) { left.push(t); continue; }
+          for (const it of bare) await Art.set(it, 'front', found.blob, found.r.credit, { source: 'found', link: found.r.image, auto: true });
+        } catch (e) { left.push(t); continue; }
+        picked++;
+        const row = el('li', {}, nameOf(t) + ': ' + found.r.credit + ' ');
+        const undo = button('Undo', async () => {
+          undo.disabled = true;
+          for (const it of bare) await Art.set(it, 'front', null);
+          row.replaceChildren(nameOf(t) + ': undone');
+        });
+        row.append(undo);
+        done.append(row);
+      }
+      finish('Done.');
+    }
+
+    const certain = el('input', { type: 'checkbox' });
+    const choice = el('label', { class: 'lib-check' }, certain, 'Pick automatically when the match is certain: the same ISBN, or title, author or artist and year all agree. Only for made (Generated) covers, each with Undo.');
+    const startButton = button('Start searching', () => {
+      started = true;
+      startButton.remove();
+      choice.remove();
+      if (certain.checked) { skip.hidden = true; at = -1; pickCertain().catch((e) => say(e.message)); } else if (current) current.search().catch((e) => say(e.message));
+    }, 'primary');
+    const note = el('p', { class: 'lib-facts', text: 'For covers that are Generated or Unknown. Start searches the ticked sites for each item in turn, sending its title and author or artist (and ISBN). Nothing is applied until you pick it, unless you tick the box.' });
     d.insertBefore(note, heading);
+    d.insertBefore(choice, heading);
     d.insertBefore(startButton, heading);
-    d.append(el('div', { class: 'lib-dialog-foot' }, button('Skip', () => next()), button('Close', () => d.close())));
+    const skip = button('Skip', () => next());
+    d.append(el('div', { class: 'lib-dialog-foot' }, skip, button('Close', () => d.close())));
     d.addEventListener('close', () => { closed = true; d.remove(); });
     (document.querySelector('.lib') || document.body).append(d);
     d.showModal();
