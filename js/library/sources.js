@@ -425,8 +425,14 @@
       }
     }
     if (item.ext === 'mobi' || item.ext === 'azw' || item.ext === 'azw3') {
-      const book = await A.mobi(await blobFor(item, false));
-      return book.images[0] ? new Blob([book.images[0]]) : null;
+      const file = await blobFor(item, false);
+      try {
+        const book = await A.mobi(file);
+        return book.images[0] ? new Blob([book.images[0]]) : null;
+      } catch (e) {
+        if (!e.needsKindle || !root.FileCraftKindle) throw e;
+        return (await root.FileCraftKindle.open(file)).cover();
+      }
     }
     if (item.ext === 'fb2') {
       const file = await blobFor(item, false);
@@ -476,8 +482,8 @@
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
     if (own) return own.blob;
     const cached = await Store.get('covers', item.id);
-    // Earlier versions cached RAR/7-Zip comics as coverless (false), so those store 0 instead.
-    const packed = item.ext === 'cbr' || item.ext === 'cb7';
+    // Earlier versions cached RAR/7-Zip comics and KF8 books as coverless (false), so those store 0 instead.
+    const packed = ['cbr', 'cb7', 'mobi', 'azw', 'azw3'].includes(item.ext);
     if (cached !== undefined && !(packed && cached === false)) return cached || null;
     let blob = null;
     try {

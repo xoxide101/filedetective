@@ -147,8 +147,8 @@
       firstImage = be32(r0, 108);
       if (headerLen >= 228 && r0.length > 243) flags = be16(r0, 242);
     }
-    if (version >= 8) throw new Error('This is a KF8-only Kindle book (AZW3). That format is not supported yet.');
-    if (compression === 17480) throw new Error('This MOBI uses HUFF/CDIC compression, which is not supported yet.');
+    /* DRM is ruled out above; these two layouts are read by FileCraftKindle instead. */
+    if (version >= 8 || compression === 17480) throw Object.assign(new Error('This Kindle layout needs the KF8 reader.'), { needsKindle: true });
     if (compression !== 1 && compression !== 2) throw new Error('Unknown MOBI compression.');
     const parts = [];
     let total = 0;

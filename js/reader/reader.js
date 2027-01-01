@@ -206,8 +206,35 @@
     return { sections, toc };
   }
 
+  async function kindleSource(blob) {
+    const book = await root.FileCraftKindle.open(blob);
+    const image = async (src) => {
+      const bytes = await book.image(src);
+      return bytes ? dataUrl(bytes, bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x47 ? 'image/gif' : 'image/jpeg') : '';
+    };
+    const sections = book.sections.map((s) => ({
+      size: s.size,
+      async load() {
+        /* Self-closing tags such as <a/> must not swallow the rest of the chapter in the HTML parser. */
+        const raw = (await s.raw()).replace(/<(a|div|span|p|title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>');
+        const out = await clean(raw, image);
+        for (const l of new DOMParser().parseFromString(raw, 'text/html').querySelectorAll('link[href^="kindle:flow:"]')) out.css += '\n' + await book.css(l.getAttribute('href'));
+        return out;
+      },
+    }));
+    return { sections, toc: book.toc };
+  }
+
   async function mobiSource(blob) {
-    const book = await A().mobi(blob);
+    let book;
+    /* The old parser runs first because it refuses DRM; foliate then gives a better reading of the same book. */
+    try { book = await A().mobi(blob); }
+    catch (e) {
+      if (e.needsKindle) return kindleSource(blob);
+      throw e;
+    }
+    try { return await kindleSource(blob); }
+    catch (e) { /* the module cannot load from file://, so keep the simple reading */ }
     const chunks = book.html.split(/<mbp:pagebreak\s*\/?>/i).filter((c) => c.replace(/<[^>]*>/g, '').trim() || /<img/i.test(c));
     const toc = [];
     chunks.forEach((c, i) => {

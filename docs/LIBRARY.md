@@ -22,14 +22,16 @@ Calibre `metadata.opf` and covers, Calibre's `metadata.db` (when the chosen fold
 
 | Format | Notes |
 |---|---|
-| EPUB, FB2, MOBI, AZW, PRC | Paged, with contents, bookmarks and saved position. |
+| EPUB, FB2, MOBI, AZW, AZW3, PRC | Paged, with contents, bookmarks and saved position. |
 | PDF | Contents from the outline, fit and zoom. Scripts are not evaluated. |
 | CBZ, CBT, CBR, CB7 | Fit, zoom, two pages and right-to-left. |
 | HTML, TXT, Markdown | Shown as sanitised text pages. |
 
 CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/libarchive/NOTICE.md), which is loaded only when one is opened. They need the page served over http(s), not opened from disk. Archives over 1 GB are refused, comics over 300 MB get a drawn cover, and their `ComicInfo.xml` is used by the reader but not when scanning.
 
-Not supported: DjVu, KF8-only AZW3, HUFF/CDIC-compressed MOBI and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE.md) MOBI module. KF8/AZW3 and HUFF/CDIC books need the page served over http(s); opened from disk, only the simpler older MOBI books open.
+
+Not supported: DjVu and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
 
 ## Music and video
 

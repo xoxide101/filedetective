@@ -199,6 +199,9 @@ function mobiFile(text, encryption) {
 test('opens unprotected MOBI and refuses DRM', async () => {
   assert.equal((await Archive.mobi(mobiFile('<p>Hi</p>', 0))).html, '<p>Hi</p>');
   await assert.rejects(Archive.mobi(mobiFile('x', 2)), Archive.DrmError);
+  const huff = Buffer.from(await mobiFile('x', 0).arrayBuffer());
+  huff.writeUInt16BE(17480, 78 + 16 + 2);
+  await assert.rejects(Archive.mobi(new Blob([huff])), (e) => e.needsKindle === true);
   assert.equal(new TextDecoder().decode(Archive.palmDocDecompress(Uint8Array.from([97, 98, 99, 0x80, 0x18, 0xe1]))), 'abcabc a');
 });
 
