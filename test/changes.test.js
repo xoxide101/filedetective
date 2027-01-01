@@ -192,7 +192,7 @@ test('CHANGES.md and code cover Discogs release details, retry countdown and cov
   assert.ok(app.includes("coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero')") && app.includes("coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-row')"), 'covers on folder header and track rows');
   assert.ok(app.includes('function retryText(') && app.includes('onRetry: onRetryCover'), 'UI passes the retry countdown callback');
   assert.ok(css.includes('.fc-covs.fc-cov-hero') && css.includes('.fc-covthumb'), 'cover thumbnail CSS');
-  assert.ok(idx.includes('id="fc-build">Build 101<') || idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 101 or later');
+  assert.ok(['101','102','103','104','105'].some((n) => idx.includes('id="fc-build">Build ' + n + '<')), 'index is Build 101 or later');
 });
 
 test('CHANGES.md and code cover picker Details and the folder cover scan limit (Build 102)', () => {
@@ -203,7 +203,7 @@ test('CHANGES.md and code cover picker Details and the folder cover scan limit (
   assert.ok(!app.includes('ALBUM_EXTS.test(f.name))).slice(0, 300)'), 'folder cover does not scan 300 audio files');
   assert.ok(app.includes('function albumDetailsBack(') && app.includes('data-from="pick"') && app.includes("btn.dataset.from === 'pick'"), 'Details in pick dialog returns to picker');
   assert.ok(app.includes("label: d.fromPick && state.albumPick ? 'Back to results' : 'Close'"), 'Back to results label');
-  assert.ok(idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 102 or later');
+  assert.ok(idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<') || idx.includes('id="fc-build">Build 105<'), 'index is Build 102 or later');
 });
 
 test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, scan more covers, layouts and structure folders (Build 103)', () => {
@@ -220,7 +220,7 @@ test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, sc
   assert.ok(app.includes('TAG_LAYOUTS_KEY') && app.includes('tagLayoutsAll') && app.includes('tagLayoutOptionsHTML') && app.includes('te-layout-save') && app.includes('te-layout-del') && app.includes('fc-te-layout-name'), 'saved naming layouts');
   assert.ok(tw.includes('function cleanLayouts(') && tw.includes('cleanLayouts,'), 'cleanLayouts in tagwrite.js');
   assert.ok(css.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more'), 'Scan more cover files CSS');
-  assert.ok(idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 103 or later');
+  assert.ok(idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<') || idx.includes('id="fc-build">Build 105<'), 'index is Build 103 or later');
 });
 
 test('CHANGES.md and code cover move into layout and layout folder names (Build 104)', () => {
@@ -234,5 +234,16 @@ test('CHANGES.md and code cover move into layout and layout folder names (Build 
   assert.ok(app.includes('moveFileInDir(dir, x.oldName, x.newName)'), 'Move into layout uses moveFileInDir');
   assert.ok(app.includes('resolveLevels(chain, albumLevelsAll(), layoutNamesAll())') && app.includes('guessLevel(d.name, layoutNamesAll())'), 'dialog passes the custom names');
   assert.ok(css.includes('.fc-layout-name-list') && css.includes('.fc-move-dup'), 'Build 104 CSS');
-  assert.ok(idx.includes('id="fc-build">Build 104<'), 'index is Build 104');
+  assert.ok(idx.includes('id="fc-build">Build 104<') || idx.includes('id="fc-build">Build 105<'), 'index is Build 104 or later');
+});
+
+test('CHANGES.md and code cover test files for all extensions (Build 105)', () => {
+  const app = read('js/app.js'), tf = read('js/testfiles.js'), idx = read('index.html'), css = read('app.css');
+  assert.ok(doc.includes('| **A25** |') && doc.includes('| A25 |') && doc.includes('js/testfiles.js'), 'doc A25 and code map');
+  assert.ok(tf.includes('FileCraftTestFiles') && tf.includes('async function makeAll') && tf.includes('function bmpPicture(') && tf.includes('async function buildZip('), 'testfiles.js module');
+  assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
+  assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
+  assert.ok(idx.includes('id="fc-types-make-all"') && idx.includes('./js/testfiles.js?v=105') && idx.includes('id="fc-build">Build 105<'), 'index Build 105');
+  assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'testfiles.js')), 'testfiles.js exists');
 });

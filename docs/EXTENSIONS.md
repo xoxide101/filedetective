@@ -1,6 +1,6 @@
 # FileCraft extension list
 
-This list is made from `js/types.js`. Every extension with **Bytes**, **Text** or **Alias** has a made test file in `tools/check-types.js`. The checker runs the detector on that file and ticks the entry off only when the detector finds the right type, agrees with the file name, and does not guess.
+This list is made from `js/types.js`. Every extension with **Bytes**, **Text** or **Alias** has a made test file in `js/testfiles.js` (the same file the Extension list makes). The checker runs the detector on that file and ticks the entry off only when the detector finds the right type, agrees with the file name, and does not guess.
 
 Run `node tools/check-types.js` in `apps/filecraft` to check again and rewrite this file. `npm test` runs it too.
 

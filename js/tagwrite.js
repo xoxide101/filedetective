@@ -262,6 +262,10 @@
     } else if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) {
       if (!m) m = 'image/gif';
       width = b[6] | (b[7] << 8); height = b[8] | (b[9] << 8);
+    } else if (b.length >= 30 && b[0] === 0x42 && b[1] === 0x4D) {
+      if (!m) m = 'image/bmp';
+      const rd32 = (o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+      if (rd32(14) >= 40) { width = rd32(18); const hh = rd32(22); height = hh > 0x7FFFFFFF ? 0x100000000 - hh : hh; depth = (b[28] | (b[29] << 8)) || 24; }
     }
     if (!m) m = 'application/octet-stream';
     return { mime: m, width: width, height: height, depth: depth };

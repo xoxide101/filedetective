@@ -16,7 +16,7 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 104** · 240 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 105** · 256 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make the test files for Case files: **Test file** on a supported row, or **Make test files (610)** for every supported extension.
 
 ## Run it
 
@@ -1594,6 +1594,8 @@ shows a card that says what the section is for:
   such files **Name only**. This is the to-do list: each row shows apps that
   open the file and the next step to add a real check.
 
+Every supported row has a **Test file** button, and the bar above the list has **Make test files (610)**: both make the same small test file as the checker and add it to Case files (Temp, this browser only; nothing is written to disk). Most test files are tiny made byte or text headers. BMP and PNG are real 64 × 40 pictures (GIF 1 × 1), WAV and AIFF are 8 seconds of 16-bit music with ID3 tags and a BMP cover, MIDI is a 4-second format 1 tune at 120 BPM in 4/4, and MP3 is a real file with ID3 tags and a BMP cover. ZIP packages (DOCX, XLSX, EPUB, CBZ, KRA …) are real ZIP archives. The samples come from `js/testfiles.js`, used by both the app and `tools/check-types.js`. The two `.ts` rows make `test-bytes.ts` and `test-text.ts`; every other test file is `test.<ext>`.
+
 Rows also show **Apps that open it** where known: 407 of 682 rows have this
 line (335 supported, 72 unsupported). Supported rows get apps from the public
 gist [Interactive Guide to File Extensions: Descriptions & Tools](https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536)
@@ -1713,6 +1715,7 @@ js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
 js/history.js              document history helpers: text-file check, search in names and content, snippets, view list merge, when labels
+js/testfiles.js            test files: one small sample for each supported extension (real BMP/PNG/GIF, WAV/AIFF/MIDI/MP3, real ZIP packages), shared by the app and the checker
 js/app.js                  screen, previews, conversions, samples, extension list, events
 js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text
 server/server.js           local library server: static page, HTTP API, job queue
@@ -1722,8 +1725,8 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             134 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
-tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
+test/*.test.js             256 node:test tests (identify, hash, zip, tables, types, testfiles, catalog, names, ai, albums, history)
+tools/check-types.js       runs the detector on the test files from js/testfiles.js, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)
 docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
@@ -1738,7 +1741,7 @@ workspace, made by the same author. They are unchanged.
 ## Tests and checks
 
 ```
-npm test                  # 56 pass, 0 fail (includes the type checker)
+npm test                  # 256 pass, 0 fail (includes the type checker)
 node tools/check-types.js # 682 extensions: 610 checked, 72 name only, 0 failing
 node server/server.js     # local library at http://127.0.0.1:4318/
 ```
