@@ -1032,3 +1032,96 @@ test('Discogs cover source: candidate artwork, webCoverUrl and discogsRelease im
   assert.match(bad.error, /401/);
   assert.equal((await Albums.discogsRelease('abc', { token: 'x', fetch: async () => { throw new Error('no'); } })).ok, false);
 });
+
+test('Discogs release details, Cover Art retry and the retry countdown text (Build 101)', async () => {
+  const json = {
+    id: 555, title: 'Test Artist - Test Album', year: 2021, released: '2021-06-04', country: 'Japan',
+    artists: [{ name: 'Test Artist' }], labels: [{ name: 'Test Label', catno: 'TL-001' }, { name: 'Test Label', catno: 'TL-002' }],
+    formats: [{ name: 'CD', descriptions: ['Album', 'Remastered'] }, { name: 'Vinyl', descriptions: ['LP'] }],
+    genres: ['Pop'], styles: ['J-Pop', 'Synth-pop'], notes: 'Line one\r\nLine two', data_quality: 'Correct', status: 'Accepted',
+    images: [{ type: 'primary', uri: 'https://i.discogs.com/f.jpg', uri150: 'https://i.discogs.com/t.jpg', description: 'Front' }],
+    tracklist: [
+      { position: 'A1', type_: 'heading', title: 'Side A' },
+      { position: '1', title: 'First Song', duration: '3:21', artists: [{ name: 'Test Artist' }] },
+      { position: '2', title: 'Second Song', duration: '4:05' },
+    ],
+  };
+  let calls = 0, seenRetry = [];
+  const fetchFn = async (url) => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 503, headers: { get: () => '' } };
+    if (calls === 2) return { ok: false, status: 429, headers: { get: () => '0' } };
+    return { ok: true, status: 200, json: async () => json };
+  };
+  const realST = global.setTimeout;
+  global.setTimeout = (fn) => realST(fn, 0);
+  try {
+    const r = await Albums.discogsRelease('555', { token: 't', fetch: fetchFn, onRetry: (x) => { seenRetry.push(x); } });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(calls, 3);
+    assert.ok(seenRetry.some((x) => x.source === 'Discogs' && x.retry === 1 && x.status === 503 && x.seconds >= 1), 'first retry countdown');
+    assert.ok(seenRetry.some((x) => x.retry === 2 && x.status === 429), 'second retry');
+    assert.ok(seenRetry.some((x) => x.done === true && x.seconds === 0), 'retry done tick');
+    const d = r.details;
+    assert.equal(d.title, 'Test Album');
+    assert.equal(d.titleFull, 'Test Artist - Test Album');
+    assert.equal(d.artist, 'Test Artist');
+    assert.equal(d.label, 'Test Label');
+    assert.equal(d.catno, 'TL-001 / TL-002');
+    assert.equal(d.format, 'CD, Album, Remastered · Vinyl, LP');
+    assert.equal(d.country, 'Japan');
+    assert.equal(d.year, 2021);
+    assert.equal(d.released, '2021-06-04');
+    assert.equal(d.genres, 'Pop');
+    assert.equal(d.styles, 'J-Pop; Synth-pop');
+    assert.equal(d.notes, 'Line one\r\nLine two');
+    assert.equal(d.url, 'https://www.discogs.com/release/555');
+    assert.equal(d.tracks.length, 3);
+    assert.equal(d.tracks[0].heading, true);
+    assert.equal(d.tracks[1].position, '1');
+    assert.equal(d.tracks[1].title, 'First Song');
+    assert.equal(d.tracks[1].duration, '3:21');
+    assert.deepEqual(d.tracks[1].artists, ['Test Artist']);
+  } finally { global.setTimeout = realST; }
+
+  /* Cover Art Archive retry: 503 then 200, with a countdown to the UI. */
+  const mbid = '00000000-0000-0000-0000-000000000001';
+  let caaCalls = 0, caaRetry = [];
+  const caaJson = { images: [{ id: 1, front: true, types: ['Front'], image: 'https://coverartarchive.org/release/x/1.jpg', thumbnails: { 250: 'https://coverartarchive.org/release/x/1-250.jpg' } }] };
+  global.setTimeout = (fn) => realST(fn, 0);
+  try {
+    const caa = await Albums.caaRelease(mbid, { onRetry: (x) => { caaRetry.push(x); }, fetch: async () => {
+      caaCalls++;
+      if (caaCalls === 1) return { ok: false, status: 503, headers: { get: () => '2' } };
+      return { ok: true, status: 200, json: async () => caaJson };
+    } });
+    assert.equal(caa.ok, true, caa.error);
+    assert.equal(caa.images.length, 1);
+    assert.equal(caaCalls, 2);
+    const first = caaRetry.find((x) => !x.done);
+    assert.equal(first.source, 'Cover Art Archive');
+    assert.equal(first.status, 503);
+    assert.equal(first.retry, 1);
+    assert.equal(first.of, 6);
+    assert.ok(first.seconds >= 2, 'Retry-After 2 s shown in the countdown');
+    assert.ok(caaRetry.some((x) => x.done === true));
+
+    let n = 0, finalRetry = [];
+    const busy = await Albums.caaRelease(mbid, { onRetry: (x) => { finalRetry.push(x); }, fetch: async () => { n++; return { ok: false, status: 503, headers: { get: () => '' } }; } });
+    assert.equal(busy.ok, false);
+    assert.match(busy.error, /Cover Art Archive is busy right now \(HTTP 503\)/);
+    assert.equal(n, 6);
+    assert.deepEqual(Array.from(new Set(finalRetry.filter((x) => !x.done).map((x) => x.retry))), [1, 2, 3, 4, 5]);
+  } finally { global.setTimeout = realST; }
+
+  /* Final 500 is not retried. */
+  let n500 = 0;
+  const e500 = await Albums.caaRelease(mbid, { fetch: async () => { n500++; return { ok: false, status: 500 }; } });
+  assert.equal(e500.ok, false);
+  assert.equal(e500.error, 'Cover Art Archive answered with HTTP 500.');
+  assert.equal(n500, 1);
+
+  assert.equal(Albums.retryNote({ source: 'MusicBrainz', status: 503, retry: 2, of: 6, seconds: 3 }), 'MusicBrainz is busy (HTTP 503). Retry 2 of 6 in 3 s…');
+  assert.equal(Albums.retryNote({ source: 'Cover Art Archive', status: 429, retry: 1, of: 6, seconds: 1 }), 'Cover Art Archive is rate limited (HTTP 429). Retry 1 of 6 in 1 s…');
+  assert.match(Albums.retryNote({ source: 'Discogs', status: 502, retry: 1, of: 6, done: true }), /trying again now/);
+});

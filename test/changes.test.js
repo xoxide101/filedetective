@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20'];
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20', 'A21'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -168,7 +168,7 @@ test('CHANGES.md and code cover the real-music MIDI fixture and the Discogs cove
   assert.ok(alb.includes('async function discogsRelease(') && alb.includes('discogsRelease,') && alb.includes('artwork: str(r.cover_image || r.thumb)'), 'albums.js has the Discogs cover source');
   assert.ok(alb.includes('return art.replace(/^http:\\/\\//i, \'https://\');'), 'webCoverUrl accepts a Discogs artwork link');
   assert.ok(app.includes('data-source="discogs"') && app.includes('Discogs cover…') && app.includes('A.discogsRelease(cov.releaseId'), 'app.js has the Discogs cover picker');
-  assert.ok(idx.includes('id="fc-build">Build 100<'), 'index is Build 100');
+  assert.ok(idx.includes('id="fc-build">Build '), 'index has a build badge');
   assert.ok(fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')) && fs.existsSync(path.join(ROOT, 'tools', 'make-midi-fixtures.py')), 'real-music MIDI fixture and builder');
   const r = Midi.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')));
   assert.equal(r.ok, true, r.error);
@@ -177,4 +177,20 @@ test('CHANGES.md and code cover the real-music MIDI fixture and the Discogs cove
   assert.equal(r.drums, true);
   assert.deepEqual(r.programs, [0, 32, 48]);
   assert.equal(r.tempos.length, 2);
+});
+
+test('CHANGES.md and code cover Discogs release details, retry countdown and cover thumbnails (Build 101)', () => {
+  const app = read('js/app.js'), alb = read('js/albums.js'), css = read('app.css'), idx = read('index.html');
+  assert.ok(doc.includes('| **A21** |') && doc.includes('Discogs result **Details…**'), 'doc A21');
+  assert.ok(doc.includes('| A21 |') && doc.includes('coverSlotHTML'), 'doc code map A21');
+  assert.ok(alb.includes('async function waitRetry(') && alb.includes('function retryNote(') && alb.includes('function discogsDetails('), 'albums.js retry and Discogs details helpers');
+  assert.ok(alb.includes("waitRetry(res, attempt, 'Cover Art Archive', o.onRetry)"), 'Cover Art Archive retries with countdown');
+  assert.ok(alb.includes("waitRetry(res, attempt, 'MusicBrainz', onRetry)") && alb.includes("waitRetry(res, attempt, 'Discogs', o.onRetry)"), 'MusicBrainz and Discogs retry with countdown');
+  assert.ok(alb.includes('details: discogsDetails(data)'), 'discogsRelease returns release details');
+  assert.ok(app.includes('album-discogs-details') && app.includes('function openDiscogsDetails(') && app.includes('Discogs release details'), 'Discogs details dialog');
+  assert.ok(app.includes('function coverSlotHTML(') && app.includes('function hydrateCovers(') && app.includes('function folderCoverUrl(') && app.includes('function coverUrlForFile('), 'cover thumbnail helpers');
+  assert.ok(app.includes("coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero')") && app.includes("coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-row')"), 'covers on folder header and track rows');
+  assert.ok(app.includes('function retryText(') && app.includes('onRetry: onRetryCover'), 'UI passes the retry countdown callback');
+  assert.ok(css.includes('.fc-covs.fc-cov-hero') && css.includes('.fc-covthumb'), 'cover thumbnail CSS');
+  assert.ok(idx.includes('id="fc-build">Build 101<'), 'index is Build 101');
 });

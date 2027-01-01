@@ -793,7 +793,29 @@
     if (!ms) ms = 900;
     return Math.min(6000, Math.max(300, ms));
   }
-  async function mbFetchJson(fetchFn, url) {
+  /* Wait for a retry after a busy answer and tell the UI how many seconds are left, for a countdown. */
+  async function waitRetry(res, attempt, source, onRetry) {
+    const ms = mbRetryMs(res, attempt);
+    const info = { source: source || '', status: res && res.status ? res.status : 0, retry: attempt + 1, of: 6, waitMs: ms };
+    let left = ms;
+    while (left > 0) {
+      if (typeof onRetry === 'function') {
+        try { onRetry(Object.assign({}, info, { remainingMs: left, seconds: Math.max(1, Math.ceil(left / 1000)), done: false })); } catch (e) { /* a UI error must not stop a retry */ }
+      }
+      const step = Math.min(left, 250);
+      await sleep(step);
+      left -= step;
+    }
+    if (typeof onRetry === 'function') { try { onRetry(Object.assign({}, info, { remainingMs: 0, seconds: 0, done: true })); } catch (e) { /* ignore */ } }
+  }
+  /* Text for the countdown: "MusicBrainz is busy (HTTP 503). Retry 2 of 6 in 3 s…" */
+  function retryNote(info) {
+    const x = info || {};
+    const src = x.source || 'The server';
+    if (x.done) return src + ' retry ' + (x.retry || 1) + ' of ' + (x.of || 6) + ' — trying again now…';
+    return src + ' is ' + (x.status === 429 ? 'rate limited' : 'busy') + ' (HTTP ' + (x.status || 503) + '). Retry ' + (x.retry || 1) + ' of ' + (x.of || 6) + ' in ' + Math.max(1, Number(x.seconds) || 1) + ' s…';
+  }
+  async function mbFetchJson(fetchFn, url, onRetry) {
     let last = null;
     for (let attempt = 0; attempt < 6; attempt++) {
       const now = Date.now();
@@ -806,7 +828,7 @@
       last = res;
       const st = res ? res.status : 0;
       if ((st === 503 || st === 429 || st === 502 || st === 504) && attempt < 5) {
-        await sleep(mbRetryMs(res, attempt));
+        await waitRetry(res, attempt, 'MusicBrainz', onRetry);
         continue;
       }
       break;
@@ -991,12 +1013,12 @@
   }
   /* One MusicBrainz search, one iTunes search and one Discogs search. Each returns a list plus its query and its
      error or note, and never throws, so "all sources" can collect what every source gives. */
-  async function mbSearch(x, limit, fetchFn) {
+  async function mbSearch(x, limit, fetchFn, onRetry) {
     const mq = musicbrainzQuery(x);
     if (!mq) return { list: [], query: '', error: '' };
     try {
       const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
-      const data = await mbFetchJson(fetchFn, url);
+      const data = await mbFetchJson(fetchFn, url, onRetry);
       return { list: (data.releases || []).map(mbCandidate).filter((c) => c.title), query: mq, error: '' };
     } catch (e) { return { list: [], query: mq, error: (e && e.message) || String(e) }; }
   }
@@ -1038,6 +1060,51 @@
   /* Cover images of one Discogs release (primary image, back, media and others). Needs the user's free personal
      token, like the Discogs search. Images come as uri (full size) and uri150 (small thumb); the picker maps
      250 to uri150 and 500/1200 to the full image. */
+  /* Release details from one Discogs release JSON: title, artists, labels and catalog numbers, formats, country,
+     released date, genres, styles, notes and the tracklist (with heading rows). */
+  function discogsDetails(d) {
+    const m = d || {};
+    const artists = (m.artists || []).map((a) => collapse((a && (a.name || a.anv)) || '')).filter(Boolean);
+    const rawTitle = collapse(m.title || '');
+    let title = rawTitle;
+    if (artists.length) {
+      const pre = artists[0] + ' - ';
+      if (rawTitle.toLowerCase().indexOf(pre.toLowerCase()) === 0) title = rawTitle.slice(pre.length).trim();
+    }
+    const labels = [], catnos = [];
+    for (const l of m.labels || []) {
+      const n = collapse(l && l.name); if (n && labels.indexOf(n) < 0) labels.push(n);
+      const c = collapse(l && l.catno); if (c && catnos.indexOf(c) < 0) catnos.push(c);
+    }
+    const formats = [];
+    for (const f of m.formats || []) {
+      if (!f) continue;
+      const bits = [collapse(f.name || '')].concat((f.descriptions || []).map((x) => collapse(x))).filter(Boolean);
+      const str1 = bits.join(', ');
+      if (str1 && formats.indexOf(str1) < 0) formats.push(str1);
+    }
+    const tracks = [];
+    for (const t of m.tracklist || []) {
+      if (!t) continue;
+      tracks.push({
+        position: collapse(t.position || ''), title: collapse(t.title || ''), duration: collapse(t.duration || ''),
+        heading: /heading/i.test(t.type_ || ''),
+        artists: (t.artists || []).map((x) => collapse(x && x.name)).filter(Boolean),
+      });
+    }
+    const genres = (m.genres || []).map((x) => collapse(x)).filter(Boolean);
+    const styles = (m.styles || []).map((x) => collapse(x)).filter(Boolean);
+    return {
+      id: m.id == null ? '' : String(m.id), title: title || rawTitle, titleFull: rawTitle, artist: artists.join(', '), artists: artists,
+      year: Number(m.year) || 0, released: collapse(m.released || ''), country: collapse(m.country || ''),
+      label: labels.join('; '), labels: labels, catno: catnos.join(' / '), catnos: catnos,
+      formats: formats, format: formats.join(' · '),
+      genres: genres.join('; '), styles: styles.join('; '),
+      notes: str(m.notes || '').trim(), dataQuality: collapse(m.data_quality || ''), status: collapse(m.status || ''),
+      masterId: m.master_id == null ? '' : String(m.master_id),
+      tracks: tracks, url: m.id ? 'https://www.discogs.com/release/' + m.id : '',
+    };
+  }
   async function discogsRelease(id, opts) {
     const o = opts || {};
     const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
@@ -1048,9 +1115,18 @@
     if (!token) return { ok: false, error: 'Discogs needs your free personal token. Set Source to Discogs, paste the token and look up again.', images: [] };
     const https = (u) => str(u).replace(/^http:\/\//i, 'https://');
     try {
-      const res = await fetchFn(DISCOGS_API + '/releases/' + rid + '?token=' + encodeURIComponent(token), { headers: { Accept: 'application/json' } });
-      if (res.status === 401) return { ok: false, error: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.', images: [] };
-      if (!res.ok) throw new Error('Discogs answered with HTTP ' + res.status + '.');
+      const url = DISCOGS_API + '/releases/' + rid + '?token=' + encodeURIComponent(token);
+      let res = null;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+        if (res.status === 401) return { ok: false, error: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.', images: [] };
+        if (res.ok) break;
+        const st1 = res.status;
+        if ((st1 === 503 || st1 === 429 || st1 === 502 || st1 === 504) && attempt < 5) { await waitRetry(res, attempt, 'Discogs', o.onRetry); continue; }
+        if (st1 === 503 || st1 === 429) return { ok: false, error: 'Discogs is busy right now (HTTP ' + st1 + '). It usually works again after a short wait. Try again.', images: [] };
+        throw new Error('Discogs answered with HTTP ' + st1 + '.');
+      }
+      if (!res || !res.ok) return { ok: false, error: 'Discogs is busy right now (HTTP ' + (res ? res.status : 503) + '). It usually works again after a short wait. Try again.', images: [] };
       const data = await res.json();
       const images = [];
       for (const im of (data && data.images) || []) {
@@ -1068,7 +1144,7 @@
           thumbs: { 250: https(im.uri150) || full, 500: full, 1200: full },
         });
       }
-      return { ok: true, images: images, note: images.length ? '' : 'Discogs has no cover images for this release.' };
+      return { ok: true, images: images, details: discogsDetails(data), note: images.length ? '' : 'Discogs has no cover images for this release.' };
     } catch (e) {
       const msg = (e && e.message) || String(e);
       const err = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
@@ -1078,9 +1154,9 @@
   /* Source "all": search MusicBrainz, iTunes and Discogs together and return what each one found, so the user can pick
      the result to use. A source that fails does not stop the others; its note is added. Discogs needs a free personal
      token: without a token Discogs is not searched and a note says so. */
-  async function lookupAll(x, limit, fetchFn, token) {
+  async function lookupAll(x, limit, fetchFn, token, onRetry) {
     const per = Math.max(3, Math.min(8, limit));
-    const mb = await Promise.all([mbSearch(x, per, fetchFn), itunesSearch(x, per, fetchFn)]);
+    const mb = await Promise.all([mbSearch(x, per, fetchFn, onRetry), itunesSearch(x, per, fetchFn)]);
     const mbr = mb[0], it = mb[1];
     const dg = await discogsSearch(x, per, fetchFn, token);
     const sources = [], notes = [], cands = [];
@@ -1101,7 +1177,7 @@
     if (!fetchFn) throw new Error('This browser cannot look up albums.');
     const x = typeof q === 'string' ? { text: q } : (q || {});
     const limit = Math.max(1, Math.min(12, Number(o.limit) || 6));
-    if (o.source === 'all') return lookupAll(x, limit, fetchFn, o.discogsToken || '');
+    if (o.source === 'all') return lookupAll(x, limit, fetchFn, o.discogsToken || '', o.onRetry);
     if (o.source === 'discogs') {
       const dg = await discogsSearch(x, limit, fetchFn, o.discogsToken || '');
       if (!dg.text) return { source: '', query: '', candidates: [], note: dg.error || 'No album or artist text to look up on Discogs.' };
@@ -1111,7 +1187,7 @@
       return { source: needTok ? '' : 'Discogs', query: dg.text, candidates: [], note: note };
     }
     if (o.source === 'musicbrainz') {
-      const mb = await mbSearch(x, limit, fetchFn);
+      const mb = await mbSearch(x, limit, fetchFn, o.onRetry);
       if (mb.list.length) return { source: 'MusicBrainz', query: mb.query, candidates: mb.list, note: '' };
       return { source: '', query: '', candidates: [], note: mb.error || 'No album was found.' };
     }
@@ -1122,7 +1198,7 @@
     }
     let mbErr = '';
     {
-      const mb = await mbSearch(x, limit, fetchFn);
+      const mb = await mbSearch(x, limit, fetchFn, o.onRetry);
       if (mb.list.length) return { source: 'MusicBrainz', query: mb.query, candidates: mb.list, note: '' };
       if (mb.error) mbErr = mb.error;
     }
@@ -1211,7 +1287,7 @@
     try {
       const url = MB_API + '/release/' + encodeURIComponent(rid) + '?inc=recordings+artist-credits+labels+genres+release-groups+media&fmt=json';
       let data = null;
-      try { data = await mbFetchJson(fetchFn, url); }
+      try { data = await mbFetchJson(fetchFn, url, o.onRetry); }
       catch (e) {
         const msg = (e && e.message) || String(e);
         if (/HTTP 404\b/.test(msg)) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
@@ -1254,10 +1330,19 @@
     if (!MID_RE.test(rid)) return { ok: false, error: 'This is not a MusicBrainz release id.', images: [] };
     const https = (u) => str(u).replace(/^http:\/\//i, 'https://');
     try {
-      const res = await fetchFn('https://coverartarchive.org/release/' + encodeURIComponent(rid), { headers: { Accept: 'application/json' } });
-      if (res.status === 404) return { ok: true, images: [], note: 'Cover Art Archive has no cover art for this release.' };
-      if (!res.ok) throw new Error('Cover Art Archive answered with HTTP ' + res.status + '.');
-      const data = await res.json();
+      const url = 'https://coverartarchive.org/release/' + encodeURIComponent(rid);
+      let res = null, data = null;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        try { res = await fetchFn(url, { headers: { Accept: 'application/json' } }); }
+        catch (e1) { return { ok: false, error: 'Could not reach the Cover Art Archive. Check the network connection and try again.', images: [] }; }
+        if (res.status === 404) return { ok: true, images: [], note: 'Cover Art Archive has no cover art for this release.' };
+        if (res.ok) { data = await res.json(); break; }
+        const st1 = res.status;
+        if ((st1 === 503 || st1 === 429 || st1 === 502 || st1 === 504) && attempt < 5) { await waitRetry(res, attempt, 'Cover Art Archive', o.onRetry); continue; }
+        if (st1 === 503 || st1 === 429) return { ok: false, error: 'Cover Art Archive is busy right now (HTTP ' + st1 + '). It usually works again after a short wait. Try again.', images: [] };
+        return { ok: false, error: 'Cover Art Archive answered with HTTP ' + st1 + '.', images: [] };
+      }
+      if (!data) return { ok: false, error: 'Cover Art Archive is busy right now (HTTP ' + (res ? res.status : 503) + '). It usually works again after a short wait. Try again.', images: [] };
       const images = [];
       for (const im of (data && data.images) || []) {
         if (!im) continue;
@@ -1631,7 +1716,7 @@
     AUDIO_EXT, parseTags, readFileTags, TAG_PREFIX, TAG_FULL_MAX, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, parseAmazon,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, discogsDetails, retryNote, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
