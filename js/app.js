@@ -1536,6 +1536,8 @@
   function ensureFolderTags(entry, node) {
     const A = window.FileCraftAlbums;
     if (!A || !node || !node.files || node._tagsDone || node._tagsBusy) return;
+    /* Not loaded yet: wait for the folder load. Do not mark the read as done with an empty file list. */
+    if (!node.loaded) return;
     const list = node.files.filter((f) => f.file && typeof f.file.slice === 'function' && ALBUM_EXTS.test(f.name)).slice(0, 300);
     if (!list.length) { node._tagsDone = true; return; }
     node._tagsBusy = true;
