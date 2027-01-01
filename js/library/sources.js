@@ -796,10 +796,20 @@
     return run;
   }
 
-  /* Cached thumbnail, or null. Never prompts for permission. A front the person chose wins. */
+  /* Cached thumbnail, or null. Never prompts for permission. A front the person chose wins,
+     and a book's "cover" that is only a page of text is passed over. */
   async function coverFor(item) {
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
     if (own) return own.blob;
+    const blob = await fileCover(item);
+    if (blob && root.FileCraftArt && await root.FileCraftArt.isTextPage(item, blob)) return null;
+    return blob;
+  }
+
+  /* What is cached for the file itself: a picture, false or 0 for none, undefined when not read yet. */
+  const cachedCover = (item) => Store.get('covers', item.id);
+
+  async function fileCover(item) {
     const cached = await Store.get('covers', item.id);
     // Earlier versions cached some formats as coverless (false), so those store 0 instead.
     const packed = ['cbr', 'cb7', 'mobi', 'azw', 'azw3', 'djvu', 'djv'].includes(item.ext);
@@ -823,7 +833,7 @@
 
   root.FileCraftLibSources = {
     canPickFolders, addFolder, addFiles, addServer, addRemote, rescan, applyItunes, buildItems,
-    blobFor, mediaUrl, coverFor, artFile, stateKey,
+    blobFor, mediaUrl, coverFor, cachedCover, artFile, stateKey,
     addHandle, addPicked, findSimilar, setShelf, markDuplicates,
     syncFileCraft, isLinked, forget,
   };

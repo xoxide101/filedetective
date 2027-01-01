@@ -107,7 +107,38 @@
   ];
   const bookLinks = (item) => (item.shelf === 'music' || item.shelf === 'video' ? [] : BOOK_LINKS);
 
-  const model = { FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks };
+  /* ---------- where a picture came from ---------- */
+  const FLAGS = { original: 'Original', found: 'Found', attached: 'Attached', generated: 'Generated', unknown: 'Unknown' };
+
+  /* The flag of a front that nobody chose: what the file carried, what a catalogue sent, or nothing. */
+  function autoFlag(item, hasCover) {
+    if (!hasCover) return 'generated';
+    return item.coverUrl && !item.coverPath ? 'unknown' : 'original';
+  }
+
+  /* A book "cover" that is only a page of print: nearly all paper, no colour, many thin lines of ink. RGBA pixels. */
+  function looksLikeText(data, w, h) {
+    let paper = 0, colour = 0, lines = 0, tall = 0, run = 0;
+    for (let y = 0; y <= h; y++) {
+      let ink = 0;
+      for (let x = 0; y < h && x < w; x++) {
+        const i = (y * w + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
+        const light = (r * 3 + g * 6 + b) / 10;
+        if (light > 200) paper++;
+        else if (light < 160) ink++;
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 45) colour++;
+      }
+      if (ink > w * 0.01) run++;
+      else if (run) {
+        if (run <= h * 0.05) lines++;
+        else if (run > h * 0.12) tall += run;
+        run = 0;
+      }
+    }
+    return paper > w * h * 0.75 && colour < w * h * 0.03 && lines >= 8 && tall < h * 0.2;
+  }
+
+  const model = { FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks, FLAGS, autoFlag, looksLikeText };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftArtModel = model;
   if (typeof document === 'undefined') return;
@@ -178,17 +209,68 @@
     root.dispatchEvent(new CustomEvent('fc-lib-art', { detail: { id: item.id } }));
   }
 
-  /* The hook other apps use to hand art back: FileCraftArt.set(item, 'back', blob, 'made in …'). */
-  async function set(item, face, blob, credit) {
+  const flagKey = (item, face) => 'flag\u0001' + Sources.stateKey(item) + '\u0001' + face;
+
+  /* What the picture on a face is: the person's correction, else what was recorded when it was chosen. */
+  async function flagOf(item, face) {
+    face = face || 'front';
+    const said = await Store.get('covers', flagKey(item, face));
+    if (said) return said;
+    const own = await chosen(item, face);
+    if (own) return FLAGS[own.source] ? own.source : 'unknown';
+    if (face !== 'front') return (await Sources.artFile(item, face).catch(() => null)) ? 'original' : 'generated';
+    if (await Sources.coverFor(item).catch(() => null)) return autoFlag(item, true);
+    // Nothing cached means the file could not be read this time, so there is no telling.
+    return (await Sources.cachedCover(item)) === undefined ? 'unknown' : 'generated';
+  }
+  async function setFlag(item, face, flag) {
+    if (FLAGS[flag]) await Store.put('covers', flagKey(item, face), flag);
+    else await Store.del('covers', flagKey(item, face));
+    changed(item);
+  }
+
+  /* Only books: a newspaper's or magazine's first page is its front, however much print it holds. */
+  const TEXT_COVERS = ['pdf', 'djvu', 'djv', 'epub', 'mobi', 'azw', 'azw3', 'fb2'];
+  const verdicts = new Map();
+  async function isTextPage(item, blob) {
+    if (item.shelf !== 'books' || !TEXT_COVERS.includes(item.ext) || item.coverPath || item.coverUrl) return false;
+    const k = item.id + '\u0001' + blob.size;
+    if (!verdicts.has(k)) {
+      verdicts.set(k, toBitmap(blob).then((img) => {
+        const c = canvas(240, 240 * img.naturalHeight / (img.naturalWidth || 240));
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        return looksLikeText(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+      }).catch(() => false));
+    }
+    return verdicts.get(k);
+  }
+
+  /* The hook other apps use to hand art back: FileCraftArt.set(item, 'back', blob, 'made in …', { source: 'generated' }).
+     meta: { source: a key of FLAGS, link: where it was found, auto: picked without asking }. */
+  async function record(item, face, blob, credit, meta, cut) {
+    const m = meta || {};
+    const out = { blob: await normalise(blob, ...(cut || [])), credit: credit || '', source: FLAGS[m.source] ? m.source : 'unknown' };
+    if (m.link) out.link = String(m.link);
+    if (m.auto) out.auto = true;
+    await Store.put('covers', key(item, face), out);
+    await Store.del('covers', flagKey(item, face));
+  }
+  async function set(item, face, blob, credit, meta) {
     if (!FACES.includes(face)) throw new Error('Art faces are front, spine and back.');
-    if (blob) await Store.put('covers', key(item, face), { blob: await normalise(blob), credit: credit || '' });
-    else await Store.del('covers', key(item, face));
+    if (blob) await record(item, face, blob, credit, meta);
+    else {
+      await Store.del('covers', key(item, face));
+      await Store.del('covers', flagKey(item, face));
+    }
     changed(item);
   }
   async function setWrap(item, blob) {
     const [a, b] = wrapCuts(geom(item));
     const parts = { back: [0, a], spine: [a, b], front: [b, 1] };
-    for (const face of FACES) await Store.put('covers', key(item, face), { blob: await normalise(blob, ...parts[face]), credit: '' });
+    for (const face of FACES) await record(item, face, blob, '', { source: 'attached' }, parts[face]);
     changed(item);
   }
 
@@ -263,10 +345,10 @@
     b.addEventListener('click', fn);
     return b;
   }
-  function pickImage(then) {
+  function pickImage(then, accept) {
     const input = el('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    input.accept = accept || 'image/*';
     input.addEventListener('change', () => { if (input.files[0]) then(input.files[0]); });
     input.click();
   }
@@ -316,12 +398,19 @@
     const g = geom(item);
     const name = safeName(item.title);
     const files = [];
+    const art = {};
     for (const face of FACES) {
-      const blob = await get(item, face) || await toBlob(drawStandIn(item, face, 1400));
+      const real = await get(item, face);
+      const blob = real || await toBlob(drawStandIn(item, face, 1400));
       const jpeg = blob.type === 'image/jpeg' ? blob : await normalise(blob);
       files.push({ name: name + '.' + face + '.jpg', data: new Uint8Array(await jpeg.arrayBuffer()) });
+      const own = await chosen(item, face);
+      art[face] = {
+        source: real ? await flagOf(item, face) : 'generated', standIn: !real,
+        credit: (own && own.credit) || '', link: (own && own.link) || '', auto: !!(own && own.auto),
+      };
     }
-    const info = { title: item.title, mm: [g.w, g.h, g.spine] };
+    const info = { title: item.title, mm: [g.w, g.h, g.spine], art };
     files.push({ name: name + '.json', data: new TextEncoder().encode(JSON.stringify(info, null, 1)) });
     const zip = await root.FileCraftZip.make(files);
     const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
@@ -330,6 +419,25 @@
     a.download = name + '.art.zip';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  /* Reads an export back, keeping each picture's source. Stand-ins are left out: they are drawn anyway. */
+  async function importArt(item, file) {
+    const zip = await root.FileCraftArchive.zip(file);
+    const entry = zip.entries.find((e) => /\.json$/i.test(e.name));
+    let info = {};
+    try { info = entry ? JSON.parse(new TextDecoder().decode(await zip.read(entry))) : {}; } catch (e) { /* the pictures still load */ }
+    let loaded = 0;
+    for (const face of FACES) {
+      const picture = zip.entries.find((e) => e.name.toLowerCase().endsWith('.' + face + '.jpg'));
+      const about = (info.art && info.art[face]) || {};
+      if (!picture || about.standIn) continue;
+      await record(item, face, new Blob([await zip.read(picture)], { type: 'image/jpeg' }), String(about.credit || ''), about);
+      loaded++;
+    }
+    if (!loaded) throw new Error('That file holds no exported pictures.');
+    changed(item);
+    return loaded;
   }
 
   function openCase(item) {
@@ -383,6 +491,41 @@
         stage.append(face(view, view === 'spine' ? 280 / g.h : scale));
       }
       for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.view === view));
+      drawFlag().catch((e) => say(e.message));
+    }
+
+    /* Says what the picture shown is, lets it be corrected, and offers a page that was passed over. */
+    const about = el('div', 'lib-flag');
+    let asked = 0;
+    async function drawFlag() {
+      const mine = ++asked, where = FACES.includes(view) ? view : 'front';
+      const flag = await flagOf(item, where);
+      const own = await chosen(item, where);
+      const page = where === 'front' && !own ? await Sources.cachedCover(item) : null;
+      const passed = page && await isTextPage(item, page);
+      if (mine !== asked) return;
+      const pick = el('select');
+      for (const [value, label] of Object.entries(FLAGS)) {
+        const o = el('option', null, label);
+        o.value = value;
+        pick.append(o);
+      }
+      pick.value = flag;
+      pick.addEventListener('change', () => guard(async () => { await setFlag(item, where, pick.value); draw(); }));
+      const label = el('label', null, 'This ' + where + ' is ');
+      label.append(pick);
+      about.replaceChildren(label);
+      if (own && /^https?:\/\//i.test(own.link || '')) {
+        const a = el('a', null, 'Where it was found');
+        a.href = own.link;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        about.append(a);
+      }
+      if (passed) {
+        about.append(el('span', 'lib-facts', 'The first page is mostly text, so a made cover is shown instead.'),
+          button('Use the page anyway', () => guard(async () => { await set(item, 'front', page, 'first page of the file', { source: 'original' }); draw(); })));
+      }
     }
 
     const tabs = el('div', 'lib-tabs');
@@ -396,14 +539,15 @@
 
     const actions = el('div', 'lib-actions');
     actions.append(
-      button('Load picture', () => pickImage((f) => guard(async () => { const where = target(); await set(item, where, f, f.name); draw(); say('Saved as the ' + where + '.'); }))),
+      button('Load picture', () => pickImage((f) => guard(async () => { const where = target(); await set(item, where, f, f.name, { source: 'attached' }); draw(); say('Saved as the ' + where + '.'); }))),
       button('Load full wrap', () => pickImage((f) => guard(async () => { await setWrap(item, f); view = 'wrap'; draw(); say('Cut into back, spine and front.'); }))),
       button('Remove my picture', () => guard(async () => { const where = target(); await set(item, where, null); draw(); say('Removed your ' + where + ' picture.'); })),
-      button('Export for ABDGCraft', () => guard(() => exportArt(item))));
+      button('Export for ABDGCraft', () => guard(() => exportArt(item))),
+      button('Load an export', () => pickImage((f) => guard(async () => { const n = await importArt(item, f); view = n > 1 ? 'wrap' : 'front'; draw(); say('Loaded ' + n + (n > 1 ? ' pictures.' : ' picture.')); }), '.zip')));
 
     const finder = root.FileCraftFind.panel({
       item, say, target,
-      use: async (blob, credit) => { await set(item, target(), blob, credit); draw(); },
+      use: async (blob, credit, meta) => { await set(item, target(), blob, credit, meta); draw(); },
     });
     const find = el('details', 'lib-sources');
     find.append(el('summary', null, 'Find artwork'), finder.node);
@@ -437,7 +581,7 @@
     const foot = el('div', 'lib-dialog-foot');
     foot.append(button('Close', () => d.close()));
     d.append(el('h3', null, item.title), el('p', 'lib-facts', g.label + ' · ' + g.w + ' × ' + g.h + ' mm · spine ' + g.spine + ' mm'),
-      tabs, stage, actions, status, find, links, ...sources, foot);
+      tabs, stage, about, actions, status, find, links, ...sources, foot);
     d.addEventListener('close', () => d.remove());
     (document.querySelector('.lib') || document.body).append(d);
     draw();
@@ -446,5 +590,5 @@
 
   Core.registerAction({ id: 'art', label: 'Covers and spine', order: 40, test: () => true, run: async (item) => openCase(item) });
 
-  root.FileCraftArt = { get, set, setWrap, geom, paint, spine, finders, open: openCase };
+  root.FileCraftArt = { get, set, setWrap, flagOf, setFlag, isTextPage, geom, paint, spine, finders, open: openCase };
 })(typeof window !== 'undefined' ? window : globalThis);
