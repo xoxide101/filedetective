@@ -477,7 +477,7 @@
             hash: f.size <= PIECE && root.crypto && root.crypto.subtle ? f.sha256 : '',
           });
         }
-        if (await follow({ id, type: 'filedb', name: 'File library: ' + db.name, slug: db.slug, ids }, entries, onProgress, force)) changed = true;
+        if (await follow({ id, type: 'filedb', name: 'File library: ' + db.name, slug: db.slug, temp: !!db.temp, ids }, entries, onProgress, force)) changed = true;
       }
       for (const s of await Store.all('sources')) {
         if (s.type === 'filedb' && !present.has(s.id)) { await forget(s.id); changed = true; }

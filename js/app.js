@@ -372,6 +372,35 @@
     return say + ' The name has no extension.';
   }
   const LIB_ADD_BTN = '<button class="btn sm" type="button" data-action="library-add" title="Put this on a Library shelf: music, video, books, comics, magazines or newspapers">Add to Library…</button>';
+  /* The Library shelf a file is on, shown beside its Temp / in "database" chip. */
+  const shelfOf = (name, size, path) => window.FileCraftLibrary && window.FileCraftLibrary.placed(name, size, path);
+  function shelfChip(name, size, path) {
+    const p = shelfOf(name, size, path);
+    return p ? '<span class="fc-tshelf" title="On the Library ' + esc(p.label) + ' shelf">' + esc(p.label) + '</span> ' : '';
+  }
+  function onShelfHTML(entry) {
+    const p = entry && entry.type !== 'folder' && entry.file && shelfOf(entry.file.name, entry.size, entry.name);
+    if (!p) return '';
+    return 'Library: <span class="fc-tshelf">' + esc(p.label) + '</span> ' +
+      '<button class="btn sm" type="button" data-action="library-go" data-mode="read">' + (p.play ? 'Play' : 'Read') + '</button> ' +
+      '<button class="btn sm" type="button" data-action="library-go">Show on shelf</button>';
+  }
+  /* Opened from the Library and already listed: select it rather than add a second copy. */
+  function showListed(file) {
+    const have = state.entries.find((e) => e && e.type !== 'folder' && (e.file === file || (e.file && e.file.name === file.name && e.size === file.size && e.mtime === file.lastModified)));
+    if (have) { state.home = false; state.active = have.id; state.tab = defaultTabFor(have); render(); return true; }
+    for (const folderEntry of state.entries) {
+      if (!folderEntry || folderEntry.type !== 'folder') continue;
+      const nodes = [folderEntry.node];
+      while (nodes.length) {
+        const node = nodes.pop();
+        const rec = (node.files || []).find((f) => f.file === file);
+        if (rec) { expandTreePath(folderEntry, node.relPath); openFolderFile(folderEntry, node, rec); return true; }
+        nodes.push(...(node.dirs || []));
+      }
+    }
+    return false;
+  }
   function verdictHTML(entry) {
     const v = entry.verdict;
     const kind = Identify.KINDS[v.kind] || Identify.KINDS.other;
@@ -384,6 +413,7 @@
       '<h2 title="' + esc(entry.name) + '">' + esc(entry.name) + '</h2>' +
       '<p class="fc-vline"><strong>' + esc(v.family) + '</strong> · ' + esc(v.mime) + ' · ' + Hash.size(entry.size) + '</p>' +
       '<p class="fc-say' + (v.mismatch ? ' bad' : '') + '">' + esc(verdictSentence(v)) + '</p>' +
+      '<p class="fc-vline fc-onshelf">' + onShelfHTML(entry) + '</p>' +
       '</div>' +
       '<div class="fc-vflags"><span class="fc-pill ' + pill[0] + '">' + pill[1] + '</span>' + guess + fixBtn + '</div>';
   }
@@ -1829,7 +1859,7 @@
     const sel = state.sel.has(key);
     const rel = (node.relPath ? node.relPath + '/' : '') + fileRec.name;
     const saved = mapSavedList(folderEntry.savedFiles && folderEntry.savedFiles.get(rel));
-    const meta = savedChipsInline(saved, false) + Hash.size(fileRec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(fileRec.name);
+    const meta = savedChipsInline(saved, false) + shelfChip(fileRec.name, fileRec.size, rel) + Hash.size(fileRec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(fileRec.name);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
       selBoxHTML(key, fileRec.name, sel) +
@@ -1848,7 +1878,7 @@
     const key = keyRoot(e.id);
     const sel = state.sel.has(key);
     const saved = savedList(e);
-    const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
+    const meta = savedChipsInline(saved, true) + shelfChip((e.file || e).name, e.size, e.name) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, e.name, sel) +
@@ -1882,7 +1912,7 @@
       const key = keyRoot(e.id);
       const sel = state.sel.has(key);
       const saved = savedList(e);
-      const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
+      const meta = savedChipsInline(saved, true) + shelfChip((e.file || e).name, e.size, e.name) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
       state.flatKeys.push(key);
       return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         selBoxHTML(key, e.name, sel) +
@@ -1898,7 +1928,7 @@
     const sel = state.sel.has(key);
     const rel = (item.node.relPath ? item.node.relPath + '/' : '') + rec.name;
     const saved = mapSavedList(item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel));
-    const meta = savedChipsInline(saved, false) + Hash.size(rec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(rec.name);
+    const meta = savedChipsInline(saved, false) + shelfChip(rec.name, rec.size, rel) + Hash.size(rec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(rec.name);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, rec.name, sel) +
@@ -8315,6 +8345,10 @@
     const a = btn.dataset.action;
     const entry = activeEntry();
     if (a && a.indexOf('ctx-') === 0) { runCtxAction(a, btn, ev); return; }
+    if (a === 'library-go') {
+      if (entry && entry.file) window.FileCraftLibrary.openItem(entry.file.name, entry.size, btn.dataset.mode);
+      return;
+    }
     if (a === 'library-add') {
       const node = entry && entry.type === 'folder' ? findFolderNode(entry.node, entry.openPath) || entry.node : null;
       if (entry) window.FileCraftLibrary.assign([node && node !== entry.node ? { kind: 'folder', entry, node } : { kind: 'root', entry }], loadFolderNode, state.entries);
@@ -9017,9 +9051,15 @@
           f = new File([d.bytes], d.name || 'file', { type: d.type || '', lastModified: d.lastModified || Date.now() });
         }
         if (d.fullPath) f.fullPath = d.fullPath;
+        if (d.fromLibrary && showListed(f)) return;
         await addFiles([f]);
         toast('Opened ' + (f.name || 'file') + ' in FileCraft');
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
+    });
+    window.addEventListener('fc-lib-index', () => {
+      renderSidebar();
+      const line = document.querySelector('#fc-verdict .fc-onshelf');
+      if (line) line.innerHTML = onShelfHTML(activeEntry());
     });
     initSideResize();
     render();
