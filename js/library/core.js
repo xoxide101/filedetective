@@ -237,16 +237,78 @@
     return words.every((w) => hay.indexOf(w) !== -1);
   }
 
-  function sortItems(items, sort) {
-    const list = items.slice();
-    if (sort === 'added') return list.sort((a, b) => (b.added || 0) - (a.added || 0) || cmp(a.title, b.title));
-    if (sort === 'year') return list.sort((a, b) => cmp(b.date || b.year, a.date || a.year) || cmp(a.title, b.title));
-    if (sort === 'author') return list.sort((a, b) => cmp(a.author || a.artist, b.author || b.artist) || cmp(a.title, b.title));
-    return list.sort((a, b) => cmp(a.title, b.title));
+  /* Leading words that don't count when sorting. A word ending in an apostrophe needs no space after it. */
+  const ARTICLES = ['the', 'a', 'an'];
+  let articles = ARTICLES;
+  function setArticles(list) {
+    articles = Array.isArray(list) ? list.map((w) => String(w).trim().toLowerCase().replace(/’/g, "'")).filter(Boolean) : ARTICLES;
+    return articles;
+  }
+
+  /* "The Hobbit" sorts as "Hobbit". Only for ordering: nothing shown or saved changes. */
+  function sortName(s) {
+    const v = String(s || '').replace(/^[^\p{L}\p{N}]+/u, '');
+    const low = v.toLowerCase().replace(/’/g, "'");
+    for (const a of articles) {
+      if (!low.startsWith(a)) continue;
+      if (!a.endsWith("'") && !/\s/.test(low[a.length] || '')) continue;
+      const rest = v.slice(a.length).replace(/^[^\p{L}\p{N}]+/u, '');
+      if (rest) return rest;
+    }
+    return v || String(s || '');
+  }
+
+  const PARTICLES = /^(van|von|de|del|della|den|der|di|da|du|la|le|ten|ter)$/i;
+  const SUFFIX = /^(jr|sr|ii|iii|iv|phd|md)\.?$/i;
+  /* "Ursula K. Le Guin" -> "Le Guin, Ursula K.". Names already written surname first are kept. */
+  function lastFirst(name) {
+    let v = String(name || '').trim();
+    const comma = v.split(',').map((x) => x.trim()).filter(Boolean);
+    if (comma.length > 1) {
+      if (!/\s/.test(comma[0]) && !SUFFIX.test(comma[1])) return v;
+      v = comma[0]; // several authors: the first one files the book
+    }
+    const words = v.split(/\s*(?:&|;|\band\b)\s*/i)[0].split(/\s+/);
+    while (words.length > 1 && SUFFIX.test(words[words.length - 1])) words.pop();
+    let i = words.length - 1;
+    while (i > 1 && PARTICLES.test(words[i - 1])) i--;
+    return i > 0 ? words.slice(i).join(' ') + ', ' + words.slice(0, i).join(' ') : words[0] || '';
+  }
+
+  /* What an item is filed under for a sort; '' when it has nothing to file it by. */
+  function sortKey(item, sort) {
+    if (sort === 'author') {
+      return item.shelf === 'music' || item.shelf === 'video' ? sortName(item.artist || item.author) : lastFirst(item.author || item.artist);
+    }
+    if (sort === 'series') return sortName(item.series || item.album);
+    return sortName(item.title);
+  }
+
+  /* The jump bar letter: A-Z (accents ignored), 0-9, or # for anything else. */
+  function letterOf(key) {
+    const c = String(key || '').normalize('NFD').charAt(0).toUpperCase();
+    return c >= 'A' && c <= 'Z' ? c : c >= '0' && c <= '9' ? '0–9' : '#';
+  }
+
+  /* `reverse` flips the order; entries with nothing to sort by stay at the end either way. */
+  function sortItems(items, sort, reverse) {
+    const dir = reverse ? -1 : 1;
+    const rows = items.map((item) => ({
+      item,
+      key: sort === 'added' ? item.added || 0 : sort === 'year' ? String(item.date || item.year || '') : sortKey(item, sort),
+      title: sortName(item.title),
+    }));
+    rows.sort((a, b) => {
+      if (sort === 'added') return dir * (b.key - a.key || cmp(a.title, b.title));
+      if (!a.key !== !b.key) return a.key ? -1 : 1;
+      if (sort === 'year') return dir * (cmp(b.key, a.key) || cmp(a.title, b.title));
+      return dir * (cmp(a.key, b.key) || (sort === 'series' || sort === 'author' ? cmp(a.item.series, b.item.series) || seriesOrder(a.item, b.item) : 0) || cmp(a.title, b.title));
+    });
+    return rows.map((r) => r.item);
   }
 
   /* Shelf view: series (or albums) of two or more become one group, in reading order. */
-  function group(items, sort) {
+  function group(items, sort, reverse) {
     const groups = new Map();
     const singles = [];
     for (const it of items) {
@@ -262,13 +324,14 @@
       g.items.sort(seriesOrder);
       const head = g.items[0];
       g.author = head.author;
+      g.series = g.title;
       g.artist = head.albumArtist || head.artist;
       g.year = head.year;
       g.date = g.items[g.items.length - 1].date;
       g.added = g.items.reduce((m, x) => Math.max(m, x.added || 0), 0);
       out.push(g);
     }
-    return sortItems(out.concat(singles), sort);
+    return sortItems(out.concat(singles), sort, reverse);
   }
 
   /* The item after this one in its series or album, or null. */
@@ -367,7 +430,7 @@
     return actions.filter((a) => { try { return a.test(item); } catch (e) { return false; } });
   }
 
-  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor, spineTitle, spineSets };
+  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor, spineTitle, spineSets, ARTICLES, setArticles, sortName, lastFirst, sortKey, letterOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
