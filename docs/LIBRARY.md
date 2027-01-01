@@ -12,7 +12,7 @@ Files open as case files, and everything in the **File library**, appear in Libr
 
 The two views say the same things about a file:
 
-- In the file list, a book, magazine, newspaper or comic book has a solid colour tag under its file type (music and video keep a small shelf chip beside the Temp / in "database" chip), and an open file has **Read** (or **Play**) and **Show on shelf**.
+- In the file list, a book, magazine, newspaper or comic book has a small colour icon under its file type: **Bk**, **Mg**, **Np** or **Cm** (music and video keep a small shelf chip beside the Temp / in "database" chip), and an open file has **Read** (or **Play**) and **Show on shelf**.
 - The **Read:** tick boxes show any of the ticked types, and folders that hold one. Typing `magazine` (or another type) in the list's search box finds them too. **Sort** orders the list by type or name; folders stay first.
 - A magazine or newspaper filed as a book can be moved with right-click. The guess comes from folder names, then known titles.
 - On a Library card, a chip says `in "database"`, `Temp` or `Not in File library`. The `⋯` menu (or right-click) adds where it was found, and **Show in Files** goes back to it without adding a second copy.

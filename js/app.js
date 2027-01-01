@@ -1808,17 +1808,21 @@
   }
   function treeFilterActive() { return !!(state.treeQ || state.treeType || state.treeKinds.size || state.treeLangs.size || state.treeReads.size); }
   /* What a file is to read: book, magazine, newspaper or comic book, as the Library shelves it. */
-  const READS = [['books', 'Book'], ['magazines', 'Magazine'], ['newspapers', 'Newspaper'], ['comics', 'Comic book']];
+  const READS = [['books', 'Book', 'Bk'], ['magazines', 'Magazine', 'Mg'], ['newspapers', 'Newspaper', 'Np'], ['comics', 'Comic book', 'Cm']];
   function readOf(name, size, path) {
     const at = shelfOf(name, size, path);
     return at && READS.some((r) => r[0] === at.shelf) ? at.shelf : '';
   }
   const readLabel = (id) => (READS.find((r) => r[0] === id) || ['', ''])[1];
+  function readChipHTML(id) {
+    const r = READS.find((x) => x[0] === id);
+    return '<span class="fc-chip sm fc-read ' + id + '" title="' + r[1] + '" role="img" aria-label="' + r[1] + '">' + r[2] + '</span>';
+  }
   function typeChipHTML(chip, color, read) {
     const html = '<span class="fc-chip sm" style="--k:' + color + '">' + esc(chip) + '</span>';
-    return read ? '<span class="fc-typecol">' + html + '<span class="fc-read ' + read + '">' + readLabel(read) + '</span></span>' : html;
+    return read ? '<span class="fc-typecol">' + html + readChipHTML(read) + '</span>' : html;
   }
-  /* Music and video keep the small shelf chip; reading matter has the large type tag instead. */
+  /* Music and video keep the small shelf chip; reading matter has the type icon instead. */
   function mediaChip(name, size, path) { return readOf(name, size, path) ? '' : shelfChip(name, size, path); }
   /* The list order chosen under "Sort": by reading type (then name), by name, or as added. */
   function treeSorted(list, nameOf, readFor) {
@@ -2094,7 +2098,7 @@
     const reads = $('fc-tree-reads');
     if (reads) {
       reads.innerHTML = '<span class="fc-flaglab" title="Shows every file of any ticked type, and folders that hold one.">Read:</span>' +
-        READS.map((r) => '<label class="fc-flagpick"><input type="checkbox" data-tree-read="' + r[0] + '"> <span class="fc-read ' + r[0] + '">' + r[1] + '</span></label>').join('') +
+        READS.map((r) => '<label class="fc-flagpick"><input type="checkbox" data-tree-read="' + r[0] + '"> ' + readChipHTML(r[0]) + ' ' + r[1] + '</label>').join('') +
         '<label class="fc-flagpick">Sort <select id="fc-tree-sort" aria-label="Sort the file list"><option value="">As added</option><option value="name">Name</option><option value="read">Book, magazine…</option></select></label>';
       reads.addEventListener('change', onChange);
       $('fc-tree-sort').addEventListener('change', (e) => { state.treeSort = e.target.value; renderSidebar(); });
