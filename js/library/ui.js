@@ -713,6 +713,7 @@
     const found = shelfItems.filter((i) => Core.matches(i, view.query));
     const entries = view.query ? Core.sortItems(found, view.sort) : Core.group(found, view.sort);
     if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : 'Nothing on this shelf yet.' }));
+    if (view.shelf !== 'all' && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find missing covers…', () => window.FileCraftFind.batch(entries))));
     body.append(grid(entries.slice(0, view.limit)));
     if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
   }

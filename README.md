@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 109** · 275 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 110** · 285 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 110 adds **Find artwork** and **Find missing covers…** in the Library: one search over Open Library, iTunes, Internet Archive, Wikimedia Commons, Google Books, Cover Art Archive, Openverse, Discogs and TMDB, shown by source with filters, for you to pick from. You can add your own search sites and drag or paste a picture. It sends only the words you see to the ticked sites, when you press Search. With the local server it also reads pictures from a page you name and searches Deezer. Keys are optional and stay in your browser; Google Books often refuses searches without one.
 
 Build 109 adds **Organize music…**: choose your music folder, create the layout, and sort and rename releases into it with your own naming formats, a preview first and **Undo last run** afterwards. Writing to disk needs Chrome or Edge on `https` or `localhost`; other browsers show the preview only. Book items now list cover and binding source links, each marked *free/public domain*, *check licence* or *paid/reference only*.
 

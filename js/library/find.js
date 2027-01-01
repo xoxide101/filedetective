@@ -1,0 +1,610 @@
+/* "Find artwork": search art sources, take a picture from a drop, a paste or an address, and go through
+   items that have no cover. Nothing is sent anywhere until the person presses a button, and nothing is
+   applied until they pick it. */
+(function (root) {
+  'use strict';
+
+  const https = (u) => String(u || '').replace(/^http:\/\//i, 'https://');
+  const join = (...parts) => parts.map((p) => String(p || '').trim()).filter(Boolean).join(' ');
+
+  function isbnClean(s) {
+    const t = String(s || '').toUpperCase().replace(/[^0-9X]/g, '');
+    if (/^\d{9}[\dX]$/.test(t)) return [...t].reduce((n, c, i) => n + (c === 'X' ? 10 : Number(c)) * (10 - i), 0) % 11 === 0 ? t : '';
+    if (/^97[89]\d{10}$/.test(t)) return [...t].reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0) % 10 === 0 ? t : '';
+    return '';
+  }
+
+  /* What to search for, from what is known about an item. Every field can be edited before searching. */
+  function queryFor(item) {
+    const music = item.shelf === 'music';
+    let title = music ? item.album || item.title : (item.shelf !== 'books' && item.series) || item.title;
+    /* A periodical is found by its issue first; looser searches drop the number again. */
+    if (!music && item.shelf !== 'books' && item.shelf !== 'video' && item.series) {
+      const issue = item.index != null && item.index !== '' ? item.index : item.date;
+      if (issue != null && issue !== '') title = item.series + ' ' + issue;
+    }
+    const who = music ? item.albumArtist || item.artist : item.author || item.artist;
+    return { title: String(title || ''), who: String(who || ''), isbn: isbnClean(item.isbn), year: String(item.year || '') };
+  }
+
+  const tidy = (s) => String(s || '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–—:,.#]+|[\s\-–—:,.#]+$/g, '');
+  const MONTHS = /\b(january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|autumn|fall|winter)(?=[ ,.-]*(19|20)\d\d)/gi;
+
+  /* The words to try, closest first. Each later one is looser, for odd and obscure items. */
+  function variants(q) {
+    const out = [{ ...q }], seen = new Set([(q.title + '|' + q.who).toLowerCase()]);
+    const add = (title, who) => {
+      const t = tidy(title), key = (t + '|' + who).toLowerCase();
+      if (!t || seen.has(key)) return;
+      seen.add(key);
+      out.push({ title: t, who, isbn: '', year: q.year });
+    };
+    const bare = tidy(String(q.title || '').replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/\b(scan(ned)?|ocr|retail|repack|c2c)\b/gi, ' '));
+    add(bare, q.who);
+    const main = tidy(bare.split(/\s[-–—]\s|:\s/)[0]);
+    add(main, q.who);
+    const noIssue = tidy(main.replace(/(\b(issue|no|nr|vol|volume|v)\b\.?\s*|#\s*)\d+/gi, ' ')
+      .replace(MONTHS, ' ').replace(/\b(19|20)\d\d([-. ]\d\d){0,2}\b/g, ' ').replace(/\s\d{1,4}\s*$/, ' '));
+    add(noIssue, q.who);
+    if (q.who) { add(bare, ''); add(noIssue, ''); }
+    return out;
+  }
+
+  /* Both printed forms of an ISBN: covers are sometimes filed under only one. */
+  function isbnForms(isbn) {
+    const t = isbnClean(isbn);
+    if (!t) return [];
+    if (t.length === 10) {
+      const core = '978' + t.slice(0, 9);
+      const sum = [...core].reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0);
+      return [core + ((10 - sum % 10) % 10), t];
+    }
+    if (!t.startsWith('978')) return [t];
+    const core = t.slice(3, 12);
+    const check = (11 - [...core].reduce((n, c, i) => n + Number(c) * (10 - i), 0) % 11) % 11;
+    return [t, core + (check === 10 ? 'X' : check)];
+  }
+
+  /* How many of the wanted words a result's label holds, 0 to 1. */
+  const wordsOf = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  function score(q, label) {
+    const want = wordsOf(join(q.title, q.who)), have = new Set(wordsOf(label));
+    return want.length ? want.filter((w) => have.has(w)).length / want.length : 0;
+  }
+
+  /* ---------- each source: the address to ask, and how to read the answer ---------- */
+  function itunesUrl(q, shelf) {
+    const media = shelf === 'music' ? 'media=music&entity=album' : shelf === 'video' ? 'media=movie' : 'media=ebook';
+    return 'https://itunes.apple.com/search?limit=12&' + media + '&term=' + encodeURIComponent(join(q.who, q.title));
+  }
+  const itunesResults = (d) => ((d && d.results) || []).filter((r) => r.artworkUrl100).map((r) => {
+    const name = r.collectionName || r.trackName || '';
+    return {
+      thumb: https(r.artworkUrl100).replace(/\/\d+x\d+bb\./, '/200x200bb.'),
+      image: https(r.artworkUrl100).replace(/\/\d+x\d+bb\./, '/1200x1200bb.'),
+      type: r.kind === 'feature-movie' ? 'movie' : r.kind || (r.collectionType || r.wrapperType || '').toLowerCase(),
+      label: join(name, r.artistName ? '· ' + r.artistName : ''), credit: 'iTunes artwork for ' + name,
+    };
+  });
+
+  const googleBooksUrl = (q, key) => 'https://www.googleapis.com/books/v1/volumes?maxResults=20&q=' + encodeURIComponent(
+    q.isbn ? 'isbn:' + q.isbn : join(q.title && 'intitle:' + q.title, q.who && 'inauthor:' + q.who)) + (key ? '&key=' + encodeURIComponent(key) : '');
+  const googleBooksResults = (d) => ((d && d.items) || []).map((v) => v.volumeInfo || {}).filter((v) => v.imageLinks && v.imageLinks.thumbnail).map((v) => {
+    const url = https(v.imageLinks.thumbnail).replace('&edge=curl', '');
+    return { thumb: url, image: url, type: String(v.printType || 'book').toLowerCase(), label: join(v.title, v.authors ? '· ' + v.authors[0] : ''), credit: 'Google Books cover of ' + v.title };
+  });
+
+  const isbnCover = (isbn) => {
+    const url = 'https://covers.openlibrary.org/b/isbn/' + isbn + '-L.jpg?default=false';
+    return { thumb: url, image: url, type: 'book', optional: true, label: 'ISBN ' + isbn, credit: 'Open Library cover for ISBN ' + isbn };
+  };
+
+  const discogsUrl = (q, token) => 'https://api.discogs.com/database/search?type=release&per_page=12&' +
+    (q.who && q.title ? 'artist=' + encodeURIComponent(q.who) + '&release_title=' + encodeURIComponent(q.title) : 'q=' + encodeURIComponent(join(q.who, q.title))) +
+    '&token=' + encodeURIComponent(token);
+  const discogsResults = (d) => ((d && d.results) || []).filter((r) => /^https?:/.test(r.cover_image || '') && !/spacer\.gif/.test(r.cover_image)).map((r) => ({
+    thumb: https(r.thumb || r.cover_image), image: https(r.cover_image),
+    type: [].concat(r.format || 'release')[0], label: join(r.title, r.year ? '(' + r.year + ')' : '', r.country), credit: 'Discogs release ' + r.id,
+  }));
+
+  const tmdbUrl = (q, key) => 'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(key) + '&query=' + encodeURIComponent(q.title);
+  const tmdbResults = (d) => ((d && d.results) || []).filter((r) => r.poster_path).slice(0, 12).map((r) => {
+    const name = r.title || r.name || '';
+    return {
+      thumb: 'https://image.tmdb.org/t/p/w185' + r.poster_path, image: 'https://image.tmdb.org/t/p/w780' + r.poster_path,
+      type: r.media_type || 'poster', label: join(name, (r.release_date || r.first_air_date || '').slice(0, 4)), credit: 'TMDB poster for ' + name,
+    };
+  });
+
+  /* Internet Archive: scanned magazines, manuals, fanzines, catalogues, software, audio. Every kind of
+     item is searched unless the person narrows it to one type or collection. */
+  function archiveUrl(q, only) {
+    const words = '(' + wordsOf(join(q.title, q.who)).join(' ') + ')';
+    const type = /^[a-z]+$/.test((only && only.type) || '') ? only.type : '';
+    const collection = String((only && only.collection) || '').trim().replace(/[^\w.-]/g, '');
+    return 'https://archive.org/advancedsearch.php?fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=mediatype&rows=30&output=json&q=' +
+      encodeURIComponent(words + (type ? ' AND mediatype:' + type : ' AND NOT mediatype:collection') + (collection ? ' AND collection:' + collection : ''));
+  }
+  const archiveResults = (d) => ((d && d.response && d.response.docs) || []).filter((r) => /^[\w.-]+$/.test(r.identifier || '')).map((r) => {
+    const thumb = 'https://archive.org/services/img/' + r.identifier;
+    const name = [].concat(r.title || r.identifier)[0];
+    const type = String([].concat(r.mediatype || 'item')[0]);
+    return {
+      thumb, type,
+      /* Scanned texts have a larger cover page; other kinds only have the thumbnail. */
+      image: type === 'texts' ? 'https://archive.org/download/' + r.identifier + '/page/cover_w600.jpg' : thumb,
+      label: join(name, r.creator ? '· ' + [].concat(r.creator)[0] : '', r.year ? '(' + r.year + ')' : ''),
+      credit: 'Internet Archive: https://archive.org/details/' + r.identifier,
+    };
+  });
+
+  const wikimediaUrl = (q) => 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=12' +
+    '&prop=imageinfo&iiprop=url%7Cmime%7Cextmetadata&iiurlwidth=1200&gsrsearch=' + encodeURIComponent(join(q.title, q.who));
+  const plain = (html) => String(html || '').replace(/<[^>]*>/g, '').trim();
+  const wikimediaResults = (d) => Object.values((d && d.query && d.query.pages) || {}).sort((a, b) => a.index - b.index).map((p) => {
+    const i = (p.imageinfo || [])[0];
+    if (!i || !/^image\/(jpeg|png|webp|gif)$/.test(i.mime) || !i.thumburl) return null;
+    const meta = i.extmetadata || {};
+    const name = String(p.title || '').replace(/^File:/, '').replace(/\.\w+$/, '');
+    return {
+      thumb: i.thumburl, image: i.thumburl, type: 'image file', label: name,
+      credit: [name, plain(meta.Artist && meta.Artist.value), plain(meta.LicenseShortName && meta.LicenseShortName.value), i.descriptionurl].filter(Boolean).join(' · '),
+    };
+  }).filter(Boolean);
+
+  const locUrl = (q) => 'https://www.loc.gov/photos/?fo=json&c=12&q=' + encodeURIComponent(join(q.title, q.who));
+  const locResults = (d) => ((d && d.results) || []).map((r) => {
+    const urls = (r.image_url || []).map((u) => https(String(u).replace(/^\/\//, 'https://').split('#')[0]))
+      .filter((u) => /^https:\/\/[^/]*loc\.gov\/.+\.(jpe?g|png|gif)$/i.test(u));
+    const name = [].concat(r.title || 'Untitled')[0];
+    const type = String([].concat(r.original_format || 'item')[0]);
+    return urls.length ? { thumb: urls[0], image: urls[urls.length - 1], type, label: name, credit: 'Library of Congress (check rights): ' + https(r.url || r.id || '') } : null;
+  }).filter(Boolean);
+
+  const deezerResults = (d) => ((d && d.data) || []).filter((r) => /^https:\/\//.test(r.cover_xl || r.cover_big || '')).map((r) => ({
+    thumb: r.cover_medium || r.cover_big || r.cover_xl, image: r.cover_xl || r.cover_big, type: r.record_type || 'album',
+    label: join(r.title, r.artist ? '· ' + r.artist.name : ''), credit: 'Deezer artwork for ' + r.title,
+  }));
+
+  /* A person's own search site: an http(s) address with {q} where the words go. */
+  function siteLink(site, text) {
+    const url = String((site && site.url) || '').trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(url) || !url.includes('{q}')) return null;
+    return [String(site.name || '').trim() || url.split('/')[2], url.split('{q}').join(encodeURIComponent(text))];
+  }
+
+  /* Searches a person opens in their own browser, then drags or pastes the picture back. */
+  function linksFor(shelf, q, sites) {
+    const text = join(q.who, q.title);
+    const e = encodeURIComponent(text);
+    const cover = encodeURIComponent(join(text, shelf === 'music' ? 'album cover' : shelf === 'video' ? 'poster' : 'cover'));
+    const out = [
+      ['Google Images', 'https://www.google.com/search?udm=2&q=' + cover],
+      ['Bing Images', 'https://www.bing.com/images/search?q=' + cover],
+      ['DuckDuckGo Images', 'https://duckduckgo.com/?iax=images&ia=images&q=' + cover],
+    ];
+    if (shelf === 'music') out.push(['Discogs', 'https://www.discogs.com/search/?type=release&q=' + e], ['Deezer', 'https://www.deezer.com/search/' + e + '/album'], ['fanart.tv', 'https://fanart.tv/?s=' + e + '&sect=2']);
+    else if (shelf === 'video') out.push(['TMDB', 'https://www.themoviedb.org/search?query=' + e], ['fanart.tv', 'https://fanart.tv/?s=' + e + '&sect=2']);
+    else out.push(['Open Library', 'https://openlibrary.org/search?q=' + e], ['AbeBooks', 'https://www.abebooks.com/servlet/SearchResults?kn=' + e]);
+    if (shelf === 'comics') out.push(['Comic Vine', 'https://comicvine.gamespot.com/search/?q=' + e]);
+    out.push(['Internet Archive', 'https://archive.org/search?query=' + e], ['eBay', 'https://www.ebay.com/sch/i.html?_nkw=' + e], ['WorldCat', 'https://search.worldcat.org/search?q=' + e]);
+    for (const site of sites || []) { const link = siteLink(site, text); if (link) out.push(link); }
+    return out;
+  }
+
+  /* The picture's address in something dragged or pasted from another tab. */
+  function droppedAddress(uriList, html, text) {
+    const img = /<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/i.exec(html || '');
+    const first = (s) => String(s || '').split(/\r?\n/).map((x) => x.trim()).find((x) => /^https?:\/\/\S+$/i.test(x)) || '';
+    return first(img && img[1].replace(/&amp;/g, '&')) || first(uriList) || first(text);
+  }
+
+  const model = { isbnClean, isbnForms, queryFor, variants, score, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
+    archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
+  if (typeof module !== 'undefined' && module.exports) module.exports = model;
+  root.FileCraftFindModel = model;
+  if (typeof document === 'undefined') return;
+
+  /* ---------- UI ---------- */
+  const KEYS = { discogs: 'fc.discogsToken.v1', tmdb: 'fc.tmdbKey.v1', google: 'fc.googleBooksKey.v1' }; // the Discogs token is shared with the tag editor
+  const SITES = 'fc.artSites.v1';
+  const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const store = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* ignore */ } };
+  const mySites = () => { try { const a = JSON.parse(stored(SITES) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (v != null && v !== false) n.setAttribute(k, v === true ? '' : v);
+    }
+    n.append(...kids.filter((x) => x != null && x !== false));
+    return n;
+  }
+  const button = (label, fn, cls) => el('button', { type: 'button', class: 'btn sm' + (cls ? ' ' + cls : ''), text: label, onclick: fn });
+  const outLink = (label, href) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: label });
+
+  /* The FileCraft server on this computer can fetch pictures a web page may not read. */
+  let serverCheck = null;
+  function localServer() {
+    if (!serverCheck) serverCheck = !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? Promise.resolve(false)
+      : fetch('/api/health').then((r) => r.json()).then((d) => d.app === 'filecraft').catch(() => false);
+    return serverCheck;
+  }
+  async function relay(path, payload) {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FileCraft-Library': '1' }, body: JSON.stringify(payload) });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(res.status === 404 && !body.error ? 'This FileCraft server is older; restart it to use this.' : body.error || 'The local server could not fetch that.');
+    }
+    return res;
+  }
+
+  async function fetchPicture(url) {
+    let blob = null, why = '';
+    try {
+      const res = await fetch(url, { referrerPolicy: 'no-referrer' });
+      if (res.ok) blob = await res.blob();
+      else why = 'it answered with HTTP ' + res.status;
+    } catch (e) { why = 'the site does not let a web page read it'; }
+    if (!blob && /^https?:/i.test(url) && await localServer()) blob = await (await relay('/api/art-image', { url })).blob();
+    if (!blob) throw new Error('The picture could not be fetched (' + why + '). Open it, copy the image, then paste it here; or save it and drop the file.');
+    if (blob.type && !/^image\//.test(blob.type)) throw new Error('That address is not a picture.');
+    return blob;
+  }
+
+  async function fetchJson(url) {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, referrerPolicy: 'no-referrer' });
+    const host = new URL(url).host;
+    if (res.status === 401) throw new Error(host + ' refused the key. Check it under “Your own keys”.');
+    const hint = host === 'www.googleapis.com' ? ' Your own free key under “Your own keys” usually helps.' : '';
+    if (res.status === 429) throw Object.assign(new Error(host + ' is limiting searches right now (HTTP 429).' + hint), { busy: true });
+    if (!res.ok) throw Object.assign(new Error(host + ' answered with HTTP ' + res.status + '.'), { busy: res.status === 503 });
+    return res.json();
+  }
+
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  /* One request a second at most per source, however many searches are running; one more try after
+     a "too busy" answer. */
+  const nextAt = new Map();
+  async function politely(id, run) {
+    for (let attempt = 0; ; attempt++) {
+      const at = Math.max(Date.now(), nextAt.get(id) || 0);
+      nextAt.set(id, at + 1100);
+      await pause(at - Date.now());
+      try { return await run(); } catch (e) {
+        if (attempt || !(e && (e.busy || /\b(429|503)\b|busy|limit/i.test(e.message)))) throw e;
+        await pause(2500);
+      }
+    }
+  }
+
+  function sourcesFor(item, server, archiveOnly) {
+    const shelf = item.shelf;
+    const book = shelf !== 'music' && shelf !== 'video';
+    const own = (root.FileCraftArt.finders ? root.FileCraftArt.finders(item) : []);
+    const out = [];
+    const add = (id, label, run, on) => out.push({ id, label, run, on: on !== false });
+    for (const f of own) {
+      /* Cover Art Archive, Open Library and Openverse come from the case view; they follow the edited words. */
+      const id = /Cover Art/.test(f.label) ? 'caa' : /Open Library/.test(f.label) ? 'openlibrary' : 'openverse';
+      add(id, f.label.replace(/ \(.*/, ''), async (q) => {
+        const as = shelf === 'music' ? { ...item, album: q.title, title: q.title, artist: q.who, albumArtist: q.who } : { ...item, title: q.title, series: q.title, author: q.who };
+        const type = { caa: 'album art', openlibrary: 'book', openverse: 'image' }[id];
+        const hits = (await root.FileCraftArt.finders(as).find((x) => x.label === f.label).run()).map((r) => ({ type, ...r }));
+        return id === 'openlibrary' ? [...isbnForms(q.isbn).map(isbnCover), ...hits] : hits;
+      }, id !== 'openverse');
+    }
+    add('itunes', 'iTunes', async (q) => itunesResults(await fetchJson(itunesUrl(q, shelf))));
+    if (book) add('google', 'Google Books', async (q) => googleBooksResults(await fetchJson(googleBooksUrl(q, stored(KEYS.google)))));
+    add('archive', 'Internet Archive', async (q) => archiveResults(await fetchJson(archiveUrl(q, archiveOnly()))), book);
+    add('wikimedia', 'Wikimedia Commons', async (q) => wikimediaResults(await fetchJson(wikimediaUrl(q))), book);
+    add('loc', 'Library of Congress', async (q) => locResults(await fetchJson(locUrl(q))), shelf === 'magazines' || shelf === 'newspapers');
+    if (shelf === 'music' && server) add('deezer', 'Deezer', async (q) => deezerResults(await (await relay('/api/art-deezer', { q: join(q.who, q.title) })).json()));
+    if (shelf === 'music' && stored(KEYS.discogs)) add('discogs', 'Discogs', async (q) => discogsResults(await fetchJson(discogsUrl(q, stored(KEYS.discogs)))));
+    if (shelf === 'video' && stored(KEYS.tmdb)) add('tmdb', 'TMDB', async (q) => tmdbResults(await fetchJson(tmdbUrl(q, stored(KEYS.tmdb)))));
+    return out;
+  }
+
+  /* options: { item, target(): face, use(blob, credit): Promise, say(text) } */
+  function panel(options) {
+    const { item, say } = options;
+    const start = queryFor(item);
+    const inputs = {};
+    const field = (name, label, value) => el('label', {}, label, inputs[name] = el('input', { type: 'text', value }));
+    const query = () => ({ title: inputs.title.value.trim(), who: inputs.who.value.trim(), isbn: isbnClean(inputs.isbn && inputs.isbn.value), year: start.year });
+    const book = item.shelf !== 'music' && item.shelf !== 'video';
+    const guard = async (fn) => { try { await fn(); } catch (e) { say((e && e.message) || String(e)); } };
+
+    async function apply(blob, credit) {
+      const where = options.target();
+      let size = '';
+      try { const bmp = await createImageBitmap(blob); size = ' (' + bmp.width + '×' + bmp.height + ')'; bmp.close(); } catch (e) { /* set() reports a bad picture */ }
+      await options.use(blob, credit);
+      say('Used as the ' + where + size + '. ' + credit);
+    }
+    const fromAddress = (url, credit) => guard(async () => { say('Fetching the picture…'); await apply(await fetchPicture(url), credit || url); });
+
+    const results = el('div', { class: 'lib-results' });
+    const problems = el('ul', { class: 'lib-problems' });
+    const picks = el('div', { class: 'lib-picks' });
+    const everyWording = el('input', { type: 'checkbox' });
+    const archiveType = el('select', {}, ...[['', 'All types'], ['texts', 'Texts (books, magazines, manuals)'], ['image', 'Images'], ['audio', 'Audio'], ['movies', 'Video'], ['software', 'Software']]
+      .map(([value, text]) => el('option', { value, text })));
+    const archiveCollection = el('input', { type: 'text', placeholder: 'e.g. computermagazines' });
+
+    /* Filters only hide what the person asks to hide; everything found starts visible. */
+    const bySource = el('select', { onchange: () => filter() });
+    const byType = el('select', { onchange: () => filter() });
+    const fullOnly = el('input', { type: 'checkbox', onchange: () => filter() });
+    const filters = el('div', { class: 'lib-filters', hidden: true }, el('label', {}, 'Source', bySource), el('label', {}, 'Type', byType),
+      el('label', { class: 'lib-check' }, fullOnly, 'Only results holding every word'));
+    function choices(select, values) {
+      const was = select.value;
+      select.replaceChildren(el('option', { value: '', text: 'All' }), ...[...values].map(([v, n]) => el('option', { value: v, text: v + ' (' + n + ')' })));
+      select.value = values.has(was) ? was : '';
+    }
+    function filter() {
+      for (const group of results.children) {
+        let seen = 0;
+        for (const t of group.lastChild.children) {
+          t.hidden = (bySource.value && group.dataset.source !== bySource.value) || (byType.value && t.dataset.type !== byType.value) || (fullOnly.checked && Number(t.dataset.match) < 1);
+          if (!t.hidden) seen++;
+        }
+        group.hidden = !seen;
+      }
+    }
+    function count() {
+      const sourceCounts = new Map(), typeCounts = new Map();
+      for (const group of results.children) {
+        const tiles = [...group.lastChild.children];
+        group.firstChild.textContent = group.dataset.source + ' (' + tiles.length + ')';
+        if (tiles.length) sourceCounts.set(group.dataset.source, tiles.length);
+        for (const t of tiles) if (t.dataset.type) typeCounts.set(t.dataset.type, (typeCounts.get(t.dataset.type) || 0) + 1);
+      }
+      choices(bySource, sourceCounts);
+      choices(byType, typeCounts);
+      filters.hidden = !sourceCounts.size;
+      filter();
+    }
+    const clearResults = () => { results.replaceChildren(); problems.replaceChildren(); count(); };
+    function groupFor(source) {
+      let group = [...results.children].find((g) => g.dataset.source === source);
+      if (group) return group;
+      group = el('section', { class: 'lib-group', 'data-source': source }, el('h5', {}), el('div', { class: 'lib-tiles' }));
+      const order = sources.map((s) => s.label);
+      results.insertBefore(group, [...results.children].find((g) => order.indexOf(g.dataset.source) > order.indexOf(source)) || null);
+      return group;
+    }
+    let sources = [];
+    let server = false;
+    const ticked = new Map(); // what the person ticked or unticked, kept when the list is rebuilt
+    function listSources() {
+      sources = sourcesFor(item, server, () => ({ type: archiveType.value, collection: archiveCollection.value }));
+      picks.replaceChildren(...sources.map((s) => {
+        const box = el('input', { type: 'checkbox', onchange: () => ticked.set(s.id, box.checked) });
+        box.checked = ticked.has(s.id) ? ticked.get(s.id) : s.on;
+        s.box = box;
+        return el('label', { class: 'lib-check' }, box, s.label);
+      }));
+    }
+
+    function tile(r, match) {
+      const img = el('img', { alt: r.label, referrerpolicy: 'no-referrer', loading: 'lazy' });
+      const about = [r.type, match == null ? '' : 'match ' + Math.round(match * 100) + '%'].filter(Boolean);
+      const info = el('small', { class: 'lib-facts', text: about.join(' · ') });
+      /* A larger picture that cannot be fetched falls back to the one already shown. */
+      const use = () => guard(async () => {
+        say('Fetching the picture…');
+        let blob;
+        try { blob = await fetchPicture(r.image); } catch (e) { if (r.thumb === r.image) throw e; blob = await fetchPicture(r.thumb); }
+        await apply(blob, r.credit);
+      });
+      const b = el('button', { type: 'button', class: 'btn sm lib-thumb', title: r.label + '\n' + r.credit, onclick: use }, img, el('small', { text: r.label }), info);
+      img.addEventListener('load', () => { if (r.thumb === r.image) info.textContent = [img.naturalWidth + '×' + img.naturalHeight, ...about].join(' · '); });
+      img.addEventListener('error', () => {
+        if (r.optional) { b.remove(); count(); } // a guessed address with nothing there
+        else img.replaceWith(el('span', { class: 'lib-noimg', text: 'No preview' }));
+      });
+      img.src = r.thumb;
+      b.dataset.type = r.type || '';
+      b.dataset.match = String(match == null ? 1 : match);
+      return b;
+    }
+
+    /* Best match first within its source. */
+    function place(source, node) {
+      const list = groupFor(source).lastChild;
+      list.insertBefore(node, [...list.children].find((c) => Number(c.dataset.match) < Number(node.dataset.match)) || null);
+    }
+
+    let turn = 0;
+    async function search() {
+      const mine = ++turn;
+      const q = query();
+      const chosen = sources.filter((s) => s.box.checked);
+      if (!q.title && !q.who && !q.isbn) return say('Type a title, a name or an ISBN first.');
+      if (!chosen.length) return say('Tick at least one source.');
+      clearResults();
+      const loose = new Set(), tries = variants(q), shown = new Set();
+      let found = 0, left = chosen.length;
+      const report = () => say((left ? 'Searching… ' : found ? found + ' results. Pick a picture to use it as the ' + options.target() + '. Check its licence before you share it. ' : 'Nothing found. Try fewer words, or a search link below. ') +
+        (loose.size ? 'Looser words were used too: ' + [...loose].join(', ') + '. ' : ''));
+      report();
+      await Promise.all(chosen.map(async (s) => {
+        try {
+          for (const [i, v] of tries.entries()) {
+            const hits = (await politely(s.id, async () => (mine === turn ? s.run(v) : []))).filter((r) => !shown.has(r.image));
+            if (mine !== turn) return;
+            if (!hits.length) continue;
+            if (i) loose.add('“' + join(v.title, v.who) + '”');
+            found += hits.length;
+            for (const r of hits) { shown.add(r.image); place(s.label, tile(r, score(q, r.label))); }
+            count();
+            if (!everyWording.checked) break;
+          }
+        } catch (e) { if (mine === turn) problems.append(el('li', { text: s.label + ': ' + ((e && e.message) || e) })); }
+        left--;
+        if (mine === turn) report();
+      }));
+    }
+
+    const address = el('input', { type: 'url', placeholder: 'https://… address of a picture or a web page', 'aria-label': 'Address of a picture or a web page' });
+    const pageButton = button('Pictures on that page', () => guard(async () => {
+      if (!address.value.trim()) return say('Paste the page’s address first.');
+      say('Reading the page…');
+      const data = await (await relay('/api/art-page', { url: address.value.trim() })).json();
+      turn++;
+      clearResults();
+      const host = new URL(data.url).host;
+      for (const i of data.images) {
+        const name = i.alt || i.url.split('/').pop().split('?')[0] || 'Picture';
+        place(host, tile({ thumb: i.url, image: i.url, type: 'page picture', label: name, credit: i.url }));
+      }
+      count();
+      say(data.images.length ? 'Pictures named on that page. Pick one to use it as the ' + options.target() + '.' : 'That page names no pictures. Some pages only add them with scripts.');
+    }));
+    pageButton.hidden = true;
+    localServer().then((on) => { pageButton.hidden = !on; server = on; if (on) listSources(); });
+
+    const keys = el('details', { class: 'lib-sources' }, el('summary', { text: 'Your own keys' }),
+      el('p', { class: 'lib-facts', text: 'Optional, free from each site. Kept in this browser only and sent only to that site.' }),
+      ...[['google', 'Google Books API key (books)'], ['discogs', 'Discogs token (music)'], ['tmdb', 'TMDB key (films and TV)']].map(([k, label]) =>
+        el('label', {}, label, el('input', { type: 'password', value: stored(KEYS[k]), autocomplete: 'off', onchange: (e) => { store(KEYS[k], e.target.value.trim()); listSources(); } }))));
+
+    const links = el('p', { class: 'lib-facts' }, 'Search in your browser, then drag or paste the picture here: ');
+    const drawLinks = () => {
+      while (links.childNodes.length > 1) links.lastChild.remove();
+      for (const [label, href] of linksFor(item.shelf, query(), mySites())) links.append(outLink(label, href), ' ');
+    };
+
+    const siteName = el('input', { type: 'text', placeholder: 'Name' });
+    const siteUrl = el('input', { type: 'url', placeholder: 'https://example.org/search?q={q}' });
+    const siteList = el('ul', {});
+    const saveSites = (list) => { store(SITES, list.length ? JSON.stringify(list) : ''); drawSites(); drawLinks(); };
+    const drawSites = () => siteList.replaceChildren(...mySites().map((s, i) => el('li', {}, (s.name || s.url) + ' ',
+      button('Remove', () => saveSites(mySites().filter((_, j) => j !== i))))));
+    const own = el('details', { class: 'lib-sources' }, el('summary', { text: 'Your own search sites' }),
+      el('p', { class: 'lib-facts', text: 'Add any site’s search address with {q} where the words go. It is only ever opened as a link.' }),
+      el('div', { class: 'lib-address' }, siteName, siteUrl, button('Add site', () => {
+        const site = { name: siteName.value.trim(), url: siteUrl.value.trim() };
+        if (!siteLink(site, 'x')) return say('The address must start with http and contain {q}.');
+        saveSites([...mySites(), site]);
+        siteName.value = siteUrl.value = '';
+        say('Added to the search links.');
+      })), siteList);
+    siteName.setAttribute('aria-label', 'Site name');
+    siteUrl.setAttribute('aria-label', 'Search address with {q}');
+    drawSites();
+
+    const node = el('div', { class: 'lib-find' },
+      el('div', { class: 'lib-fields' }, field('title', 'Title', start.title), field('who', book ? 'Author' : 'Artist', start.who), book ? field('isbn', 'ISBN', start.isbn) : null),
+      picks,
+      el('details', { class: 'lib-sources' }, el('summary', { text: 'Search options' }),
+        el('label', { class: 'lib-check' }, everyWording, 'Also search every looser wording (slower, more results)'),
+        el('div', { class: 'lib-filters' }, el('label', {}, 'Internet Archive type', archiveType), el('label', {}, 'Internet Archive collection', archiveCollection))),
+      el('p', { class: 'lib-facts', text: 'Search sends the words above to the ticked sites, and nothing else.' }),
+      el('div', { class: 'lib-actions' }, button('Search', () => guard(search), 'primary')),
+      problems,
+      filters,
+      results,
+      el('div', { class: 'lib-address' }, address, button('Use picture', () => { if (address.value.trim()) fromAddress(https(address.value.trim())); }), pageButton),
+      links, own, keys);
+    node.addEventListener('input', drawLinks);
+    listSources();
+    drawLinks();
+
+    /* A dropped or pasted picture file, or the address of one. */
+    function take(data) {
+      const file = Array.from((data && data.files) || []).find((f) => /^image\//.test(f.type));
+      if (file) { guard(() => apply(file, file.name)); return true; }
+      const url = data && droppedAddress(data.getData('text/uri-list'), data.getData('text/html'), data.getData('text/plain'));
+      if (url) { fromAddress(url); return true; }
+      return false;
+    }
+
+    return { node, search, take, say };
+  }
+
+  /* Drop or paste anywhere on a dialog; `current` gives the panel showing at that moment. */
+  function listen(dialog, current) {
+    for (const type of ['dragenter', 'dragover', 'dragleave']) dialog.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
+    dialog.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const p = current();
+      if (p && !p.take(e.dataTransfer)) p.say('That drop holds no picture.');
+    });
+    dialog.addEventListener('paste', (e) => {
+      if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const p = current();
+      if (p && p.take(e.clipboardData)) e.preventDefault();
+    });
+  }
+
+  /* ---------- go through the items that have no front cover, one at a time ---------- */
+  function missingTasks(entries) {
+    const out = [];
+    for (const e of entries) {
+      if (e.group && e.shelf === 'music') out.push({ head: e.items[0], items: e.items, title: e.title });
+      else for (const it of e.group ? e.items : [e]) out.push({ head: it, items: [it], title: it.title });
+    }
+    return out;
+  }
+
+  function batch(entries) {
+    const Art = root.FileCraftArt;
+    const tasks = missingTasks(entries);
+    const status = el('p', { class: 'lib-facts', role: 'status' });
+    const say = (t) => { status.textContent = t || ''; };
+    const heading = el('h4', {});
+    const body = el('div', {});
+    const d = el('dialog', { class: 'lib-dialog lib-case' }, el('h3', { text: 'Find missing covers' }), heading, body, status);
+    let at = -1, turn = 0, closed = false, auto = false, used = 0;
+
+    async function next() {
+      const mine = ++turn; // a second Skip makes the first search for the next item give up
+      current = null;
+      body.replaceChildren();
+      say('Looking for the next item without a cover…');
+      while (++at < tasks.length) {
+        const has = await Art.get(tasks[at].head, 'front').catch(() => null);
+        if (closed || mine !== turn) return;
+        if (!has) break;
+      }
+      if (closed) return;
+      if (at >= tasks.length) { heading.textContent = used ? 'Done: ' + used + ' cover' + (used === 1 ? '' : 's') + ' added.' : 'Done.'; say(''); return; }
+      const t = tasks[at];
+      heading.textContent = t.title + (t.head.artist || t.head.author ? ' · ' + (t.head.artist || t.head.author) : '') + ' (' + (at + 1) + ' of ' + tasks.length + ')';
+      say('');
+      const p = panel({
+        item: t.head, target: () => 'front',
+        say: (text) => { if (mine === turn) say(text); },
+        use: async (blob, credit) => {
+          for (const it of t.items) await Art.set(it, 'front', blob, credit);
+          used++;
+          if (mine === turn) next();
+        },
+      });
+      current = p;
+      body.append(p.node);
+      if (auto) p.search().catch((e) => say(e.message));
+    }
+
+    let current = null;
+    listen(d, () => current);
+
+    const startButton = button('Start searching', () => { auto = true; startButton.remove(); if (current) current.search().catch((e) => say(e.message)); }, 'primary');
+    const note = el('p', { class: 'lib-facts', text: 'Start searches the ticked sites for each item in turn, sending its title and author or artist. Nothing is applied until you pick it.' });
+    d.insertBefore(note, heading);
+    d.insertBefore(startButton, heading);
+    d.append(el('div', { class: 'lib-dialog-foot' }, button('Skip', () => next()), button('Close', () => d.close())));
+    d.addEventListener('close', () => { closed = true; d.remove(); });
+    (document.querySelector('.lib') || document.body).append(d);
+    d.showModal();
+    next();
+  }
+
+  root.FileCraftFind = { panel, listen, batch, missingTasks, fetchPicture };
+})(typeof window !== 'undefined' ? window : globalThis);
