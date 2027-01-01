@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 84;
+  const BUILD = 85;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1189,7 +1189,8 @@
   function closeDialog() {
     const m = $('fc-dialog');
     if (m) m.hidden = true;
-    if (state.tagEditor && state.dialog && (state.dialog === state.tagEditor.cfg || state.dialog === state.tagEditor.saveCfg || state.dialog === state.tagEditor.undoCfg || state.dialog === state.tagEditor.dupsCfg || state.dialog === state.tagEditor.checkCfg)) state.tagEditor = null;
+    if (state.tagEditor && state.dialog && (state.dialog === state.tagEditor.cfg || state.dialog === state.tagEditor.saveCfg || state.dialog === state.tagEditor.undoCfg || state.dialog === state.tagEditor.dupsCfg || state.dialog === state.tagEditor.checkCfg || state.dialog === state.tagEditor.releaseCfg || state.dialog === state.tagEditor.scanCfg)) state.tagEditor = null;
+    if (state.albumCoverCfg && state.dialog === state.albumCoverCfg) { state.albumCover = null; state.albumCoverCfg = null; }
     state.dialog = null;
   }
   async function openEmptyDbDialog(slug, name) {
@@ -2132,7 +2133,7 @@
     const links = A.webSearchLinks(text);
     return '<div class="fc-album-weblinks"><span class="fc-dim">Search on the web:</span> ' + links.map((l) => '<a class="fc-mini fc-album-link" href="' + esc(l.url) + '" target="_blank" rel="noopener" title="' + esc('Open a search for "' + text + '" on ' + l.label + ' in a new tab') + '">' + esc(l.label) + '</a>').join(' ') + '</div>';
   }
-  function albumCandidateHTML(A, hints, c, best, en) {
+  function albumCandidateHTML(A, hints, c, best, en, idx) {
     const eh = A.withEnglish(hints, en);
     const cmp = A.compare(eh, c);
     const g = eh;
@@ -2162,7 +2163,8 @@
       '<div class="fc-album-meta">' + esc(meta.join(' · ') || c.source) + '</div>' +
       '<div class="fc-album-cand-acts"><button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(albumName) + '">Copy album name</button>' +
       (trackName ? ' <button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(trackName) + '">Copy track name</button>' : '') +
-      (c.url ? ' <a class="fc-mini fc-album-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">Open on ' + esc(c.source) + '</a>' : '') + '</div></div></div>';
+      (c.url ? ' <a class="fc-mini fc-album-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">Open on ' + esc(c.source) + '</a>' : '') +
+      (idx !== undefined && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')) ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-mbid="' + esc(c.id) + '" title="Pick the album cover from the Cover Art Archive (front, back, booklet) and write it into every audio file of this folder">Album cover…</button>' : '') + '</div></div></div>';
   }
   function albumResultsHTML(A, hints, st, enIn) {
     if (!st) return '';
@@ -2515,7 +2517,7 @@
           const eh = A.withEnglish(g, it.en);
           const list = it.res.candidates.slice().sort((a, b) => albumCandRank(A, eh, b) - albumCandRank(A, eh, a) || (b.score || 0) - (a.score || 0)).slice(0, 3);
           out += '<div class="fc-album-res"><div class="fc-dim">From ' + esc(it.res.source) + ' — top ' + list.length + ' of ' + it.res.candidates.length + ' result' + (it.res.candidates.length === 1 ? '' : 's') + ':</div>' + (it.res.note ? '<div class="fc-album-note">' + esc(it.res.note) + '</div>' : '');
-          list.forEach((c) => { out += albumCandidateHTML(A, g, c, false, it.en); });
+          list.forEach((c) => { out += albumCandidateHTML(A, g, c, false, it.en, i); });
           out += '</div>';
         }
       }
@@ -2612,6 +2614,166 @@
     if (!ctx || !ctx.node || ctx.node === ctx.rootNode || !ctx.node.parent) return;
     const entry = state.entries.find((x) => x.id === ctx.entryId); if (!entry) return;
     await openAlbumFolderDialog(entry, ctx.node.parent);
+  }
+
+  /* ---------- album-level cover picker: Cover Art Archive images (front, back, booklet) at 250, 500 or 1200 pixels, written into every audio file of the folder ---------- */
+  function albumCoverFiles(ctx) {
+    return ((ctx && ctx.items) || []).filter((it) => it.kind === 'file' && it.file);
+  }
+  function albumCoverLabel(cov) {
+    const A = window.FileCraftAlbums, im = cov && cov.images && cov.images[cov.sel];
+    if (!A || !im) return '';
+    return A.caaTypeLabel(im) + (im.comment ? ' — ' + im.comment : '');
+  }
+  function openAlbumCoverPicker(idx, mbid) {
+    const A = window.FileCraftAlbums, ctx = state.albumFolder;
+    if (!A || !ctx) return;
+    const it = ctx.items[idx];
+    let label = '';
+    const res = it && it.res;
+    if (res && res.candidates) {
+      const c = res.candidates.find((x) => x.id === mbid);
+      if (c) label = [c.artist, c.title, c.year].filter(Boolean).join(' — ');
+    }
+    const cov = { ctx: ctx, mbid: mbid, label: label, images: [], sel: 0, size: 500, step: 'busy', error: '', note: '', result: null, busy: false, cfg: null };
+    state.albumCover = cov;
+    renderAlbumCoverPicker();
+    (async () => {
+      const r = await A.caaRelease(mbid, {});
+      if (state.albumCover !== cov) return;
+      cov.busy = false;
+      if (!r || !r.ok) { cov.step = 'error'; cov.error = (r && r.error) || 'Cover Art Archive did not answer.'; renderAlbumCoverPicker(); return; }
+      cov.images = r.images || [];
+      cov.note = r.note || '';
+      if (!cov.images.length) { cov.step = 'none'; renderAlbumCoverPicker(); return; }
+      /* Front cover first. */
+      const fi = cov.images.findIndex((im) => im.front);
+      cov.sel = fi >= 0 ? fi : 0;
+      cov.step = 'pick';
+      renderAlbumCoverPicker();
+    })();
+  }
+  function renderAlbumCoverPicker() {
+    const A = window.FileCraftAlbums, cov = state.albumCover, ctx = cov && cov.ctx;
+    if (!A || !cov || !ctx) return;
+    const files = albumCoverFiles(ctx), n = files.length;
+    let html = '', buttons = [];
+    const sub = (cov.label ? cov.label + ' · ' : '') + 'Folder "' + ctx.node.name + '"';
+    if (cov.step === 'busy') {
+      html = '<p>Reading the cover art list of this release from the Cover Art Archive…</p>';
+      buttons = [{ label: 'Loading…' }];
+    } else if (cov.step === 'error') {
+      html = '<div class="fc-rename-err">' + esc(cov.error) + '</div>';
+      buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
+    } else if (cov.step === 'none') {
+      html = '<p>' + esc(cov.note || 'Cover Art Archive has no cover art for this release.') + '</p><p class="fc-dim">Look at the release on the Cover Art Archive: <a href="https://coverartarchive.org/release/' + esc(cov.mbid) + '" target="_blank" rel="noopener">coverartarchive.org</a>. Or set a cover from a file or the web in the tag editor.</p>';
+      buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
+    } else if (cov.step === 'pick') {
+      const im = cov.images[cov.sel] || cov.images[0];
+      const url = A.caaImageUrl(im, cov.size);
+      html = '<p>Pick an image and a size. All ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in this folder get the same album cover. Only the release id goes to the Cover Art Archive; the image comes from archive.org.</p>';
+      html += '<div class="fc-caa-list">';
+      cov.images.forEach((x, i) => {
+        html += '<label class="fc-caa-row"><input type="radio" name="fc-caa-img" data-caa-image="' + i + '"' + (i === cov.sel ? ' checked' : '') + '><span><strong>' + esc(A.caaTypeLabel(x)) + '</strong>' + (x.comment ? ' <span class="fc-dim">— ' + esc(x.comment) + '</span>' : '') + '</span></label>';
+      });
+      html += '</div>';
+      html += '<div class="fc-album-srcbar"><label for="fc-caa-size">Size</label><select id="fc-caa-size"><option value="250"' + (cov.size === 250 ? ' selected' : '') + '>250 px (small)</option><option value="500"' + (cov.size === 500 ? ' selected' : '') + '>500 px (medium)</option><option value="1200"' + (cov.size === 1200 ? ' selected' : '') + '>1200 px (largest)</option></select><span class="fc-dim">' + esc(A.caaTypeLabel(im) + ' · ' + cov.size + ' px') + '</span></div>';
+      if (url) html += '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Cover preview"></div>';
+      if (!n) html += '<div class="fc-rename-err">This folder has no audio files to write the cover into.</div>';
+      html += '<p class="fc-dim">FileCraft writes the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' on your disk. The old cover image in each file is replaced; the tags stay as they are. There is no backup copy. You can undo this with <b>Undo last</b> in the tag editor of this folder (in this browser).</p>';
+      if (cov.error) html += '<div class="fc-rename-err">' + esc(cov.error) + '</div>';
+      buttons = n ? [{ label: 'Back to album names', act: albumCoverBack }, { label: 'Write cover to ' + n + ' file' + (n === 1 ? '' : 's') + '…', primary: true, act: albumCoverNext }] : [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
+    } else if (cov.step === 'confirm') {
+      const im = cov.images[cov.sel];
+      const url = A.caaImageUrl(im, cov.size);
+      html = '<p><strong>Write the ' + esc(albumCoverLabel(cov)) + ' cover (' + cov.size + ' px) into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>';
+      html += '<p class="fc-dim">FileCraft downloads the image and writes it into each file on your disk. The tags stay as they are. There is no backup copy. You can undo this with Undo last in the tag editor of this folder (in this browser).</p>';
+      if (url) html += '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Cover preview"></div>';
+      html += '<ul class="fc-rename-confirm">' + files.map((it) => '<li>' + esc(it.name) + '</li>').join('') + '</ul>';
+      if (cov.error) html += '<div class="fc-rename-err">' + esc(cov.error) + '</div>';
+      buttons = [{ label: 'Back', act: () => { cov.step = 'pick'; cov.error = ''; renderAlbumCoverPicker(); } }, { label: 'Yes, write cover to ' + n + ' file' + (n === 1 ? '' : 's'), primary: true, act: runAlbumCoverWrite }];
+    } else if (cov.step === 'working') {
+      html = '<p>Writing the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + '…</p>';
+      buttons = [{ label: 'Working…' }];
+    } else if (cov.step === 'done') {
+      const res = cov.result || { done: [], errors: [] };
+      html = '<p><strong>Cover written into ' + res.done.length + ' of ' + n + ' file' + (n === 1 ? '' : 's') + '.</strong>' + (res.errors.length ? ' ' + res.errors.length + ' failed.' : '') + '</p>';
+      if (res.errors.length) html += '<ul class="fc-rename-err">' + res.errors.map((x) => '<li>✗ ' + esc(x) + '</li>').join('') + '</ul>';
+      html += '<p class="fc-dim">Undo last in the tag editor of this folder puts the old cover image back (in this browser).</p>';
+      buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
+    }
+    const cfg = { title: 'Album cover', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
+    cov.cfg = cfg; state.albumCoverCfg = cfg; state.dialog = cfg; openDialog(cfg);
+  }
+  function albumCoverBack() {
+    const cov = state.albumCover, ctx = cov && cov.ctx;
+    state.albumCover = null; state.albumCoverCfg = null;
+    const entry = ctx ? state.entries.find((x) => x.id === ctx.entryId) : null;
+    if (ctx && entry) { openAlbumFolderDialog(entry, ctx.node); return; }
+    closeDialog();
+  }
+  function albumCoverNext() {
+    const cov = state.albumCover;
+    if (!cov || cov.step !== 'pick') return;
+    cov.error = '';
+    cov.step = 'confirm';
+    renderAlbumCoverPicker();
+  }
+  async function runAlbumCoverWrite() {
+    const Tw = window.FileCraftTagWrite, A = window.FileCraftAlbums, cov = state.albumCover, ctx = cov && cov.ctx;
+    if (!Tw || !A || !cov || !ctx || cov.busy) return;
+    const files = albumCoverFiles(ctx), dir = ctx.node.handle;
+    cov.step = 'working'; cov.busy = true; cov.error = '';
+    renderAlbumCoverPicker();
+    const res = { done: [], errors: [] };
+    let fatal = '';
+    try {
+      if (!dir) throw new Error('This folder has no directory handle with edit access. Drop the folder in FileCraft again and keep Allow when the browser asks for edit access. Nothing changed.');
+      let perm = 'granted';
+      try {
+        if (typeof dir.queryPermission === 'function') perm = await dir.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
+      } catch (e) { perm = 'denied'; }
+      if (perm !== 'granted') throw new Error('FileCraft does not have edit access to this folder. Allow edit access, then try again. Nothing changed.');
+      const im = cov.images[cov.sel];
+      const url = A.caaImageUrl(im, cov.size);
+      let bytes = null, mime = '';
+      try {
+        const resp = await fetch(url, { headers: { Accept: 'image/*' } });
+        if (!resp.ok) throw new Error('The cover image download answered with HTTP ' + resp.status + '.');
+        bytes = new Uint8Array(await resp.arrayBuffer());
+        mime = (resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
+      } catch (e) { throw new Error('Could not download the cover image: ' + ((e && e.message) || String(e))); }
+      if (!bytes || !bytes.length) throw new Error('The cover image download is empty.');
+      const info = Tw.imageInfo(bytes, /^image\//i.test(mime) ? mime : '');
+      if (!info.mime || !/^image\//.test(info.mime)) throw new Error('The downloaded file is not a JPEG or PNG image.');
+      const cover = { bytes: bytes, mime: info.mime };
+      const undoItems = [];
+      for (const it of files) {
+        try {
+          const fh = await dir.getFileHandle(it.name, { create: false });
+          const f = await fh.getFile();
+          const old = new Uint8Array(await f.arrayBuffer());
+          const oldTags = A.parseTags(old);
+          let oldCover = null;
+          try { const oc = Tw.readCover(old); if (oc.ok && oc.cover) oldCover = { bytes: oc.cover.bytes, mime: oc.cover.mime }; } catch (e0) { oldCover = null; }
+          const r = Tw.setCover(old, cover);
+          if (!r.ok) throw new Error(r.error || 'This file type cannot hold a cover image.');
+          const w = await fh.createWritable(); await w.write(r.bytes); await w.close();
+          undoItems.push({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: true });
+          res.done.push(it.name);
+        } catch (e) { res.errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
+      }
+      if (undoItems.length) await undoPush({ kind: 'save', time: Date.now(), dirName: ctx.node.name, dirHandle: dir, label: 'Album cover', items: undoItems });
+    } catch (e) { fatal = (e && e.message) || String(e); }
+    cov.busy = false;
+    if (fatal) { cov.error = fatal; cov.step = 'confirm'; renderAlbumCoverPicker(); return; }
+    cov.result = res;
+    cov.step = 'done';
+    ctx.node.loaded = false; ctx.node._albumItems = null; ctx.node._tagsDone = false; ctx.node._tagsBusy = false; ctx.node.error = '';
+    try { await loadFolderNode(ctx.node); } catch (e) { /* shown on the next open */ }
+    renderMain();
+    if (state.albumCover === cov) renderAlbumCoverPicker();
   }
 
   /* ---------- Album names: copy all names, rename preview, choice picker, confirmation, renaming on disk ---------- */
@@ -2827,6 +2989,8 @@
     { label: 'Label / Album / Track - Title', mask: '%label%/%album%/$num(%track%,2) - %title%' },
     { label: 'Discography / Artist / (Year) - Album / Track Title', mask: 'Discography/%albumartist%/(%year%) - %album%/$num(%track%,2) %title%' },
     { label: 'Artist - Album / Track - Title', mask: '%albumartist% - %album%/$num(%track%,2) - %title%' },
+    { label: 'Artist / (Year) - Album / Disc folder for disc 2+ / Track - Title', mask: '%artist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%' },
+    { label: 'Album artist / Album / Disc folder for disc 2+ / Track - Title', mask: '%albumartist%/%album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%' },
   ];
   function tagEditorTools(te) {
     if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
@@ -2910,14 +3074,16 @@
     out += '<div class="fc-album-bar fc-te-bar"><span class="fc-dim" id="fc-te-count">' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' · ' + nDirty + ' with unsaved edits' + (te.running ? ' · working…' : '') + '</span><span class="fc-album-item-act">' +
       '<button class="btn sm" type="button" data-action="te-check"' + (te.running ? ' disabled' : '') + ' title="Check albums (album artist, year, track order, cover), artist name styles and genres">Library check…</button>' +
       '<button class="btn sm" type="button" data-action="te-dups"' + (te.running ? ' disabled' : '') + ' title="Find audio files with the same audio data and move the copies into a Duplicates folder">Find duplicates…</button>' +
+      '<button class="btn sm" type="button" data-action="te-release"' + (te.running ? ' disabled' : '') + ' title="Fill title, artist, album, track, year, label, record number, genre, MusicBrainz IDs and sort names for all rows from one MusicBrainz release">Fill from MusicBrainz…</button>' +
+      '<button class="btn sm" type="button" data-action="te-scan"' + (te.running ? ' disabled' : '') + ' title="Fingerprint every audio file and fill the cells from the best AcoustID match">Scan folder with AcoustID…</button>' +
       '<button class="btn sm" type="button" data-action="te-undo"' + (te.running || te.undo.busy || !te.undo.count ? ' disabled' : '') + ' title="Undo the last tag save or move in this browser (works after a reload)">Undo last (' + te.undo.count + ')</button>' +
       '<button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
     if (te.cover) out += tagCoverPanelHTML(te);
     if (te.message) out += '<div class="fc-fold-note" id="fc-te-msg">' + esc(te.message) + '</div>';
     out += '<details class="fc-te-tools" id="fc-te-tools"' + (te.toolsOpen ? ' open' : '') + '><summary>Masks, functions and Actions, AcoustID</summary>';
     out += '<div class="fc-te-group"><h4>Masks</h4>' +
-      '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %label% %catno% %comment% %composer% %bpm%</span></div>' +
-      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><select id="fc-te-preset" aria-label="Folder templates"><option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (t.nameMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') + '</select><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button></div><div class="fc-dim fc-te-hint">A / in the mask makes folders: each part is a folder name and the last part is the file name. $num(%track%,2) adds a leading zero. %quality% is Lossless or Lossy (from the file type), %format% is the file type in capitals. The new name uses the tag cells as they are now, also unsaved edits.</div></div>';
+      '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %label% %catno% %comment% %composer% %bpm% %musicbrainz_trackid% %musicbrainz_albumid% %titlesort% %artistsort% %albumartistsort% %albumsort%</span></div>' +
+      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><select id="fc-te-preset" aria-label="Folder templates"><option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (t.nameMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') + '</select><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button></div><div class="fc-dim fc-te-hint">A / in the mask makes folders: each part is a folder name and the last part is the file name. $num(%track%,2) adds a leading zero. %quality% is Lossless or Lossy (from the file type), %format% is the file type in capitals. The new name uses the tag cells as they are now, also unsaved edits. Functions: $if2(a,b,…) takes the first non-empty value, for example $if2(%year%,Unknown Year); $if(cond,then,else) and $ifnot(cond,then,else) choose by a value; $ifgt(a,b,then,else) and $ifeq(a,b,then,else) compare two values, for example $ifgt(%disc%,1,Disc %disc%/,) makes a Disc folder only for disc 2 and up. Commas separate the parts.</div></div>';
     const fnOpts = [['replace', 'Replace text'], ['regex', 'Replace with RegExp'], ['trim', 'Trim spaces'], ['case-upper', 'Case to UPPER'], ['case-lower', 'Case to lower'], ['case-title', 'Case to Title'], ['case-sentence', 'Case to Sentence'], ['prefix', 'Add text at the start'], ['suffix', 'Add text at the end']];
     out += '<div class="fc-te-group"><h4>Functions and Actions</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-te-fn">Function</label><select id="fc-te-fn">' + fnOpts.map((o) => '<option value="' + o[0] + '"' + (t.fn === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
@@ -2937,7 +3103,7 @@
       '<button class="btn sm" type="button" data-action="te-action-load">Load</button><button class="btn sm" type="button" data-action="te-action-del">Delete</button>' +
       '<input id="fc-te-action-name" value="' + esc(t.actionName) + '" placeholder="Action name" autocomplete="off"><button class="btn sm" type="button" data-action="te-action-save">Save Action</button><span class="fc-dim">Saved in this browser only.</span></div></div>';
     out += '<div class="fc-te-group"><h4>AcoustID</h4>' +
-      '<div class="fc-album-srcbar"><label for="fc-acoustid-key">AcoustID key</label><input id="fc-acoustid-key" type="password" value="' + esc(t.key || acoustidKey()) + '" placeholder="Paste your AcoustID application key" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-acoustid-save">Save key</button><span class="fc-dim">Free key: acoustid.org/new-application. The audio stays in this browser: FileCraft decodes it, makes a Chromaprint fingerprint with a WebAssembly module from the jsDelivr CDN (MIT, about 120 KB, first use only), and sends only the fingerprint, the length and your key to AcoustID. Then select <strong>AcoustID</strong> on a row.</span></div></div>';
+      '<div class="fc-album-srcbar"><label for="fc-acoustid-key">AcoustID key</label><input id="fc-acoustid-key" type="password" value="' + esc(t.key || acoustidKey()) + '" placeholder="Paste your AcoustID application key" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-acoustid-save">Save key</button><span class="fc-dim">Free key: acoustid.org/new-application. The audio stays in this browser: FileCraft decodes it, makes a Chromaprint fingerprint with a WebAssembly module from the jsDelivr CDN (MIT, about 120 KB, first use only), and sends only the fingerprint, the length and your key to AcoustID. Then select <strong>AcoustID</strong> on a row, or select <strong>Scan folder with AcoustID…</strong> above the table to scan every row.</span></div></div>';
     out += '</details>';
     out += '<div class="fc-tagscroll fc-tescroll"><table class="fc-tagtable fc-tetable"><thead><tr><th>File</th><th>Cover</th>' + Tw.FIELDS.map((f) => '<th>' + Tw.FIELD_LABELS[f] + '</th>').join('') + '<th>Match</th></tr></thead><tbody>';
     te.files.forEach((it, i) => {
@@ -3398,18 +3564,60 @@
       for (const rec of r.recordings || []) {
         if (!rec || !rec.title) continue;
         const artist = (rec.artists || []).map((a) => (a.name || '') + (a.joinphrase || '')).join('').trim();
-        let album = '', year = '';
+        let album = '', year = '', releaseId = '', releaseGroupId = '';
         for (const rg of rec.releasegroups || []) {
+          if (rg && rg.id && !releaseGroupId) releaseGroupId = rg.id;
           if (!album && rg && rg.title) album = rg.title;
-          for (const rel of (rg && rg.releases) || []) { const y = String((rel && rel.date) || '').match(/(?:19|20)\d{2}/); if (y && !year) year = y[0]; }
+          for (const rel of (rg && rg.releases) || []) {
+            const y = String((rel && rel.date) || '').match(/(?:19|20)\d{2}/);
+            if (y && !year) year = y[0];
+            if (rel && rel.id && !releaseId) releaseId = rel.id;
+          }
         }
-        const cand = { score: Number(r.score) || 0, title: rec.title, artist: artist, album: album, year: year };
+        const artistId = (rec.artists || []).map((a) => a && a.id).filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(' / ');
+        const cand = { score: Number(r.score) || 0, title: rec.title, artist: artist, album: album, year: year, recordingId: rec.id || '', releaseId: releaseId, releaseGroupId: releaseGroupId, artistId: artistId };
         if (!out.some((c) => c.title === cand.title && c.artist === cand.artist && c.album === cand.album)) out.push(cand);
         if (out.length >= 5) break;
       }
       if (out.length >= 5) break;
     }
     return out.slice(0, 3);
+  }
+  /* Decode the file, make a Chromaprint fingerprint and ask AcoustID. Only the fingerprint, the length and the key go to acoustid.org. */
+  async function acoustidIdentify(file, key) {
+    if (!file || typeof file.arrayBuffer !== 'function') throw new Error('This file cannot be read in this browser.');
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('This browser cannot decode audio (no AudioContext).');
+    const ab = await file.arrayBuffer();
+    let duration = 0;
+    try {
+      const actx = new AC();
+      let audio = null;
+      try { audio = await new Promise((res, rej) => { let p; try { p = actx.decodeAudioData(ab.slice(0), res, rej); } catch (e) { rej(e); } if (p && typeof p.then === 'function') p.then(res, rej); }); }
+      finally { try { if (actx.close) actx.close(); } catch (e) { /* ignore */ } }
+      if (audio && audio.length) duration = audio.duration || (audio.length / audio.sampleRate) || 0;
+    } catch (e) { duration = 0; }
+    if (!duration) throw new Error('This browser cannot decode the audio in this file.');
+    const processAudioFile = await loadChromaprint();
+    let print = '';
+    for await (const fp of processAudioFile(ab.slice(0))) { print = fp; break; }
+    if (!print) throw new Error('Chromaprint made no fingerprint from this audio.');
+    const dur = Math.max(1, Math.round(duration));
+    const body = new URLSearchParams();
+    body.set('client', key); body.set('duration', String(dur)); body.set('fingerprint', print);
+    body.set('meta', 'recordings recordingids releasegroups releasegroupids releases releaseids artists artistids tracks'); body.set('format', 'json');
+    let resp;
+    try { resp = await fetch('https://api.acoustid.org/v2/lookup', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() }); }
+    catch (e) { throw new Error('AcoustID did not answer with browser access. Check the network or the content blocker.'); }
+    let json = null;
+    try { json = await resp.json(); } catch (e) { json = null; }
+    if (json && json.status === 'error') {
+      const msg = (json.error && json.error.message) || 'unknown error';
+      if (/api key|client/i.test(msg)) throw new Error('AcoustID did not accept the key. Check the AcoustID key in the Key box (free key at acoustid.org/new-application).');
+      throw new Error('AcoustID said: ' + msg);
+    }
+    if (!resp.ok || !json || json.status !== 'ok') throw new Error('AcoustID did not answer (HTTP ' + (resp ? resp.status : '?') + ').');
+    return { json: json, duration: dur };
   }
   async function runTagAcoustid(index) {
     const te = state.tagEditor, Tw = window.FileCraftTagWrite;
@@ -3421,52 +3629,235 @@
     it.busy = true; it.error = ''; it.res = null;
     syncTagEditorDialog();
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) throw new Error('This browser cannot decode audio (no AudioContext).');
-      const ab = await it.rec.file.arrayBuffer();
-      let duration = 0;
-      try {
-        const actx = new AC();
-        let audio = null;
-        try { audio = await new Promise((res, rej) => { let p; try { p = actx.decodeAudioData(ab.slice(0), res, rej); } catch (e) { rej(e); } if (p && typeof p.then === 'function') p.then(res, rej); }); }
-        finally { try { if (actx.close) actx.close(); } catch (e) { /* ignore */ } }
-        if (audio && audio.length) duration = audio.duration || (audio.length / audio.sampleRate) || 0;
-      } catch (e) { duration = 0; }
-      if (!duration) throw new Error('This browser cannot decode the audio in this file.');
-      const processAudioFile = await loadChromaprint();
-      let print = '';
-      for await (const fp of processAudioFile(ab.slice(0))) { print = fp; break; }
-      if (!print) throw new Error('Chromaprint made no fingerprint from this audio.');
-      const dur = Math.max(1, Math.round(duration));
-      const body = new URLSearchParams();
-      body.set('client', key); body.set('duration', String(dur)); body.set('fingerprint', print); body.set('meta', 'recordings releasegroups releases tracks'); body.set('format', 'json');
-      let resp;
-      try { resp = await fetch('https://api.acoustid.org/v2/lookup', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() }); }
-      catch (e) { throw new Error('AcoustID did not answer with browser access. Check the network or the content blocker.'); }
-      let json = null;
-      try { json = await resp.json(); } catch (e) { json = null; }
-      if (json && json.status === 'error') {
-        const msg = (json.error && json.error.message) || 'unknown error';
-        if (/api key|client/i.test(msg)) throw new Error('AcoustID did not accept the key. Check the AcoustID key in the Key box (free key at acoustid.org/new-application).');
-        throw new Error('AcoustID said: ' + msg);
-      }
-      if (!resp.ok || !json || json.status !== 'ok') throw new Error('AcoustID did not answer (HTTP ' + (resp ? resp.status : '?') + ').');
-      it.res = { cands: acoustidCandidates(json), note: 'duration ' + dur + ' s' };
+      const r = await acoustidIdentify(it.rec.file, key);
+      it.res = { cands: acoustidCandidates(r.json), note: 'duration ' + r.duration + ' s' };
     } catch (e) { it.error = (e && e.message) || String(e); }
     it.busy = false;
     if (state.tagEditor === te) syncTagEditorDialog();
+  }
+  /* Put one AcoustID match into the cells of a row (title, artist, album, year and the MusicBrainz IDs it has). */
+  function acoustidFillEdits(it, c) {
+    if (!it || !c) return;
+    if (c.title) it.edits.title = c.title;
+    if (c.artist) it.edits.artist = c.artist;
+    if (c.album) it.edits.album = c.album;
+    if (c.year) it.edits.year = c.year;
+    if (c.recordingId) it.edits.musicbrainzTrackId = c.recordingId;
+    if (c.releaseId) it.edits.musicbrainzReleaseId = c.releaseId;
+    if (c.releaseGroupId) it.edits.musicbrainzReleaseGroupId = c.releaseGroupId;
+    if (c.artistId) it.edits.musicbrainzArtistId = c.artistId;
   }
   function tagEditorUseAcoustid(index, candIndex) {
     const te = state.tagEditor, it = te && te.files[index];
     if (!te || !it || !it.res || !it.res.cands) return;
     const c = it.res.cands[candIndex];
     if (!c) return;
-    if (c.title) it.edits.title = c.title;
-    if (c.artist) it.edits.artist = c.artist;
-    if (c.album) it.edits.album = c.album;
-    if (c.year) it.edits.year = c.year;
+    acoustidFillEdits(it, c);
     te.message = 'Put the AcoustID match for "' + it.name + '" into the cells (' + [c.title, c.artist, c.album, c.year].filter(Boolean).join(' · ') + '). Select Save tags to write them into the file.';
     syncTagEditorDialog();
+  }
+  /* ---------- folder-wide AcoustID scan: fingerprint every file, fill the cells from the best match ---------- */
+  function openTagScan() {
+    const te = state.tagEditor;
+    if (!te || te.running) return;
+    const key = String(acoustidKey() || tagEditorTools(te).key || '').trim();
+    const d = { step: key ? 'confirm' : 'nokey', stop: false, stopped: false, done: 0, matched: 0, none: 0, errors: 0, total: te.files.length, cfg: null };
+    te.scan = d;
+    renderTagScan();
+  }
+  function renderTagScan() {
+    const te = state.tagEditor, d = te && te.scan;
+    if (!d) return;
+    let html = '', buttons = [];
+    const sub = 'Folder "' + te.node.name + '" · ' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's');
+    if (d.step === 'nokey') {
+      html = '<p><strong>Add an AcoustID key first.</strong></p><p class="fc-dim">A free key is at <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org/new-application</a>. Open <b>Masks, functions and Actions, AcoustID</b> in the tag editor, paste the key into the AcoustID key box and select Save key. Then select Scan folder with AcoustID again.</p>';
+      buttons = [{ label: 'Back to tag editor', primary: true, act: tagScanClose }];
+    } else if (d.step === 'confirm') {
+      html = '<p><strong>Scan ' + d.total + ' audio file' + (d.total === 1 ? '' : 's') + ' with AcoustID?</strong></p><p class="fc-dim">For each file FileCraft decodes the audio, makes a Chromaprint fingerprint in this browser and sends only the fingerprint, the length and your key to acoustid.org. Each match fills title, artist, album, year and the MusicBrainz IDs in the cells when AcoustID gives them. Nothing is written to your files until you select Save tags. The scan runs one file at a time and needs about one second per file.</p>';
+      buttons = [{ label: 'Back to tag editor', act: tagScanClose }, { label: 'Yes, scan ' + d.total + ' file' + (d.total === 1 ? '' : 's'), primary: true, act: runTagScan }];
+    } else if (d.step === 'running') {
+      html = '<p id="fc-te-scan-prog">Scanning…</p><p class="fc-dim" id="fc-te-scan-stat"></p><p class="fc-dim">Nothing is written to your files until you select Save tags.</p>';
+      buttons = [{ label: 'Stop scanning', act: () => { d.stop = true; } }];
+    } else {
+      html = '<p><strong>' + (d.stopped ? 'Scan stopped after ' : 'Scanned ') + d.done + ' of ' + d.total + ' file' + (d.total === 1 ? '' : 's') + '.</strong></p><p>' + d.matched + ' matched, ' + d.none + ' with no match, ' + d.errors + ' error' + (d.errors === 1 ? '' : 's') + '.</p>';
+      html += d.matched ? '<p class="fc-dim">The cells of the matched rows are filled in the tag editor (the first match of each file). Check them, change a row by hand if needed, then select Save tags.</p>' : '<p class="fc-dim">No cells were changed.</p>';
+      buttons = [{ label: 'Back to tag editor', primary: true, act: tagScanClose }];
+    }
+    const cfg = { title: 'Scan folder with AcoustID', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
+    d.cfg = cfg; te.scanCfg = cfg; state.dialog = cfg; openDialog(cfg);
+  }
+  async function runTagScan() {
+    const te = state.tagEditor, d = te && te.scan;
+    if (!te || !d) return;
+    const key = String(acoustidKey() || tagEditorTools(te).key || '').trim();
+    if (!key) { d.step = 'nokey'; renderTagScan(); return; }
+    if (te.running) return;
+    d.step = 'running'; d.stop = false; d.stopped = false; d.done = 0; d.matched = 0; d.none = 0; d.errors = 0; d.total = te.files.length;
+    te.running = true;
+    const cfg = { title: 'Scan folder with AcoustID', sub: 'Folder "' + te.node.name + '"', html: '<p id="fc-te-scan-prog">Scanning…</p><p class="fc-dim" id="fc-te-scan-stat"></p><p class="fc-dim">Nothing is written to your files until you select Save tags.</p>', msg: '', buttons: [{ label: 'Stop scanning', act: () => { d.stop = true; } }], wide: true };
+    d.cfg = cfg; te.scanCfg = cfg; state.dialog = cfg; openDialog(cfg);
+    const scanUpdate = () => {
+      const p = $('fc-te-scan-prog'), s = $('fc-te-scan-stat');
+      if (p) p.textContent = 'Scanning ' + Math.min(d.done + 1, d.total) + ' of ' + d.total + ': ' + (te.files[d.done] ? te.files[d.done].name : '');
+      if (s) s.textContent = d.matched + ' matched · ' + d.none + ' no match · ' + d.errors + ' error' + (d.errors === 1 ? '' : 's') + ' · ' + d.done + ' of ' + d.total + ' done';
+    };
+    for (let i = 0; i < te.files.length; i++) {
+      if (state.tagEditor !== te || te.scan !== d || d.stop) break;
+      const it = te.files[i];
+      d.done = i;
+      scanUpdate();
+      if (!it.rec || !it.rec.file) { d.errors++; d.done = i + 1; continue; }
+      it.busy = true; it.error = '';
+      try {
+        const r = await acoustidIdentify(it.rec.file, key);
+        const cands = acoustidCandidates(r.json);
+        it.res = { cands: cands, note: 'duration ' + r.duration + ' s' };
+        if (cands.length) { acoustidFillEdits(it, cands[0]); d.matched++; } else d.none++;
+      } catch (e) { it.error = (e && e.message) || String(e); d.errors++; }
+      it.busy = false;
+      d.done = i + 1;
+      scanUpdate();
+    }
+    te.running = false;
+    d.stopped = !!d.stop && d.done < d.total;
+    d.step = 'done';
+    renderTagScan();
+  }
+  function tagScanClose() {
+    const te = state.tagEditor;
+    if (!te) { closeDialog(); return; }
+    const d = te.scan;
+    te.scan = null; te.scanCfg = null;
+    if (d && d.step === 'done' && (d.matched || d.errors)) te.message = 'AcoustID scan: ' + d.matched + ' matched, ' + d.none + ' no match, ' + d.errors + ' error' + (d.errors === 1 ? '' : 's') + '. Review the cells, then select Save tags.';
+    showTagEditor();
+  }
+  /* ---------- fill cells from one MusicBrainz release (all rows, with MusicBrainz IDs and sort names) ---------- */
+  function tagReleaseDefaultQuery(te) {
+    for (const it of te.files) {
+      const m = teMerged(it);
+      if (m.album) return [m.albumArtist || m.artist || '', m.album].filter(Boolean).join(' ');
+    }
+    return '';
+  }
+  function openTagRelease() {
+    const te = state.tagEditor;
+    if (!te || te.running) return;
+    const d = { step: 'query', q: tagReleaseDefaultQuery(te), res: null, picked: '', rel: null, rows: null, busy: false, error: '', cfg: null };
+    te.release = d;
+    renderTagRelease();
+  }
+  function renderTagRelease() {
+    const te = state.tagEditor, d = te && te.release;
+    if (!d) return;
+    let html = '', buttons = [];
+    const sub = 'Folder "' + te.node.name + '" · ' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's');
+    if (d.step === 'query') {
+      html = '<p>Find the MusicBrainz release, then select it. FileCraft fills these cells for all rows: title, artist, album artist, album, track, disc, year, label, record number, genre, the MusicBrainz IDs and the sort names. Nothing is written to your files until you select <strong>Save tags</strong> in the tag editor.</p>' +
+        '<div class="fc-album-srcbar"><label for="fc-te-release-q">Search MusicBrainz</label><input id="fc-te-release-q" value="' + esc(d.q) + '" placeholder="Artist - Album" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-release-search"' + (d.busy ? ' disabled' : '') + '>' + (d.busy ? 'Searching…' : 'Search') + '</button></div>' +
+        '<div class="fc-dim">Only the search text goes to MusicBrainz. Select Search. Tracks match by track and disc number; files with no track number take the other tracks in release order.</div>';
+      if (d.error) html += '<div class="fc-rename-err">' + esc(d.error) + '</div>';
+      if (d.res) {
+        if (!d.res.candidates || !d.res.candidates.length) html += '<p class="fc-dim">' + esc(d.res.note || 'MusicBrainz has no release for this search.') + '</p>';
+        else {
+          html += '<div class="fc-dim">' + d.res.candidates.length + ' result' + (d.res.candidates.length === 1 ? '' : 's') + ' from MusicBrainz:</div>';
+          d.res.candidates.forEach((c) => {
+            const meta = [c.type, (c.tracks || 0) + ' track' + (c.tracks === 1 ? '' : 's'), c.year, c.country, c.label, c.catno ? 'Cat ' + c.catno : ''].filter(Boolean).join(' · ');
+            html += '<div class="fc-album-srcbar"><span><strong>' + esc((c.artist || '?') + ' — ' + (c.title || '?')) + '</strong> <span class="fc-dim">' + esc(meta) + '</span></span><button class="btn sm" type="button" data-action="te-release-pick" data-id="' + esc(c.id) + '"' + (d.busy ? ' disabled' : '') + '>' + (d.picked === c.id && d.busy ? 'Loading…' : 'Use this release') + '</button></div>';
+          });
+        }
+      }
+      buttons = [{ label: 'Back to tag editor', primary: true, act: tagReleaseClose }];
+    } else if (d.step === 'busy') {
+      html = '<p>Loading the release and its tracks from MusicBrainz…</p>';
+      buttons = [{ label: 'Loading…' }];
+    } else if (d.step === 'confirm') {
+      const rel = d.rel, rows = d.rows || [];
+      const matched = rows.filter((x) => x.track);
+      html = '<p><strong>' + esc(rel.artist + ' — ' + rel.title) + '</strong> <span class="fc-dim">' + esc([rel.type, rel.year, rel.label, rel.catno ? 'Cat ' + rel.catno : '', rel.genres].filter(Boolean).join(' · ')) + '</span></p>';
+      html += '<p class="fc-dim">' + matched.length + ' of ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') + ' matched a track. Select Fill cells to put the tags into the editor cells. Nothing is written to your files until you select Save tags.</p><table class="fc-te-reltable"><thead><tr><th>File</th><th>Track</th><th>Title</th><th>Artist</th><th>Cells that change</th></tr></thead><tbody>';
+      rows.forEach((x) => {
+        const t = x.track;
+        html += '<tr><td class="fc-tagfile">' + esc(x.name) + '</td>' + (t ? '<td>' + t.disc + '-' + t.number + '</td><td>' + esc(t.title) + '</td><td>' + esc(t.artist) + '</td><td class="fc-dim">' + esc(x.changes.map((s) => s.label).join(', ') || 'no change') + '</td>' : '<td colspan="4" class="fc-dim">No track matched — this file stays as it is.</td>') + '</tr>';
+      });
+      html += '</tbody></table>';
+      if (d.error) html += '<div class="fc-rename-err">' + esc(d.error) + '</div>';
+      buttons = [{ label: 'Back to search', act: () => { d.step = 'query'; d.rel = null; d.rows = null; d.error = ''; renderTagRelease(); } }, { label: 'Fill cells (' + matched.length + ')', primary: true, act: runTagReleaseApply }];
+    }
+    const cfg = { title: 'Fill tags from a MusicBrainz release', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
+    d.cfg = cfg; te.releaseCfg = cfg; state.dialog = cfg; openDialog(cfg);
+  }
+  async function runTagReleaseSearch() {
+    const te = state.tagEditor, d = te && te.release, A = window.FileCraftAlbums;
+    if (!te || !d || d.busy || !A) return;
+    const q = String(d.q || '').trim();
+    if (!q) { d.error = 'Type an artist and album name, then select Search.'; renderTagRelease(); return; }
+    d.busy = true; d.error = ''; d.res = null; d.picked = '';
+    renderTagRelease();
+    try {
+      const res = await A.lookup({ text: q }, { source: 'musicbrainz', limit: 8 });
+      if (state.tagEditor !== te || te.release !== d) return;
+      const cands = (res.candidates || []).filter((c) => c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')));
+      d.res = { source: 'MusicBrainz', candidates: cands, note: cands.length ? (res.note || '') : (res.note || 'MusicBrainz has no release for this search.') };
+    } catch (e) { d.error = (e && e.message) || String(e); }
+    d.busy = false;
+    renderTagRelease();
+  }
+  function releaseFills(rel, t) {
+    const A = window.FileCraftAlbums;
+    return {
+      title: t.title, artist: t.artist, albumArtist: rel.artist, album: rel.title,
+      track: t.number ? String(t.number) : '', disc: String(t.disc || 1), year: rel.year, label: rel.label, catno: rel.catno, genre: rel.genres,
+      musicbrainzTrackId: t.trackId, musicbrainzReleaseId: rel.id, musicbrainzReleaseTrackId: t.releaseTrackId, musicbrainzReleaseGroupId: rel.releaseGroupId,
+      musicbrainzArtistId: t.artistId, musicbrainzAlbumArtistId: rel.artistId,
+      titleSort: A.sortName(t.title), artistSort: t.artistSort || A.sortName(t.artist), albumArtistSort: rel.artistSort || A.sortName(rel.artist), albumSort: A.sortName(rel.title),
+    };
+  }
+  async function runTagReleasePick(id) {
+    const te = state.tagEditor, d = te && te.release, A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite;
+    if (!te || !d || d.busy || !A || !Tw) return;
+    d.busy = true; d.error = ''; d.picked = id; d.step = 'busy';
+    renderTagRelease();
+    const rel = await A.mbRelease(id, {});
+    if (state.tagEditor !== te || te.release !== d) return;
+    d.busy = false;
+    if (!rel || !rel.ok) { d.step = 'query'; d.error = (rel && rel.error) || 'MusicBrainz gave no release.'; renderTagRelease(); return; }
+    const files = te.files.map((it) => { const m = teMerged(it); return { track: m.track || '', disc: m.disc || '' }; });
+    const matched = A.matchReleaseFiles(rel, files);
+    d.rel = rel;
+    d.rows = te.files.map((it, i) => {
+      const t = matched[i] || null;
+      const fills = t ? releaseFills(rel, t) : {};
+      const changes = [];
+      for (const f of Object.keys(fills)) {
+        const nv = Tw.clean(fills[f]);
+        if (!nv) continue;
+        if (teVal(it, f) !== nv) changes.push({ field: f, value: nv, label: Tw.FIELD_LABELS[f] || f });
+      }
+      return { name: it.name, track: t, fills: fills, changes: changes };
+    });
+    d.step = 'confirm';
+    renderTagRelease();
+  }
+  function runTagReleaseApply() {
+    const te = state.tagEditor, d = te && te.release;
+    if (!te || !d || !d.rows || !d.rel) return;
+    let rows = 0, cells = 0;
+    d.rows.forEach((x, i) => {
+      const it = te.files[i];
+      if (!it || !x.track) return;
+      x.changes.forEach((c) => { it.edits[c.field] = c.value; cells++; });
+      rows++;
+    });
+    te.release = null; te.releaseCfg = null;
+    te.message = rows ? 'Filled ' + cells + ' cell' + (cells === 1 ? '' : 's') + ' in ' + rows + ' row' + (rows === 1 ? '' : 's') + ' from MusicBrainz release "' + d.rel.artist + ' — ' + d.rel.title + '". Check the cells, then select Save tags.' : 'No track matched, so no cells changed.';
+    showTagEditor();
+  }
+  function tagReleaseClose() {
+    const te = state.tagEditor;
+    if (!te) { closeDialog(); return; }
+    te.release = null; te.releaseCfg = null;
+    showTagEditor();
   }
   /* ---------- undo the last tag save or move (works after a reload while the browser keeps the folder access) ---------- */
   function undoOldTagsText(t) {
@@ -6602,6 +6993,19 @@
     if (a === 'te-cover-close') { tagCoverClose(); return; }
     if (a === 'te-dups') { openTagDups(); return; }
     if (a === 'te-check') { openTagCheck(); return; }
+    if (a === 'te-release') { openTagRelease(); return; }
+    if (a === 'te-release-search') { runTagReleaseSearch(); return; }
+    if (a === 'te-release-pick') { runTagReleasePick(btn.dataset.id || ''); return; }
+    if (a === 'te-release-apply') { runTagReleaseApply(); return; }
+    if (a === 'te-release-close') { tagReleaseClose(); return; }
+    if (a === 'te-scan') { openTagScan(); return; }
+    if (a === 'te-scan-start') { runTagScan(); return; }
+    if (a === 'te-scan-stop') { if (state.tagEditor && state.tagEditor.scan) state.tagEditor.scan.stop = true; return; }
+    if (a === 'te-scan-close') { tagScanClose(); return; }
+    if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || ''); return; }
+    if (a === 'album-cover-next') { albumCoverNext(); return; }
+    if (a === 'album-cover-write') { runAlbumCoverWrite(); return; }
+    if (a === 'album-cover-back') { albumCoverBack(); return; }
     if (a === 'album-english') {
       const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
       const target = state.entries.find((x) => x.id === eid) || entry;
@@ -6935,6 +7339,8 @@
       else if (t && t.id === 'fc-te-cs' && state.tagEditor) tagEditorTools(state.tagEditor).cs = !!t.checked;
       else if (t && t.id === 'fc-te-saved' && state.tagEditor) tagEditorTools(state.tagEditor).saved = t.value;
       else if (t && t.id === 'fc-te-preset' && state.tagEditor) { tagEditorTools(state.tagEditor).nameMask = t.value; const mi = $('fc-te-namemask'); if (mi) mi.value = t.value; }
+      else if (t && t.id === 'fc-caa-size' && state.albumCover) { state.albumCover.size = Number(t.value) || 500; renderAlbumCoverPicker(); }
+      else if (t && t.dataset && t.dataset.caaImage !== undefined && state.albumCover) { state.albumCover.sel = Number(t.dataset.caaImage) || 0; if (state.albumCover.step === 'pick') renderAlbumCoverPicker(); }
       else if (t && t.id === 'fc-te-cover-file' && state.tagEditor) tagCoverFile(t.files && t.files[0]);
       else if (t && t.dataset && t.dataset.dupGroup !== undefined && state.tagEditor && state.tagEditor.dups && state.tagEditor.dups.keep) { state.tagEditor.dups.keep[Number(t.dataset.dupGroup)] = Number(t.dataset.dupIndex); }
     });
@@ -6987,6 +7393,7 @@
       const t = e.target;
       if (!t) return;
       if (t.id === 'fc-hist-q') histState().q = t.value;
+      if (t.id === 'fc-te-release-q' && state.tagEditor && state.tagEditor.release) { state.tagEditor.release.q = t.value; return; }
       const te = state.tagEditor;
       if (!te) return;
       if (t.dataset && t.dataset.teF && t.dataset.teI !== undefined) {

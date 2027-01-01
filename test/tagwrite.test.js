@@ -101,7 +101,7 @@ test('editTags keeps ID3v2.4 and reads back values written to it', () => {
 test('editTags rewrites FLAC Vorbis comments, keeps other blocks and the audio', () => {
   const streaminfo = { type: 0, data: Buffer.alloc(34, 1) };
   const picture = { type: 6, data: Buffer.from('PICTURE-DATA') };
-  const old = flacFile([streaminfo, vorbisBlock('puddletag test', ['TITLE=Old', 'ARTIST=Old Artist', 'MUSICBRAINZ_TRACKID=abc', 'REPLAYGAIN_TRACK_GAIN=-6.0 dB']), picture], Buffer.from('AUDIO-FRAMES'));
+  const old = flacFile([streaminfo, vorbisBlock('puddletag test', ['TITLE=Old', 'ARTIST=Old Artist', 'CUSTOMTAG=abc', 'REPLAYGAIN_TRACK_GAIN=-6.0 dB']), picture], Buffer.from('AUDIO-FRAMES'));
   const res = Tw.editTags(old, { title: 'New Title', artist: 'New Artist', albumArtist: 'VA', album: '四角運命', track: '3', disc: '1', year: '2020', genre: 'Pop', comment: 'Hi', composer: 'C', bpm: '96' });
   assert.equal(res.ok, true);
   assert.equal(res.format, 'FLAC (Vorbis comments)');
@@ -109,7 +109,7 @@ test('editTags rewrites FLAC Vorbis comments, keeps other blocks and the audio',
   assert.equal(out.subarray(0, 4).toString('latin1'), 'fLaC');
   assert.deepEqual(Albums.parseTags(out), { title: 'New Title', artist: 'New Artist', albumArtist: 'VA', album: '四角運命', year: '2020', track: '3', disc: '1', genre: 'Pop', comment: 'Hi', composer: 'C', bpm: '96' });
   /* Unmanaged comments, the vendor, the picture and the audio stay. */
-  assert.ok(out.includes(Buffer.from('MUSICBRAINZ_TRACKID=abc')));
+  assert.ok(out.includes(Buffer.from('CUSTOMTAG=abc')));
   assert.ok(out.includes(Buffer.from('REPLAYGAIN_TRACK_GAIN=-6.0 dB')));
   assert.ok(out.includes(Buffer.from('puddletag test')));
   assert.ok(out.includes(Buffer.from('PICTURE-DATA')));
@@ -193,14 +193,15 @@ test('editTags creates the ilst tree in an MP4 that has no tags, and fixes stco 
 });
 
 /* ---------- unsupported formats ---------- */
-test('editTags says No for an Ogg file it cannot read, WAV and other files', () => {
+test('editTags says No for an Ogg file it cannot read and unknown files', () => {
   const ogg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(30)]);
   const o = Tw.editTags(ogg, { title: 'X' });
   assert.equal(o.ok, false);
   assert.match(o.error, /Ogg/);
-  const w = Tw.editTags(Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVEfmt '), { title: 'X' });
-  assert.equal(w.ok, false);
-  assert.match(w.error, /MP3, FLAC, M4A\/MP4 and Ogg/);
+  const w = Buffer.from('MZ\u0090\u0000\u0003\u0000\u0000\u0000', 'latin1');
+  const u = Tw.editTags(w, { title: 'X' });
+  assert.equal(u.ok, false);
+  assert.match(u.error, /MP3, FLAC, M4A\/MP4, Ogg Vorbis\/Opus, WAV, AIFF and WMA/);
   assert.equal(Tw.setCover(w, null).ok, false);
 });
 
@@ -362,7 +363,7 @@ function vorbisOgg() {
   const audio = Buffer.concat([Buffer.from([0x00]), Buffer.from('AUDIO-DATA-1', 'latin1')]);
   return Buffer.concat([
     tOggPage(0x11223344, 0, 0x02, 0, 0, [ident]),
-    tOggPage(0x11223344, 1, 0x00, 0, 0, [vorbisCommentPacket('test vendor', ['TITLE=Old', 'MUSICBRAINZ_TRACKID=abc']), setup]),
+    tOggPage(0x11223344, 1, 0x00, 0, 0, [vorbisCommentPacket('test vendor', ['TITLE=Old', 'CUSTOMTAG=abc']), setup]),
     tOggPage(0x11223344, 2, 0x04, 0x00abcdef, 0x00123456, [audio]),
   ]);
 }
@@ -394,7 +395,7 @@ test('editTags writes Vorbis comments in an Ogg Vorbis file and keeps the audio 
   const text = pk[1].toString('utf8');
   assert.ok(text.includes('test vendor'), 'vendor kept');
   assert.ok(text.includes('TITLE=New Title') && text.includes('ARTIST=Artist Name') && text.includes('ALBUM=四角運命') && text.includes('TRACKNUMBER=3'));
-  assert.ok(text.includes('MUSICBRAINZ_TRACKID=abc'), 'unmanaged comment kept');
+  assert.ok(text.includes('CUSTOMTAG=abc'), 'unmanaged comment kept');
   assert.equal(text.includes('TITLE=Old'), false);
   assert.ok(Buffer.from(pk[2]).equals(Buffer.concat([Buffer.from([5]), Buffer.from('vorbis', 'latin1'), Buffer.alloc(340, 9)])), 'setup header kept');
   assert.ok(Buffer.from(pk[3]).equals(Buffer.concat([Buffer.from([0x00]), Buffer.from('AUDIO-DATA-1', 'latin1')])), 'audio packet kept');
@@ -553,9 +554,10 @@ test('setCover works on Ogg Vorbis with METADATA_BLOCK_PICTURE and readCover rea
   assert.equal(Albums.parseTags(c.bytes).title, 'Kept');
 });
 
-test('setCover says No for unknown files and readCover says No for WAV', () => {
-  assert.equal(Tw.setCover(Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVEfmt '), COVER_JPG).ok, false);
-  assert.equal(Tw.readCover(Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVEfmt ')).ok, false);
+test('setCover and readCover say No for unknown files', () => {
+  const unk = Buffer.from('MZ\u0090\u0000\u0003\u0000\u0000\u0000', 'latin1');
+  assert.equal(Tw.setCover(unk, COVER_JPG).ok, false);
+  assert.equal(Tw.readCover(unk).ok, false);
 });
 
 /* ---------- masks with folders, audio bytes for duplicate checks ---------- */
@@ -591,4 +593,293 @@ test('namesFromMask drops empty brackets from an empty token such as a missing y
   assert.equal(Tw.namesFromMask('%disc%-$num(%track%,2) %title%', { disc: '', track: '4', title: 'G' }, '.flac'), '04 G.flac');
   assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%', { albumArtist: 'A', album: 'B' }, ''), 'A/B');
   assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%', { albumArtist: 'A', album: 'B', year: '2020' }, ''), 'A/(2020) - B');
+});
+
+/* ---------- Build 85: MusicBrainz IDs, sort names, new formats and mask functions ---------- */
+const MB_TAGS = {
+  title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', albumArtist: 'Sangatsu no Phantasia', album: 'Albums', track: '3', disc: '1', year: '2020',
+  genre: 'Pop', label: 'SACRA MUSIC', catno: 'VVXV-00001', comment: 'Hi', composer: 'C', bpm: '96', copyright: '2020 Label',
+  musicbrainzTrackId: '11111111-1111-1111-1111-111111111111', musicbrainzReleaseId: '22222222-2222-2222-2222-222222222222',
+  musicbrainzReleaseTrackId: '33333333-3333-3333-3333-333333333333', musicbrainzReleaseGroupId: '44444444-4444-4444-4444-444444444444',
+  musicbrainzArtistId: '55555555-5555-5555-5555-555555555555', musicbrainzAlbumArtistId: '66666666-6666-6666-6666-666666666666',
+  titleSort: 'Koi wa Kirai', artistSort: 'Sangatsu no Phantasia', albumArtistSort: 'Sangatsu no Phantasia', albumSort: 'Albums',
+};
+function u32le(n) { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; }
+function u32be(n) { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0, 0); return b; }
+function freeAtom(name, value, mean) {
+  return atom('----', Buffer.concat([
+    atom('mean', Buffer.concat([Buffer.alloc(4), Buffer.from(mean || 'com.apple.iTunes', 'latin1')])),
+    atom('name', Buffer.concat([Buffer.alloc(4), Buffer.from(name, 'latin1')])),
+    dataAtom(1, Buffer.from(value, 'utf8')),
+  ]));
+}
+function wavFile() {
+  const fmt = Buffer.concat([Buffer.from('fmt '), u32le(16), Buffer.from([1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 2, 0, 16, 0])]);
+  const data = Buffer.concat([Buffer.from('data'), u32le(5), Buffer.from('HELLO'), Buffer.from([0])]);
+  const body = Buffer.concat([Buffer.from('WAVE'), fmt, data]);
+  return Buffer.concat([Buffer.from('RIFF'), u32le(body.length), body]);
+}
+function aiffFile() {
+  const comm = Buffer.concat([Buffer.from('COMM'), u32be(18), Buffer.alloc(18, 0)]);
+  const ssnd = Buffer.concat([Buffer.from('SSND'), u32be(4), Buffer.from('AUDI')]);
+  const body = Buffer.concat([Buffer.from('AIFF'), comm, ssnd]);
+  return Buffer.concat([Buffer.from('FORM'), u32be(body.length), body]);
+}
+const ASF_G = {
+  header: [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c],
+  fileprop: [0xa1, 0xdc, 0xab, 0x8c, 0x47, 0xa9, 0xcf, 0x11, 0x8e, 0xe4, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65],
+  stream: [0x91, 0x07, 0xdc, 0xb7, 0xb7, 0xa9, 0xcf, 0x11, 0x8e, 0xe6, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65],
+  content: [0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c],
+  ext: [0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50],
+  data: [0x36, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c],
+};
+function asfObjT(guid, payload) {
+  const h = Buffer.alloc(24); Buffer.from(guid).copy(h, 0); h.writeUInt32LE(24 + payload.length, 16); return Buffer.concat([h, payload]);
+}
+function asfW(s) { return Buffer.concat([Buffer.from(s, 'utf16le'), Buffer.from([0, 0])]); }
+function asfDescT(name, type, value) {
+  const nm = asfW(name);
+  let v;
+  if (type === 0) v = asfW(value);
+  else if (type === 3) v = u32le(value);
+  else { const b = Buffer.alloc(2); b.writeUInt16LE(value, 0); v = b; }
+  const h = Buffer.alloc(2); h.writeUInt16LE(nm.length, 0);
+  const t = Buffer.alloc(4); t.writeUInt16LE(type, 0); t.writeUInt16LE(v.length, 2);
+  return Buffer.concat([h, nm, t, v]);
+}
+function asfFile() {
+  const fp = asfObjT(ASF_G.fileprop, Buffer.alloc(80, 0));
+  const stream = asfObjT(ASF_G.stream, Buffer.from('STREAM-PROP', 'latin1'));
+  const len = (s) => { const b = Buffer.alloc(2); b.writeUInt16LE(s ? 2 * s.length + 2 : 0, 0); return b; };
+  const content = asfObjT(ASF_G.content, Buffer.concat([len('Old Title'), len('Old Artist'), len(''), len(''), len(''), asfW('Old Title'), asfW('Old Artist')]));
+  const descs = [asfDescT('WM/AlbumTitle', 0, 'Old Album'), asfDescT('Custom/Thing', 0, 'Keep me')];
+  const count = Buffer.alloc(2); count.writeUInt16LE(descs.length, 0);
+  const ext = asfObjT(ASF_G.ext, Buffer.concat([count].concat(descs)));
+  const dataObj = asfObjT(ASF_G.data, Buffer.from('ASF-DATA', 'latin1'));
+  const kids = [fp, stream, content, ext];
+  const hdrSize = 30 + kids.reduce((n, k) => n + k.length, 0);
+  const total = hdrSize + dataObj.length;
+  fp.writeUInt32LE(total, 40);
+  const hdr = Buffer.alloc(30); Buffer.from(ASF_G.header).copy(hdr, 0); hdr.writeUInt32LE(hdrSize, 16); hdr.writeUInt32LE(kids.length, 24); hdr[28] = 1; hdr[29] = 2;
+  return Buffer.concat([hdr].concat(kids, [dataObj]));
+}
+function countBytes(buf, needle) { let n = 0, p = 0; while ((p = buf.indexOf(needle, p)) >= 0) { n++; p += 1; } return n; }
+
+test('editTags writes MusicBrainz IDs (TXXX) and sort frames into MP3 and keeps other TXXX frames', () => {
+  const custom = Buffer.concat([Buffer.from([0]), Buffer.from('CUSTOM'), Buffer.from([0]), Buffer.from('keep me')]);
+  const oldMb = Buffer.concat([Buffer.from([0]), Buffer.from('MusicBrainz Track Id'), Buffer.from([0]), Buffer.from('old-id')]);
+  const old = Buffer.concat([id3v2Tag(3, [['TIT2', Buffer.concat([Buffer.from([3]), Buffer.from('Old')])], ['TSOT', Buffer.concat([Buffer.from([3]), Buffer.from('Old Sort')])], ['TXXX', custom], ['TXXX', oldMb]]), Buffer.from([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4])]);
+  const res = Tw.editTags(old, MB_TAGS);
+  assert.equal(res.ok, true);
+  const out = Buffer.from(res.bytes);
+  assert.deepEqual(Albums.parseTags(out), {
+    title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', albumArtist: 'Sangatsu no Phantasia', album: 'Albums', year: '2020', track: '3', disc: '1', genre: 'Pop',
+    label: 'SACRA MUSIC', copyright: 'Label', comment: 'Hi', composer: 'C', bpm: '96',
+    musicbrainzTrackId: MB_TAGS.musicbrainzTrackId, musicbrainzReleaseId: MB_TAGS.musicbrainzReleaseId, musicbrainzReleaseTrackId: MB_TAGS.musicbrainzReleaseTrackId,
+    musicbrainzReleaseGroupId: MB_TAGS.musicbrainzReleaseGroupId, musicbrainzArtistId: MB_TAGS.musicbrainzArtistId, musicbrainzAlbumArtistId: MB_TAGS.musicbrainzAlbumArtistId,
+    titleSort: 'Koi wa Kirai', artistSort: 'Sangatsu no Phantasia', albumArtistSort: 'Sangatsu no Phantasia', albumSort: 'Albums',
+  });
+  assert.equal(countBytes(out, Buffer.from('MusicBrainz Track Id')), 1, 'old MusicBrainz TXXX frame is replaced, not doubled');
+  assert.ok(out.includes(Buffer.from('CUSTOM')), 'other TXXX frame kept');
+  assert.equal(out.includes(Buffer.from('old-id')), false);
+  /* A write without the MB IDs removes the managed TXXX and sort frames. */
+  const plain = Tw.editTags(out, { title: 'Only Title' });
+  assert.equal(Albums.parseTags(plain.bytes).musicbrainzTrackId, undefined);
+  assert.equal(Albums.parseTags(plain.bytes).titleSort, undefined);
+  assert.ok(Buffer.from(plain.bytes).includes(Buffer.from('CUSTOM')));
+});
+
+test('editTags writes MusicBrainz IDs and sort names into FLAC and Ogg Vorbis comments', () => {
+  const flac = flacFile([{ type: 0, data: Buffer.alloc(34, 1) }]);
+  const res = Tw.editTags(flac, MB_TAGS);
+  assert.equal(res.ok, true);
+  const out = Buffer.from(res.bytes);
+  const t = Albums.parseTags(out);
+  assert.equal(t.musicbrainzTrackId, MB_TAGS.musicbrainzTrackId);
+  assert.equal(t.musicbrainzReleaseGroupId, MB_TAGS.musicbrainzReleaseGroupId);
+  assert.equal(t.musicbrainzAlbumArtistId, MB_TAGS.musicbrainzAlbumArtistId);
+  assert.equal(t.artistSort, 'Sangatsu no Phantasia');
+  assert.equal(t.albumSort, 'Albums');
+  assert.ok(out.includes(Buffer.from('MUSICBRAINZ_TRACKID=' + MB_TAGS.musicbrainzTrackId)));
+  assert.ok(out.includes(Buffer.from('TITLESORT=')));
+  const o = Tw.editTags(vorbisOgg(), MB_TAGS);
+  assert.equal(o.ok, true);
+  const text = refPackets(refPages(Buffer.from(o.bytes)).pages)[1].toString('utf8');
+  assert.ok(text.includes('MUSICBRAINZ_TRACKID=' + MB_TAGS.musicbrainzTrackId));
+  assert.ok(text.includes('ALBUMARTISTSORT=Sangatsu no Phantasia'));
+  assert.equal(Albums.parseTags(o.bytes).musicbrainzReleaseTrackId, MB_TAGS.musicbrainzReleaseTrackId);
+});
+
+test('editTags writes label, catalog number, MusicBrainz IDs and sort atoms into MP4 as freeform and sort atoms', () => {
+  const unknown = freeAtom('CUSTOM', 'keep me');
+  const old = Buffer.concat([ftyp(), atom('moov', atom('udta', metaOf(ilstOf([textEntry('\u00A9nam', 'Old'), freeAtom('MusicBrainz Track Id', 'old-id'), freeAtom('LABEL', 'Old Label'), unknown]))))]);
+  const res = Tw.editTags(old, MB_TAGS);
+  assert.equal(res.ok, true);
+  const out = Buffer.from(res.bytes);
+  const t = Albums.parseTags(out);
+  assert.equal(t.title, 'Koi wa Kirai');
+  assert.equal(t.label, 'SACRA MUSIC');
+  assert.equal(t.catno, 'VVXV-00001');
+  assert.equal(t.musicbrainzTrackId, MB_TAGS.musicbrainzTrackId);
+  assert.equal(t.musicbrainzReleaseId, MB_TAGS.musicbrainzReleaseId);
+  assert.equal(t.musicbrainzAlbumArtistId, MB_TAGS.musicbrainzAlbumArtistId);
+  assert.equal(t.artistSort, 'Sangatsu no Phantasia');
+  assert.equal(t.albumSort, 'Albums');
+  assert.equal(countBytes(out, Buffer.from('MusicBrainz Track Id')), 1, 'old freeform MB atom replaced');
+  assert.equal(countBytes(out, Buffer.from('LABEL')), 1, 'old freeform LABEL replaced');
+  assert.ok(out.includes(Buffer.from('keep me')), 'unknown freeform atom kept');
+  assert.ok(out.includes(Buffer.from('sonm')) && out.includes(Buffer.from('soaa')));
+  const noLabel = Tw.editTags(out, { title: 'Koi wa Kirai' });
+  assert.equal(Albums.parseTags(noLabel.bytes).label, undefined);
+  assert.equal(Albums.parseTags(noLabel.bytes).musicbrainzTrackId, undefined);
+  assert.ok(Buffer.from(noLabel.bytes).includes(Buffer.from('keep me')));
+});
+
+test('editTags, readCover and setCover work for WAV with an id3 chunk', () => {
+  const wav = wavFile();
+  assert.equal(Tw.formatOf(wav), 'wav');
+  const res = Tw.editTags(wav, MB_TAGS);
+  assert.equal(res.ok, true);
+  assert.equal(res.format, 'WAV (ID3v2)');
+  const out = Buffer.from(res.bytes);
+  assert.equal(out.subarray(0, 4).toString('latin1'), 'RIFF');
+  assert.equal(out.readUInt32LE(4), out.length - 8, 'RIFF size covers the whole file');
+  assert.equal(out.subarray(8, 12).toString('latin1'), 'WAVE');
+  assert.ok(out.includes(Buffer.from('HELLO')), 'audio data kept');
+  assert.ok(out.includes(Buffer.from('id3 ')));
+  const t = Albums.parseTags(out);
+  assert.equal(t.title, 'Koi wa Kirai');
+  assert.equal(t.musicbrainzTrackId, MB_TAGS.musicbrainzTrackId);
+  assert.equal(t.titleSort, 'Koi wa Kirai');
+  /* Second write replaces the chunk and does not double it. */
+  const res2 = Tw.editTags(out, { title: 'New Title', artist: 'New Artist' });
+  const out2 = Buffer.from(res2.bytes);
+  assert.equal(countBytes(out2, Buffer.from('id3 ')), 1, 'one id3 chunk');
+  assert.equal(out2.readUInt32LE(4), out2.length - 8);
+  assert.equal(Albums.parseTags(out2).title, 'New Title');
+  assert.equal(Albums.parseTags(out2).musicbrainzTrackId, undefined);
+  /* Cover set, read and remove. */
+  const withCover = Tw.setCover(out2, COVER_PNG);
+  assert.equal(withCover.ok, true);
+  const rc = Tw.readCover(withCover.bytes);
+  assert.equal(rc.ok, true);
+  assert.equal(rc.format, 'WAV (ID3v2)');
+  assert.ok(Buffer.from(rc.cover.bytes).equals(PNG));
+  assert.equal(Albums.parseTags(withCover.bytes).title, 'New Title');
+  const noCover = Tw.setCover(withCover.bytes, null);
+  assert.equal(Tw.readCover(noCover.bytes).cover, null);
+  assert.equal(Albums.parseTags(noCover.bytes).title, 'New Title');
+  /* Cover on a WAV that has no tag yet. */
+  const fresh = Tw.setCover(wav, COVER_JPG);
+  assert.ok(Buffer.from(Tw.readCover(fresh.bytes).cover.bytes).equals(JPG));
+  assert.equal(Buffer.from(fresh.bytes).readUInt32LE(4), fresh.bytes.length - 8);
+});
+
+test('editTags, readCover and setCover work for AIFF with an ID3 chunk', () => {
+  const aiff = aiffFile();
+  assert.equal(Tw.formatOf(aiff), 'aiff');
+  const res = Tw.editTags(aiff, { title: 'Aiff Title', artist: 'Aiff Artist', musicbrainzTrackId: MB_TAGS.musicbrainzTrackId, albumSort: 'Albums' });
+  assert.equal(res.ok, true);
+  assert.equal(res.format, 'AIFF (ID3v2)');
+  const out = Buffer.from(res.bytes);
+  assert.equal(out.subarray(0, 4).toString('latin1'), 'FORM');
+  assert.equal(out.readUInt32BE(4), out.length - 8, 'FORM size covers the whole file');
+  assert.equal(out.subarray(8, 12).toString('latin1'), 'AIFF');
+  assert.ok(out.includes(Buffer.from('AUDI')) && out.includes(Buffer.from('COMM')), 'audio and COMM chunks kept');
+  assert.ok(out.includes(Buffer.from('ID3 ')));
+  const t = Albums.parseTags(out);
+  assert.equal(t.title, 'Aiff Title');
+  assert.equal(t.musicbrainzTrackId, MB_TAGS.musicbrainzTrackId);
+  const withCover = Tw.setCover(out, COVER_JPG);
+  assert.ok(Buffer.from(Tw.readCover(withCover.bytes).cover.bytes).equals(JPG));
+  assert.equal(Albums.parseTags(withCover.bytes).title, 'Aiff Title');
+  const noCover = Tw.setCover(withCover.bytes, null);
+  assert.equal(Tw.readCover(noCover.bytes).cover, null);
+  assert.equal(Buffer.from(noCover.bytes).readUInt32BE(4), noCover.bytes.length - 8);
+  const res2 = Tw.editTags(out, { title: 'Other' });
+  assert.equal(countBytes(Buffer.from(res2.bytes), Buffer.from('ID3 ')), 1);
+});
+
+test('editTags, readCover and setCover work for WMA (ASF) and keep unknown objects and descriptors', () => {
+  const asf = asfFile();
+  assert.equal(Tw.formatOf(asf), 'asf');
+  assert.equal(Albums.parseTags(asf).title, 'Old Title');
+  assert.equal(Albums.parseTags(asf).artist, 'Old Artist');
+  assert.equal(Albums.parseTags(asf).album, 'Old Album');
+  const res = Tw.editTags(asf, MB_TAGS);
+  assert.equal(res.ok, true);
+  assert.equal(res.format, 'WMA (ASF tags)');
+  const out = Buffer.from(res.bytes);
+  assert.ok(out.includes(Buffer.from('STREAM-PROP')), 'stream properties object kept');
+  assert.ok(out.includes(Buffer.from('ASF-DATA')), 'data object kept');
+  assert.ok(out.includes(Buffer.from('Keep me', 'utf16le')), 'unknown descriptor kept');
+  const t = Albums.parseTags(out);
+  assert.equal(t.title, 'Koi wa Kirai');
+  assert.equal(t.artist, 'Sangatsu no Phantasia');
+  assert.equal(t.albumArtist, 'Sangatsu no Phantasia');
+  assert.equal(t.album, 'Albums');
+  assert.equal(t.year, '2020');
+  assert.equal(t.track, '3');
+  assert.equal(t.disc, '1');
+  assert.equal(t.genre, 'Pop');
+  assert.equal(t.label, 'SACRA MUSIC');
+  assert.equal(t.catno, 'VVXV-00001');
+  assert.equal(t.comment, 'Hi');
+  assert.equal(t.composer, 'C');
+  assert.equal(t.bpm, '96');
+  assert.equal(t.copyright, 'Label');
+  assert.equal(t.musicbrainzTrackId, MB_TAGS.musicbrainzTrackId);
+  assert.equal(t.musicbrainzReleaseId, MB_TAGS.musicbrainzReleaseId);
+  assert.equal(t.musicbrainzReleaseTrackId, MB_TAGS.musicbrainzReleaseTrackId);
+  assert.equal(t.musicbrainzReleaseGroupId, MB_TAGS.musicbrainzReleaseGroupId);
+  assert.equal(t.musicbrainzArtistId, MB_TAGS.musicbrainzArtistId);
+  assert.equal(t.musicbrainzAlbumArtistId, MB_TAGS.musicbrainzAlbumArtistId);
+  assert.equal(t.artistSort, 'Sangatsu no Phantasia');
+  assert.equal(t.albumArtistSort, 'Sangatsu no Phantasia');
+  assert.equal(t.titleSort, 'Koi wa Kirai');
+  assert.equal(t.albumSort, 'Albums');
+  /* File Properties file size and header size match the new file. */
+  assert.equal(out.readUInt32LE(30 + 40), out.length, 'file size in File Properties = file length');
+  const hdrSize = out.readUInt32LE(16);
+  assert.equal(out.length - hdrSize, Buffer.from('ASF-DATA').length + 24, 'data object sits after the header');
+  /* A second write replaces the values without doubling descriptors. */
+  const res2 = Tw.editTags(out, { title: 'Only', artist: 'One' });
+  const out2 = Buffer.from(res2.bytes);
+  assert.equal(Albums.parseTags(out2).title, 'Only');
+  assert.equal(Albums.parseTags(out2).album, undefined);
+  assert.equal(Albums.parseTags(out2).musicbrainzTrackId, undefined);
+  assert.equal(countBytes(out2, Buffer.from('WM/AlbumTitle', 'utf16le')), 0);
+  assert.ok(out2.includes(Buffer.from('Keep me', 'utf16le')));
+  assert.equal(out2.readUInt32LE(30 + 40), out2.length);
+  /* Cover set, read and remove. */
+  const withCover = Tw.setCover(out2, COVER_PNG);
+  assert.equal(withCover.ok, true);
+  const rc = Tw.readCover(withCover.bytes);
+  assert.equal(rc.ok, true);
+  assert.equal(rc.format, 'WMA (ASF tags)');
+  assert.ok(Buffer.from(rc.cover.bytes).equals(PNG));
+  assert.equal(Albums.parseTags(withCover.bytes).title, 'Only');
+  const noCover = Tw.setCover(withCover.bytes, null);
+  assert.equal(Tw.readCover(noCover.bytes).cover, null);
+  assert.equal(Albums.parseTags(noCover.bytes).title, 'Only');
+  assert.equal(countBytes(Buffer.from(noCover.bytes), Buffer.from('WM/Picture', 'utf16le')), 0);
+  assert.equal(Tw.setCover(asf, null).ok, true);
+  assert.equal(Tw.readCover(asf).cover, null);
+});
+
+test('namesFromMask runs $if2, $if, $ifnot, $ifgt and $ifeq functions with nested tokens', () => {
+  const t = { artist: 'Sangatsu no Phantasia', albumArtist: 'Sangatsu no Phantasia', album: 'Albums', year: '2020', genre: 'Pop', disc: '2', track: '3', title: 'Koi wa Kirai', format: 'flac' };
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%', t, '.flac'), 'Sangatsu no Phantasia/(2020) - Albums/Disc 2/03 - Koi wa Kirai.flac');
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%', Object.assign({}, t, { disc: '1' }), '.flac'), 'Sangatsu no Phantasia/(2020) - Albums/03 - Koi wa Kirai.flac');
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%', Object.assign({}, t, { disc: '' }), '.flac'), 'Sangatsu no Phantasia/(2020) - Albums/03 - Koi wa Kirai.flac');
+  assert.equal(Tw.namesFromMask('$if2(%year%,%date%,Unknown Year)/%title%', t, '.mp3'), '2020/Koi wa Kirai.mp3');
+  assert.equal(Tw.namesFromMask('$if2(%year%,%date%,Unknown Year)/%title%', { title: 'T' }, '.mp3'), 'Unknown Year/T.mp3');
+  assert.equal(Tw.namesFromMask('$if2(%missing%,,$if(%genre%,%genre%/%album%,No Genre))/%title%', t, '.mp3'), 'Pop/Albums/Koi wa Kirai.mp3');
+  assert.equal(Tw.namesFromMask('$if(%genre%,%genre%/,_none_/)$ifnot(%album%,No Album,%album%)/%title%', t, '.mp3'), 'Pop/Albums/Koi wa Kirai.mp3');
+  assert.equal(Tw.namesFromMask('$if(%genre%,%genre%/,none/)$ifnot(%album%,No Album,%album%)/%title%', { title: 'T' }, '.mp3'), 'none/No Album/T.mp3');
+  assert.equal(Tw.namesFromMask('$ifeq(%genre%,Pop,pop-folder,other-folder)/%title%', t, '.mp3'), 'pop-folder/Koi wa Kirai.mp3');
+  assert.equal(Tw.namesFromMask('$ifeq(%genre%,Rock,pop-folder,other-folder)/%title%', t, '.mp3'), 'other-folder/Koi wa Kirai.mp3');
+  /* A literal $ that is not a function stays. */
+  assert.equal(Tw.namesFromMask('%title% $5', { title: 'Cost' }, '.mp3'), 'Cost $5.mp3');
+  assert.equal(Tw.namesFromMask('$ifgt(%disc%,1,Disc %disc%/,)', t, ''), 'Disc 2');
 });

@@ -9,7 +9,7 @@
   /* TV tie-in names: TVアニメ「…」エンディングテーマ「途切れないで」 → the song is 途切れないで. */
   const THEME_RE = /(?:エンディングテーマ|オープニングテーマ|挿入歌|主題歌|イメージソング|エンディング|オープニング)\s*[「『]([^」』]{1,80})[」』]\s*$/;
   const THEME_EN_RE = /(?:ending|opening|insert)\s+theme(?:\s+[^"“]{0,60})?\s*["“]([^"”]{1,80})["”]\s*$/i;
-  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright', 'comment', 'composer', 'bpm'];
+  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright', 'comment', 'composer', 'bpm', 'musicbrainzTrackId', 'musicbrainzReleaseId', 'musicbrainzReleaseTrackId', 'musicbrainzReleaseGroupId', 'musicbrainzArtistId', 'musicbrainzAlbumArtistId', 'titleSort', 'artistSort', 'albumArtistSort', 'albumSort'];
   const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
 
   function str(v) { return v == null ? '' : String(v); }
@@ -107,7 +107,8 @@
       if (ver === 4) p += syncSafe(b, p);
       else if (p + 4 <= end) p += 4 + (((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0);
     }
-    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre', TPUB: 'label', TCOP: 'copyright', TCOM: 'composer', TCM: 'composer', TBPM: 'bpm', TBP: 'bpm' };
+    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre', TPUB: 'label', TCOP: 'copyright', TCOM: 'composer', TCM: 'composer', TBPM: 'bpm', TBP: 'bpm', TSOT: 'titleSort', TSOP: 'artistSort', TSO2: 'albumArtistSort', TSOA: 'albumSort' };
+    const TXXX = { 'musicbrainz track id': 'musicbrainzTrackId', 'musicbrainz album id': 'musicbrainzReleaseId', 'musicbrainz release track id': 'musicbrainzReleaseTrackId', 'musicbrainz release group id': 'musicbrainzReleaseGroupId', 'musicbrainz artist id': 'musicbrainzArtistId', 'musicbrainz album artist id': 'musicbrainzAlbumArtistId' };
     const idLen = ver === 2 ? 3 : 4, hdrLen = ver === 2 ? 6 : 10;
     let guard = 0;
     while (p + hdrLen <= end && guard++ < 4000) {
@@ -122,6 +123,15 @@
       if (fsize <= 0 || dend <= dstart) { p = dstart; continue; }
       const key = MAP[id];
       if (id === 'COMM' || id === 'COM') put('comment', decodeComment(b, dstart, dend));
+      else if (id === 'TXXX') {
+        const enc = b[dstart], p0 = dstart + 1;
+        let q = p0;
+        if (enc === 0 || enc === 3) { while (q < dend && b[q] !== 0) q++; }
+        else { while (q + 1 < dend && !(b[q] === 0 && b[q + 1] === 0)) q += 2; }
+        const desc = decodeWithEnc(b, enc, p0, q).trim().toLowerCase();
+        const val = q + (enc === 0 || enc === 3 ? 1 : 2);
+        if (TXXX[desc] && val < dend) put(TXXX[desc], decodeWithEnc(b, enc, val, dend));
+      }
       else if (key) put(key, decodeTextBytes(b, dstart, dend));
       p = dend;
     }
@@ -153,6 +163,16 @@
     else if (key === 'COMMENT' || key === 'DESCRIPTION') put('comment', v);
     else if (key === 'COMPOSER' || key === 'LYRICIST') put('composer', v);
     else if (key === 'BPM' || key === 'TEMPO') put('bpm', v);
+    else if (key === 'MUSICBRAINZTRACKID') put('musicbrainzTrackId', v);
+    else if (key === 'MUSICBRAINZALBUMID' || key === 'MUSICBRAINZRELEASEID') put('musicbrainzReleaseId', v);
+    else if (key === 'MUSICBRAINZRELEASETRACKID') put('musicbrainzReleaseTrackId', v);
+    else if (key === 'MUSICBRAINZRELEASEGROUPID') put('musicbrainzReleaseGroupId', v);
+    else if (key === 'MUSICBRAINZARTISTID') put('musicbrainzArtistId', v);
+    else if (key === 'MUSICBRAINZALBUMARTISTID') put('musicbrainzAlbumArtistId', v);
+    else if (key === 'TITLESORT') put('titleSort', v);
+    else if (key === 'ARTISTSORT') put('artistSort', v);
+    else if (key === 'ALBUMARTISTSORT') put('albumArtistSort', v);
+    else if (key === 'ALBUMSORT') put('albumSort', v);
   }
   function vorbisComments(b, start, end, put) {
     let p = start;
@@ -200,7 +220,25 @@
       }
     }
   }
-  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc', '\u00A9cpy': 'copyright', '\u00A9wrt': 'composer', '\u00A9cmt': 'comment', 'tmpo': 'bpm' };
+  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc', '\u00A9cpy': 'copyright', '\u00A9wrt': 'composer', '\u00A9cmt': 'comment', 'tmpo': 'bpm', 'sonm': 'titleSort', 'soar': 'artistSort', 'soaa': 'albumArtistSort', 'soal': 'albumSort' };
+  const MP4_FREE = { 'LABEL': 'label', 'CATALOGNUMBER': 'catno', 'MUSICBRAINZ TRACK ID': 'musicbrainzTrackId', 'MUSICBRAINZ ALBUM ID': 'musicbrainzReleaseId', 'MUSICBRAINZ RELEASE TRACK ID': 'musicbrainzReleaseTrackId', 'MUSICBRAINZ RELEASE GROUP ID': 'musicbrainzReleaseGroupId', 'MUSICBRAINZ ARTIST ID': 'musicbrainzArtistId', 'MUSICBRAINZ ALBUM ARTIST ID': 'musicbrainzAlbumArtistId' };
+  /* Freeform "----" atom: mean com.apple.iTunes, name LABEL / CATALOGNUMBER / MusicBrainz ... ID. */
+  function mp4FreeTag(b, start, end, put) {
+    let p = start, mean = '', name = '', value = '', guard = 0;
+    while (p + 8 <= end && guard++ < 12) {
+      const sz = ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+      if (sz < 8) break;
+      const typ = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+      const cs = p + 8, ce = Math.min(end, p + sz);
+      if (typ === 'mean' && cs + 4 <= ce) mean = latin1(b, cs + 4, ce);
+      else if (typ === 'name' && cs + 4 <= ce) name = latin1(b, cs + 4, ce);
+      else if (typ === 'data' && cs + 8 <= ce) value = utf8Decode(b, cs + 8, ce);
+      p += sz;
+    }
+    if (!/com\.apple\.iTunes/i.test(mean)) return;
+    const key = MP4_FREE[name.toUpperCase()];
+    if (key) put(key, value);
+  }
   function mp4Ilst(b, start, end, put) {
     let p = start, guard = 0;
     while (p + 8 <= end && guard++ < 300) {
@@ -209,6 +247,7 @@
       const typ = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
       const key = MP4_KEYS[typ];
       const ce = Math.min(end, p + size);
+      if (typ === '----') { mp4FreeTag(b, p + 8, ce, put); p += size; continue; }
       if (key) {
         let q = p + 8, g2 = 0;
         while (q + 16 <= ce && g2++ < 20) {
@@ -254,11 +293,15 @@
     if (b.length < 12) return;
     const hdr = String.fromCharCode(b[0], b[1], b[2], b[3]);
     if (hdr !== 'RIFF' && hdr !== 'FORM') return;
+    const be = hdr === 'FORM';
     let p = 12, guard = 0;
     while (p + 8 <= b.length && guard++ < 300) {
       const id = String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
-      const sz = ((b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) >>> 0);
+      const sz = be ? (((b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7]) >>> 0) : (((b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) >>> 0));
       const cs = p + 8, ce = Math.min(b.length, cs + sz);
+      if (/^ID3 $/i.test(id) && sz >= 10 && b[cs] === 0x49 && b[cs + 1] === 0x44 && b[cs + 2] === 0x33) {
+        id3v2(b.subarray(cs, ce), put);
+      }
       if (id === 'LIST' && cs + 4 <= ce) {
         const lt = String.fromCharCode(b[cs], b[cs + 1], b[cs + 2], b[cs + 3]);
         if (lt === 'INFO') {
@@ -285,6 +328,60 @@
       p = cs + sz + (sz & 1);
     }
   }
+  /* WMA (ASF): Content Description (title, author, copyright, description) and Extended Content Description. */
+  const ASF_G_HEADER = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
+  const ASF_G_CONTENT = [0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c];
+  const ASF_G_EXT = [0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50];
+  const ASF_KEYS = { 'WM/ALBUMTITLE': 'album', 'WM/ALBUMARTIST': 'albumArtist', 'WM/ALBUMARTISTSORTORDER': 'albumArtistSort', 'WM/ARTISTSORTORDER': 'artistSort', 'WM/TITLESORTORDER': 'titleSort', 'WM/ALBUMSORTORDER': 'albumSort', 'WM/YEAR': 'year', 'WM/GENRE': 'genre', 'WM/TRACKNUMBER': 'track', 'WM/PARTOFSET': 'disc', 'WM/COMPOSER': 'composer', 'WM/PUBLISHER': 'label', 'WM/CATALOGNO': 'catno', 'WM/BEATSPERMINUTE': 'bpm', 'MUSICBRAINZ/TRACK ID': 'musicbrainzTrackId', 'MUSICBRAINZ/ALBUM ID': 'musicbrainzReleaseId', 'MUSICBRAINZ/RELEASE TRACK ID': 'musicbrainzReleaseTrackId', 'MUSICBRAINZ/RELEASE GROUP ID': 'musicbrainzReleaseGroupId', 'MUSICBRAINZ/ARTIST ID': 'musicbrainzArtistId', 'MUSICBRAINZ/ALBUM ARTIST ID': 'musicbrainzAlbumArtistId' };
+  function asfWStr(b, s, e) { let out = ''; for (let i = s; i + 1 < e; i += 2) { const c = b[i] | (b[i + 1] << 8); if (!c) break; out += String.fromCharCode(c); } return out; }
+  function asfTags(b, put) {
+    if (b.length < 30) return;
+    for (let i = 0; i < 16; i++) if (b[i] !== ASF_G_HEADER[i]) return;
+    const rd64 = (o) => { let v = 0, m = 1; for (let i = 0; i < 8; i++) { v += b[o + i] * m; m *= 256; } return v; };
+    const size = rd64(16), count = (b[24] | (b[25] << 8) | (b[26] << 16) | (b[27] << 24)) >>> 0;
+    if (size < 30 || size > b.length) return;
+    let p = 30;
+    for (let k = 0; k < count && p + 24 <= size; k++) {
+      const osz = rd64(p + 16);
+      if (osz < 24 || p + osz > b.length) return;
+      const g = p, os = p + 24, oe = p + osz;
+      let kind = '';
+      let same = true;
+      for (let i = 0; i < 16; i++) if (b[g + i] !== ASF_G_CONTENT[i]) { same = false; break; }
+      if (same) kind = 'content';
+      else { same = true; for (let i = 0; i < 16; i++) if (b[g + i] !== ASF_G_EXT[i]) { same = false; break; } if (same) kind = 'ext'; }
+      if (kind === 'content' && os + 10 <= oe) {
+        const names = ['title', 'artist', 'copyright', 'comment', ''];
+        const lens = [];
+        for (let i = 0; i < 5; i++) lens.push(b[os + i * 2] | (b[os + i * 2 + 1] << 8));
+        let q = os + 10;
+        for (let i = 0; i < 5; i++) {
+          if (!lens[i]) continue;
+          if (q + lens[i] > oe) break;
+          if (names[i]) put(names[i], asfWStr(b, q, q + lens[i]));
+          q += lens[i];
+        }
+      } else if (kind === 'ext' && os + 2 <= oe) {
+        const n = b[os] | (b[os + 1] << 8);
+        let q = os + 2;
+        for (let i = 0; i < n && q + 2 <= oe; i++) {
+          const nl = b[q] | (b[q + 1] << 8); q += 2;
+          if (q + nl + 4 > oe) break;
+          const name = asfWStr(b, q, q + nl); q += nl;
+          const type = b[q] | (b[q + 1] << 8), vl = b[q + 2] | (b[q + 3] << 8); q += 4;
+          if (q + vl > oe) break;
+          let val = '';
+          if (type === 0) val = asfWStr(b, q, q + vl);
+          else if (type === 3 && vl >= 4) val = String(((b[q] | (b[q + 1] << 8) | (b[q + 2] << 16) | (b[q + 3] << 24)) >>> 0));
+          else if (type === 5 && vl >= 2) val = String(b[q] | (b[q + 1] << 8));
+          const key = ASF_KEYS[name.toUpperCase()];
+          if (key && val !== '') put(key, val);
+          q += vl;
+        }
+      }
+      p += osz;
+    }
+  }
   function parseTags(input) {
     const b = bytesOf(input);
     const out = {};
@@ -300,6 +397,7 @@
     try { oggTags(b, put); } catch (e) { /* not an Ogg tag */ }
     try { mp4Tags(b, put); } catch (e) { /* not an MP4 tag */ }
     try { riffTags(b, put); } catch (e) { /* not a RIFF tag */ }
+    try { asfTags(b, put); } catch (e) { /* not an ASF tag */ }
     if (!out.title && !out.artist && !out.album) { try { id3v1(b, put); } catch (e) { /* no ID3v1 tag */ } }
     return out;
   }
@@ -788,6 +886,161 @@
     return { source: '', query: '', candidates: [], note: msg };
   }
 
+  /* ---------- MusicBrainz release details, track matching and Cover Art Archive images ---------- */
+  const MB_API = 'https://musicbrainz.org/ws/2';
+  const MID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function creditName(ac) {
+    return (Array.isArray(ac) ? ac : []).map((x) => str(x && x.name) + str(x && x.joinphrase)).join('').replace(/\s+/g, ' ').trim();
+  }
+  function creditIds(ac) {
+    const out = [];
+    for (const x of Array.isArray(ac) ? ac : []) { const id = x && x.artist && x.artist.id; if (id && out.indexOf(id) < 0) out.push(id); }
+    return out.join(' / ');
+  }
+  function creditSorts(ac) {
+    const out = [];
+    for (const x of Array.isArray(ac) ? ac : []) { const sn = x && x.artist && x.artist['sort-name']; if (sn) out.push(collapse(sn)); }
+    return out.join(' / ');
+  }
+  /* Sort name: a leading English article goes to the end ("The Weeknd" → "Weeknd, The"). */
+  function sortName(s) {
+    const t = collapse(s);
+    const m = t.match(/^(The|A|An)\s+(.+)$/i);
+    return m ? m[2] + ', ' + m[1] : t;
+  }
+  /* Turn the JSON of /ws/2/release/<id>?inc=recordings+artist-credits+labels+genres+release-groups+media into one flat object. */
+  function normalizeRelease(d) {
+    const m = d || {};
+    const labels = [], catnos = [];
+    for (const li of m['label-info'] || []) {
+      const n = collapse(li && li.label && li.label.name);
+      if (n && labels.indexOf(n) < 0) labels.push(n);
+      const cn = collapse(li && li['catalog-number']);
+      if (cn && catnos.indexOf(cn) < 0) catnos.push(cn);
+    }
+    const genres = [];
+    for (const g of m.genres || []) { const n = collapse(g && g.name); if (n && genres.indexOf(n) < 0) genres.push(n); }
+    const rg = m['release-group'] || {};
+    for (const g of rg.genres || []) { const n = collapse(g && g.name); if (n && genres.indexOf(n) < 0) genres.push(n); }
+    const tracks = [];
+    for (const md of m.media || []) {
+      const disc = Number(md && md.position) || 1;
+      for (const t of (md && md.tracks) || []) {
+        if (!t) continue;
+        const rec = t.recording || {};
+        const ac = (Array.isArray(t['artist-credit']) && t['artist-credit'].length) ? t['artist-credit'] : ((Array.isArray(rec['artist-credit']) && rec['artist-credit'].length) ? rec['artist-credit'] : (m['artist-credit'] || []));
+        tracks.push({
+          disc: disc, number: Number(t.number) || Number(t.position) || 0, numberText: collapse(t.number),
+          title: collapse(t.title || rec.title), artist: creditName(ac), artistId: creditIds(ac), artistSort: creditSorts(ac),
+          trackId: str(rec.id), releaseTrackId: str(t.id), length: Number(t.length || rec.length) || 0,
+        });
+      }
+    }
+    const date = collapse(m.date || rg['first-release-date'] || '');
+    const year = (date.match(/(?:19|20)\d{2}/) || [''])[0];
+    const types = [rg['primary-type']].concat(rg['secondary-types'] || []).filter(Boolean).map((x) => collapse(x));
+    const tl = types.join(' ').toLowerCase();
+    let type = '';
+    if (/compilation/.test(tl)) type = 'Compilation';
+    else if (/\bep\b/.test(tl)) type = 'EP';
+    else if (/single/.test(tl)) type = 'Single';
+    else if (/album/.test(tl)) type = 'Album';
+    return {
+      ok: true, id: str(m.id), title: collapse(m.title), artist: creditName(m['artist-credit']), artistId: creditIds(m['artist-credit']), artistSort: creditSorts(m['artist-credit']),
+      date: date, year: year, country: str(m.country), label: labels.join('; '), catno: catnos.join(' / '), genres: genres.join('; '),
+      releaseGroupId: str(rg.id), type: type, tracks: tracks,
+    };
+  }
+  /* Full details of one MusicBrainz release (all tracks, label, catalog number, genres and sort names). */
+  async function mbRelease(id, opts) {
+    const o = opts || {};
+    const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) return { ok: false, error: 'This browser cannot look up releases.', tracks: [] };
+    const rid = str(id).trim();
+    if (!MID_RE.test(rid)) return { ok: false, error: 'This is not a MusicBrainz release id.', tracks: [] };
+    try {
+      const now = Date.now();
+      if (now < mbNextAt) await sleep(mbNextAt - now);
+      mbNextAt = Date.now() + 1100;
+      const url = MB_API + '/release/' + encodeURIComponent(rid) + '?inc=recordings+artist-credits+labels+genres+release-groups+media&fmt=json';
+      const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+      if (res.status === 404) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
+      if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
+      const data = await res.json();
+      if (!data || !data.id) throw new Error('MusicBrainz gave no release data.');
+      return normalizeRelease(data);
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || String(e), tracks: [] };
+    }
+  }
+  /* Match each file (with its track and disc tags) to a release track. Tag matches go first, then the other tracks in release order. */
+  function matchReleaseFiles(rel, files) {
+    const tracks = (rel && rel.tracks) || [];
+    const used = new Array(tracks.length).fill(false);
+    const out = new Array(files.length).fill(null);
+    const numOf = (v) => { const m = collapse(v).match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
+    files.forEach((f, i) => {
+      const tn = numOf(f && f.track);
+      if (!tn) return;
+      const dn = numOf(f && f.disc) || 1;
+      let k = tracks.findIndex((t, j) => !used[j] && t.number === tn && t.disc === dn);
+      if (k < 0) k = tracks.findIndex((t, j) => !used[j] && t.number === tn);
+      if (k >= 0) { used[k] = true; out[i] = tracks[k]; }
+    });
+    let next = 0;
+    files.forEach((f, i) => {
+      if (out[i]) return;
+      while (next < tracks.length && used[next]) next++;
+      if (next < tracks.length) { used[next] = true; out[i] = tracks[next]; }
+    });
+    return out;
+  }
+  /* All images of a release on the Cover Art Archive: front, back, booklet and others, with 250/500/1200 links. */
+  async function caaRelease(mbid, opts) {
+    const o = opts || {};
+    const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) return { ok: false, error: 'This browser cannot look up cover art.', images: [] };
+    const rid = str(mbid).trim();
+    if (!MID_RE.test(rid)) return { ok: false, error: 'This is not a MusicBrainz release id.', images: [] };
+    const https = (u) => str(u).replace(/^http:\/\//i, 'https://');
+    try {
+      const res = await fetchFn('https://coverartarchive.org/release/' + encodeURIComponent(rid), { headers: { Accept: 'application/json' } });
+      if (res.status === 404) return { ok: true, images: [], note: 'Cover Art Archive has no cover art for this release.' };
+      if (!res.ok) throw new Error('Cover Art Archive answered with HTTP ' + res.status + '.');
+      const data = await res.json();
+      const images = [];
+      for (const im of (data && data.images) || []) {
+        if (!im) continue;
+        const th = im.thumbnails || {};
+        images.push({
+          id: im.id == null ? '' : String(im.id), front: !!im.front, back: !!im.back,
+          types: (im.types || []).map((x) => collapse(x)).filter(Boolean), comment: collapse(im.comment || ''),
+          image: https(im.image),
+          thumbs: { 250: https(th['250'] || th.small || ''), 500: https(th['500'] || th.large || ''), 1200: https(th['1200'] || '') },
+        });
+      }
+      return { ok: true, images: images, note: images.length ? '' : 'Cover Art Archive has no cover art for this release.' };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || String(e), images: [] };
+    }
+  }
+  /* Link of one Cover Art Archive image at 250, 500 or 1200 pixels (falls back to the full image). */
+  function caaImageUrl(im, size) {
+    const x = im || {};
+    const th = x.thumbs || {};
+    const s = Number(size);
+    if (s === 250) return th['250'] || th['500'] || th['1200'] || x.image || '';
+    if (s === 1200) return th['1200'] || x.image || th['500'] || '';
+    return th['500'] || th['1200'] || x.image || '';
+  }
+  function caaTypeLabel(im) {
+    const x = im || {};
+    const types = (x.types || []).slice();
+    if (x.front && types.indexOf('Front') < 0) types.unshift('Front');
+    if (x.back && types.indexOf('Back') < 0) types.unshift('Back');
+    return types.length ? types.join(', ') : 'Image';
+  }
+
   /* ---------- rename preview and renaming on disk (File System Access handles) ---------- */
   function safeDiskName(name) {
     let s = collapse(normalizeName(name == null ? '' : name));
@@ -1129,6 +1382,7 @@
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
     webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate,
+    mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };

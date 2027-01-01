@@ -1133,3 +1133,13 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-check-sec h4 { margin: 0 0 4px; font: 600 12px/1.4 var(--sans); color: var(--ink-2); }
 .fc-check-list { margin: 0 0 4px; padding-left: 18px; font-size: 12.5px; }
 .fc-check-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+
+/* Build 85: wide tag table, MusicBrainz release fill table, Cover Art Archive picker */
+.fc-tetable { min-width: 2900px; }
+.fc-te-reltable { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0; }
+.fc-te-reltable th { text-align: left; font: 600 11px/1.3 var(--sans); color: var(--ink-2); padding: 4px 6px; background: #fffdf8; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.fc-te-reltable td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.fc-caa-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.fc-caa-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fffdf8; cursor: pointer; }
+.fc-caa-preview { margin: 8px 0; }
+.fc-caa-preview img { max-width: 220px; max-height: 220px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }

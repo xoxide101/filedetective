@@ -5,9 +5,11 @@
 (function (root) {
   'use strict';
 
-  const FIELDS = ['title', 'artist', 'albumArtist', 'album', 'track', 'disc', 'year', 'genre', 'comment', 'composer', 'bpm'];
-  const ALL_FIELDS = FIELDS.concat(['label', 'catno', 'copyright']);
-  const FIELD_LABELS = { title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', track: 'Track', disc: 'Disc', year: 'Year', genre: 'Genre', comment: 'Comment', composer: 'Composer', bpm: 'BPM', label: 'Label', catno: 'Record number', copyright: 'Copyright' };
+  const MB_FIELDS = ['musicbrainzTrackId', 'musicbrainzReleaseId', 'musicbrainzReleaseTrackId', 'musicbrainzReleaseGroupId', 'musicbrainzArtistId', 'musicbrainzAlbumArtistId'];
+  const SORT_FIELDS = ['titleSort', 'artistSort', 'albumArtistSort', 'albumSort'];
+  const FIELDS = ['title', 'artist', 'albumArtist', 'album', 'track', 'disc', 'year', 'genre', 'label', 'catno', 'comment', 'composer', 'bpm', 'copyright'].concat(MB_FIELDS, SORT_FIELDS);
+  const ALL_FIELDS = FIELDS.slice();
+  const FIELD_LABELS = { title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', track: 'Track', disc: 'Disc', year: 'Year', genre: 'Genre', comment: 'Comment', composer: 'Composer', bpm: 'BPM', label: 'Label', catno: 'Record number', copyright: 'Copyright', musicbrainzTrackId: 'Track MBID', musicbrainzReleaseId: 'Release MBID', musicbrainzReleaseTrackId: 'Release track MBID', musicbrainzReleaseGroupId: 'Release group MBID', musicbrainzArtistId: 'Artist MBID', musicbrainzAlbumArtistId: 'Album artist MBID', titleSort: 'Title sort', artistSort: 'Artist sort', albumArtistSort: 'Album artist sort', albumSort: 'Album sort' };
 
   function str(v) { return v == null ? '' : String(v); }
   function u8(v) { return v instanceof Uint8Array ? v : new Uint8Array(v); }
@@ -51,8 +53,11 @@
   }
 
   /* ---------- ID3v2 (MP3) ---------- */
-  const ID3_MANAGED = ['TIT2', 'TT2', 'TPE1', 'TP1', 'TPE2', 'TP2', 'TALB', 'TAL', 'TRCK', 'TRK', 'TPOS', 'TPA', 'TDRC', 'TYER', 'TYE', 'TDAT', 'TCON', 'TCO', 'TPUB', 'TCOM', 'TCM', 'TBPM', 'TBP', 'TCOP', 'COMM', 'COM'];
+  const ID3_MANAGED = ['TIT2', 'TT2', 'TPE1', 'TP1', 'TPE2', 'TP2', 'TALB', 'TAL', 'TRCK', 'TRK', 'TPOS', 'TPA', 'TDRC', 'TYER', 'TYE', 'TDAT', 'TCON', 'TCO', 'TPUB', 'TCOM', 'TCM', 'TBPM', 'TBP', 'TCOP', 'COMM', 'COM', 'TSOT', 'TSOP', 'TSO2', 'TSOA'];
   const ID3_IDS = { title: 'TIT2', artist: 'TPE1', albumArtist: 'TPE2', album: 'TALB', track: 'TRCK', disc: 'TPOS', year: 'TDRC', genre: 'TCON', label: 'TPUB', copyright: 'TCOP', comment: 'COMM', composer: 'TCOM', bpm: 'TBPM' };
+  const ID3_SORT = { titleSort: 'TSOT', artistSort: 'TSOP', albumArtistSort: 'TSO2', albumSort: 'TSOA' };
+  const ID3_TXXX = { musicbrainzTrackId: 'MusicBrainz Track Id', musicbrainzReleaseId: 'MusicBrainz Album Id', musicbrainzReleaseTrackId: 'MusicBrainz Release Track Id', musicbrainzReleaseGroupId: 'MusicBrainz Release Group Id', musicbrainzArtistId: 'MusicBrainz Artist Id', musicbrainzAlbumArtistId: 'MusicBrainz Album Artist Id' };
+  const MANAGED_TXXX = Object.keys(ID3_TXXX).map((k) => ID3_TXXX[k].toLowerCase());
   function utf16leBytes(s) {
     const t = str(s);
     const b = new Uint8Array(2 * t.length);
@@ -102,9 +107,22 @@
     if (ver === 4 && (flags & 0x10) && after + 10 <= buf.length && buf[after] === 0x33) after += 10;
     return { size: Math.min(buf.length, after), ver: ver, frames: frames };
   }
-  function writeId3(buf, tags) {
-    const ex = id3Existing(buf);
-    const ver = ex.ver === 4 ? 4 : 3;
+  /* TXXX frame (user text): latin1 description and value (MusicBrainz IDs are ASCII). */
+  function id3TxxxFrame(desc, value, ver) {
+    const data = concat([new Uint8Array([0]), latin1Bytes(desc), new Uint8Array([0]), latin1Bytes(value)]);
+    return id3RawFrame('TXXX', data, ver);
+  }
+  function id3TxxxDesc(f) {
+    if (f.length < 11) return '';
+    const d = f.subarray(10);
+    const enc = d[0];
+    if (enc !== 0 && enc !== 3) return '';
+    let e = 1;
+    while (e < d.length && d[e] !== 0) e++;
+    return latin1Str(d.subarray(1, e));
+  }
+  /* Build an ID3v2 tag from tags plus the frames of the old tag that FileCraft does not manage. Returns null when there is nothing to write. */
+  function id3Build(frames, ver, tags) {
     const parts = [];
     for (const k of ALL_FIELDS) {
       const id = ID3_IDS[k];
@@ -113,13 +131,23 @@
       if (!v) continue;
       parts.push(id === 'COMM' ? id3CommFrame(v, ver) : id3TextFrame(id, v, ver));
     }
-    for (const f of ex.frames) {
+    for (const k of Object.keys(ID3_SORT)) { const v = clean(tags && tags[k]); if (v) parts.push(id3TextFrame(ID3_SORT[k], v, ver)); }
+    for (const k of Object.keys(ID3_TXXX)) { const v = clean(tags && tags[k]); if (v) parts.push(id3TxxxFrame(ID3_TXXX[k], v, ver)); }
+    for (const f of frames) {
       const fid = String.fromCharCode(f[0], f[1], f[2], f[3]);
-      if (ID3_MANAGED.indexOf(fid) < 0) parts.push(f);
+      if (ID3_MANAGED.indexOf(fid) >= 0) continue;
+      if (fid === 'TXXX') { const d = id3TxxxDesc(f).toLowerCase(); if (d && MANAGED_TXXX.indexOf(d) >= 0) continue; }
+      parts.push(f);
     }
     const body = concat(parts);
-    const tag = concat([new Uint8Array([0x49, 0x44, 0x33, ver, 0, 0]), syncsafeBytes(body.length), body]);
-    return concat([tag, buf.subarray(ex.size)]);
+    if (!body.length) return null;
+    return concat([new Uint8Array([0x49, 0x44, 0x33, ver, 0, 0]), syncsafeBytes(body.length), body]);
+  }
+  function writeId3(buf, tags) {
+    const ex = id3Existing(buf);
+    const ver = ex.ver === 4 ? 4 : 3;
+    const tag = id3Build(ex.frames, ver, tags);
+    return concat([tag || new Uint8Array(0), buf.subarray(ex.size)]);
   }
   function latin1Str(bytes) {
     let s = '';
@@ -249,7 +277,7 @@
   }
 
   /* ---------- FLAC (Vorbis comments) ---------- */
-  const VORBIS = { title: 'TITLE', artist: 'ARTIST', albumArtist: 'ALBUMARTIST', album: 'ALBUM', track: 'TRACKNUMBER', disc: 'DISCNUMBER', year: 'DATE', genre: 'GENRE', label: 'LABEL', catno: 'CATALOGNUMBER', copyright: 'COPYRIGHT', comment: 'COMMENT', composer: 'COMPOSER', bpm: 'BPM' };
+  const VORBIS = { title: 'TITLE', artist: 'ARTIST', albumArtist: 'ALBUMARTIST', album: 'ALBUM', track: 'TRACKNUMBER', disc: 'DISCNUMBER', year: 'DATE', genre: 'GENRE', label: 'LABEL', catno: 'CATALOGNUMBER', copyright: 'COPYRIGHT', comment: 'COMMENT', composer: 'COMPOSER', bpm: 'BPM', musicbrainzTrackId: 'MUSICBRAINZ_TRACKID', musicbrainzReleaseId: 'MUSICBRAINZ_ALBUMID', musicbrainzReleaseTrackId: 'MUSICBRAINZ_RELEASETRACKID', musicbrainzReleaseGroupId: 'MUSICBRAINZ_RELEASEGROUPID', musicbrainzArtistId: 'MUSICBRAINZ_ARTISTID', musicbrainzAlbumArtistId: 'MUSICBRAINZ_ALBUMARTISTID', titleSort: 'TITLESORT', artistSort: 'ARTISTSORT', albumArtistSort: 'ALBUMARTISTSORT', albumSort: 'ALBUMSORT' };
   function flacBlocks(buf) {
     if (!(buf.length >= 8 && buf[0] === 0x66 && buf[1] === 0x4c && buf[2] === 0x61 && buf[3] === 0x43)) return null;
     let p = 4;
@@ -280,7 +308,7 @@
     if (!fl) return null;
     const blocks = fl.blocks;
     const managed = {};
-    for (const k of Object.keys(VORBIS)) managed[VORBIS[k]] = true;
+    for (const k of Object.keys(VORBIS)) managed[VORBIS[k].replace(/[_ ]/g, '')] = true;
     const old = blocks.find((b) => b.type === 4);
     let vendor = 'FileCraft', keep = [];
     if (old) {
@@ -328,7 +356,30 @@
   }
 
   /* ---------- MP4 / M4A (iTunes atoms) ---------- */
-  const MP4_MANAGED = { title: '\u00A9nam', artist: '\u00A9ART', albumArtist: 'aART', album: '\u00A9alb', track: 'trkn', disc: 'disk', year: '\u00A9day', genre: '\u00A9gen', copyright: '\u00A9cpy', comment: '\u00A9cmt', composer: '\u00A9wrt', bpm: 'tmpo' };
+  const MP4_MANAGED = { title: '\u00A9nam', artist: '\u00A9ART', albumArtist: 'aART', album: '\u00A9alb', track: 'trkn', disc: 'disk', year: '\u00A9day', genre: '\u00A9gen', copyright: '\u00A9cpy', comment: '\u00A9cmt', composer: '\u00A9wrt', bpm: 'tmpo', titleSort: 'sonm', artistSort: 'soar', albumArtistSort: 'soaa', albumSort: 'soal' };
+  /* Freeform iTunes atoms ("----") with mean com.apple.iTunes: label, catalog number and the MusicBrainz IDs. */
+  const MP4_FREE = { label: 'LABEL', catno: 'CATALOGNUMBER', musicbrainzTrackId: 'MusicBrainz Track Id', musicbrainzReleaseId: 'MusicBrainz Album Id', musicbrainzReleaseTrackId: 'MusicBrainz Release Track Id', musicbrainzReleaseGroupId: 'MusicBrainz Release Group Id', musicbrainzArtistId: 'MusicBrainz Artist Id', musicbrainzAlbumArtistId: 'MusicBrainz Album Artist Id' };
+  function mp4FreeAtom(name, value) {
+    const mean = atomBytes('mean', concat([new Uint8Array(4), latin1Bytes('com.apple.iTunes')]));
+    const nm = atomBytes('name', concat([new Uint8Array(4), latin1Bytes(name)]));
+    return atomBytes('----', concat([mean, nm, dataAtom(1, utf8(value))]));
+  }
+  function mp4FreeInfo(b, a) {
+    const kids = atoms(b, a.start + a.hdr, a.end);
+    let mean = '', name = '', value = '';
+    for (const k of kids) {
+      const p = k.start + k.hdr, e = k.end;
+      if (k.type === 'mean') mean = latin1Str(b.subarray(p + 4, e));
+      else if (k.type === 'name') name = latin1Str(b.subarray(p + 4, e));
+      else if (k.type === 'data' && e - p >= 8) value = utf8Decode(b, p + 8, e);
+    }
+    return { mean: mean, name: name, value: value };
+  }
+  function mp4FreeField(b, a, freeByUpper) {
+    const info = mp4FreeInfo(b, a);
+    if (!/com\.apple\.iTunes/i.test(info.mean)) return '';
+    return freeByUpper[info.name.toUpperCase()] || '';
+  }
   function atoms(b, start, end) {
     const out = [];
     let p = start, guard = 0;
@@ -380,21 +431,24 @@
     const existing = ilst ? atoms(b, ilst.start + ilst.hdr, ilst.end) : [];
     const managedKeys = {};
     for (const k of Object.keys(MP4_MANAGED)) managedKeys[MP4_MANAGED[k]] = k;
+    const freeByUpper = {};
+    for (const k of Object.keys(MP4_FREE)) freeByUpper[MP4_FREE[k].toUpperCase()] = k;
     const out = [], seen = {};
     for (const a of existing) {
-      const field = managedKeys[a.type];
+      const field = a.type === '----' ? mp4FreeField(b, a, freeByUpper) : managedKeys[a.type];
       if (!field) { out.push(b.subarray(a.start, a.end)); continue; }
+      if (seen[field]) continue;
       seen[field] = true;
       const v = clean(tags && tags[field]);
       if (!v) continue;
-      out.push(mp4EntryFor(field, v, a.type, b, a));
+      out.push(a.type === '----' ? mp4FreeAtom(MP4_FREE[field], v) : mp4EntryFor(field, v, a.type, b, a));
     }
     for (const k of ALL_FIELDS) {
       if (seen[k]) continue;
-      const key = MP4_MANAGED[k];
-      if (!key) continue;
       const v = clean(tags && tags[k]);
-      if (v) out.push(mp4EntryFor(k, v, key, b, null));
+      if (!v) continue;
+      if (MP4_MANAGED[k]) out.push(mp4EntryFor(k, v, MP4_MANAGED[k], b, null));
+      else if (MP4_FREE[k]) out.push(mp4FreeAtom(MP4_FREE[k], v));
     }
     return atomBytes('ilst', concat(out));
   }
@@ -536,6 +590,9 @@
     if (b.length >= 4 && b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43) return 'flac';
     if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'mp4';
     if (b.length >= 4 && b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) return 'ogg';
+    if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45) return 'wav';
+    if (b.length >= 12 && b[0] === 0x46 && b[1] === 0x4f && b[2] === 0x52 && b[3] === 0x4d && b[8] === 0x41 && b[9] === 0x49 && b[10] === 0x46 && (b[11] === 0x46 || b[11] === 0x43)) return 'aiff';
+    if (b.length >= 30 && guidEq(b, 0, ASF_HEADER)) return 'asf';
     if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'id3';
     return '';
   }
@@ -668,7 +725,7 @@
     const info = parseOggComment(h.packets[1], h.codec);
     if (!info) return null;
     const managed = {};
-    for (const k of Object.keys(VORBIS)) managed[VORBIS[k]] = true;
+    for (const k of Object.keys(VORBIS)) managed[VORBIS[k].replace(/[_ ]/g, '')] = true;
     const keep = [];
     for (const s of info.comments) {
       const eq = s.indexOf('=');
@@ -706,6 +763,253 @@
     return concat(out);
   }
 
+  /* ---------- WAV and AIFF: ID3v2 tag in a RIFF or FORM chunk ---------- */
+  function riffChunks(buf, be) {
+    const rd = (o) => be ? (((buf[o] << 24) | (buf[o + 1] << 16) | (buf[o + 2] << 8) | buf[o + 3]) >>> 0) : (((buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16) | (buf[o + 3] << 24)) >>> 0));
+    const out = [];
+    let p = 12, guard = 0;
+    while (p + 8 <= buf.length && guard++ < 4000) {
+      const id = String.fromCharCode(buf[p], buf[p + 1], buf[p + 2], buf[p + 3]);
+      const sz = rd(p + 4);
+      const cs = p + 8, ce = Math.min(buf.length, cs + sz);
+      out.push({ id: id, data: buf.subarray(cs, ce), raw: buf.subarray(p, Math.min(buf.length, cs + sz + (sz & 1))) });
+      p = cs + sz + (sz & 1);
+    }
+    return out;
+  }
+  function riffBuild(formId, sub, be, chunks) {
+    const sz = be ? be32 : le32;
+    const parts = [latin1Bytes(sub)];
+    for (const c of chunks) {
+      if (c.raw) { parts.push(c.raw); continue; }
+      parts.push(latin1Bytes(c.id), sz(c.data.length), c.data);
+      if (c.data.length & 1) parts.push(new Uint8Array(1));
+    }
+    const body = concat(parts);
+    return concat([latin1Bytes(formId), sz(body.length), body]);
+  }
+  function riffId3Tag(buf, be) {
+    for (const c of riffChunks(buf, be)) {
+      if (!/^id3 $/i.test(c.id) || c.data.length < 10) continue;
+      if (c.data[0] === 0x49 && c.data[1] === 0x44 && c.data[2] === 0x33) return c.data;
+    }
+    return null;
+  }
+  /* Write the ID3v2 tag into a WAV (RIFF 'id3 ' chunk) or AIFF (FORM 'ID3 ' chunk) file.
+     tags = null keeps the tag values as they are; cover: undefined = keep, { bytes, mime } = set, null = remove. */
+  function riffWrite(buf, tags, cover) {
+    const formId = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
+    const be = formId === 'FORM';
+    const sub = String.fromCharCode(buf[8], buf[9], buf[10], buf[11]);
+    const chunks = riffChunks(buf, be);
+    const old = chunks.find((c) => /^id3 $/i.test(c.id) && c.data.length >= 10 && c.data[0] === 0x49 && c.data[1] === 0x44 && c.data[2] === 0x33) || null;
+    const ex = old ? id3Existing(old.data) : { frames: [], size: 0, ver: 3 };
+    const ver = ex.ver === 4 ? 4 : 3;
+    let tag = null;
+    if (tags !== null) tag = id3Build(ex.frames, ver, tags);
+    else if (old) { const t = u8(old.data.subarray(0, Math.min(old.data.length, ex.size || old.data.length))); tag = t.length > 10 ? t : null; }
+    if (cover !== undefined && cover !== 'keep') {
+      const r = writeId3Cover(tag || new Uint8Array(0), cover);
+      tag = r.length > 10 && r[0] === 0x49 && r[1] === 0x44 && r[2] === 0x33 ? r : null;
+    }
+    const keep = [];
+    for (const c of chunks) { if (c === old) continue; keep.push({ raw: c.raw }); }
+    if (tag && tag.length > 10) keep.push({ id: be ? 'ID3 ' : 'id3 ', data: tag });
+    return riffBuild(formId, sub, be, keep);
+  }
+
+  /* ---------- WMA (ASF): Content Description and Extended Content Description objects ---------- */
+  const ASF_HEADER = new Uint8Array([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c]);
+  const ASF_FILEPROP = new Uint8Array([0xa1, 0xdc, 0xab, 0x8c, 0x47, 0xa9, 0xcf, 0x11, 0x8e, 0xe4, 0x00, 0xc0, 0x0c, 0x20, 0x53, 0x65]);
+  const ASF_CONTENT = new Uint8Array([0x33, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c]);
+  const ASF_EXT = new Uint8Array([0x40, 0xa4, 0xd0, 0xd2, 0x07, 0xe3, 0xd2, 0x11, 0x97, 0xf0, 0x00, 0xa0, 0xc9, 0x5e, 0xa8, 0x50]);
+  function guidEq(b, o, g) { if (o + 16 > b.length) return false; for (let i = 0; i < 16; i++) if (b[o + i] !== g[i]) return false; return true; }
+  function u16le(n) { return new Uint8Array([n & 255, (n >>> 8) & 255]); }
+  function le64(n) { const out = new Uint8Array(8); let v = n; for (let i = 0; i < 8; i++) { out[i] = v % 256; v = Math.floor(v / 256); } return out; }
+  function rd64(b, o) { let v = 0, m = 1; for (let i = 0; i < 8; i++) { v += b[o + i] * m; m *= 256; } return v; }
+  function rd32(b, o) { return ((b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0); }
+  function rd16(b, o) { return b[o] | (b[o + 1] << 8); }
+  function asfWstr(s) {
+    const t = str(s), out = new Uint8Array(2 * t.length + 2);
+    for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); out[i * 2] = c & 255; out[i * 2 + 1] = (c >> 8) & 255; }
+    return out;
+  }
+  function asfStr(b, s, e) { let out = ''; for (let i = s; i + 1 < e; i += 2) { const c = b[i] | (b[i + 1] << 8); if (!c) break; out += String.fromCharCode(c); } return out; }
+  const ASF_EXT_FIELDS = [
+    ['album', 'WM/AlbumTitle'], ['albumArtist', 'WM/AlbumArtist'], ['albumArtistSort', 'WM/AlbumArtistSortOrder'], ['artistSort', 'WM/ArtistSortOrder'],
+    ['titleSort', 'WM/TitleSortOrder'], ['albumSort', 'WM/AlbumSortOrder'], ['year', 'WM/Year'], ['genre', 'WM/Genre'], ['track', 'WM/TrackNumber'], ['disc', 'WM/PartOfSet'],
+    ['composer', 'WM/Composer'], ['label', 'WM/Publisher'], ['catno', 'WM/CatalogNo'], ['bpm', 'WM/BeatsPerMinute'],
+    ['musicbrainzTrackId', 'MusicBrainz/Track Id'], ['musicbrainzReleaseId', 'MusicBrainz/Album Id'], ['musicbrainzReleaseTrackId', 'MusicBrainz/Release Track Id'],
+    ['musicbrainzReleaseGroupId', 'MusicBrainz/Release Group Id'], ['musicbrainzArtistId', 'MusicBrainz/Artist Id'], ['musicbrainzAlbumArtistId', 'MusicBrainz/Album Artist Id'],
+  ];
+  const ASF_EXT_MAP = {};
+  for (const p of ASF_EXT_FIELDS) ASF_EXT_MAP[p[1].toUpperCase()] = p[0];
+  function asfHeader(buf) {
+    if (buf.length < 30 || !guidEq(buf, 0, ASF_HEADER)) return null;
+    const size = rd64(buf, 16), count = rd32(buf, 24);
+    if (size < 30 || size > buf.length) return null;
+    const kids = [];
+    let p = 30;
+    for (let i = 0; i < count && p + 24 <= size; i++) {
+      const osz = rd64(buf, p + 16);
+      if (osz < 24 || p + osz > buf.length) return null;
+      kids.push({ off: p, size: osz, guid: buf.subarray(p, p + 16) });
+      p += osz;
+    }
+    return { size: size, kids: kids };
+  }
+  function asfDescriptors(buf, obj) {
+    const start = obj.off + 24, end = obj.off + obj.size;
+    if (start + 2 > end) return [];
+    const count = rd16(buf, start);
+    let p = start + 2;
+    const out = [];
+    for (let i = 0; i < count && p + 2 <= end; i++) {
+      const ds = p;
+      const nl = rd16(buf, p); p += 2;
+      if (p + nl > end) break;
+      const name = asfStr(buf, p, p + nl); p += nl;
+      if (p + 4 > end) break;
+      const type = rd16(buf, p), vl = rd16(buf, p + 2); p += 4;
+      if (p + vl > end) break;
+      const vs = p; p += vl;
+      let value = '';
+      if (type === 0) value = asfStr(buf, vs, vs + vl);
+      else if (type === 2) value = buf[vs] ? '1' : '0';
+      else if (type === 3 && vl >= 4) value = String(rd32(buf, vs));
+      else if (type === 5 && vl >= 2) value = String(rd16(buf, vs));
+      out.push({ name: name, type: type, value: value, vs: vs, ve: vs + vl, raw: buf.subarray(ds, vs + vl) });
+    }
+    return out;
+  }
+  function asfPicture(pic) {
+    const b = u8(pic || new Uint8Array(0));
+    if (b.length < 6) return null;
+    const mime = asfStr(b, 5, b.length);
+    let p = 5 + 2 * (mime.length + 1);
+    const desc = asfStr(b, p, b.length);
+    p += 2 * (desc.length + 1);
+    const bytes = b.subarray(p);
+    if (!bytes.length) return null;
+    const info = imageInfo(bytes, mime || 'image/jpeg');
+    return { bytes: bytes, mime: info.mime, width: info.width, height: info.height };
+  }
+  function asfPictureBytes(cover) {
+    const bytes = u8(cover.bytes);
+    const info = imageInfo(bytes, cover.mime);
+    return concat([new Uint8Array([3]), le32(bytes.length), asfWstr(info.mime), asfWstr(''), bytes]);
+  }
+  function asfContentFields(obj, buf) {
+    const out = { title: '', artist: '', copyright: '', comment: '' };
+    if (!obj) return out;
+    const end = obj.off + obj.size;
+    let p = obj.off + 24;
+    if (p + 10 > end) return out;
+    const names = ['title', 'artist', 'copyright', 'comment', ''];
+    const lens = [];
+    for (let i = 0; i < 5; i++) { lens.push(rd16(buf, p)); p += 2; }
+    for (let i = 0; i < 5; i++) {
+      if (!lens[i]) continue;
+      if (p + lens[i] > end) break;
+      if (names[i]) out[names[i]] = asfStr(buf, p, p + lens[i]);
+      p += lens[i];
+    }
+    return out;
+  }
+  function asfContentBytes(v) {
+    const vals = [str(v.title), str(v.artist), str(v.copyright), str(v.comment), ''];
+    const parts = [];
+    for (const s of vals) parts.push(u16le(s ? 2 * s.length + 2 : 0));
+    for (const s of vals) if (s) parts.push(asfWstr(s));
+    return concat(parts);
+  }
+  /* Read the tags FileCraft manages from an ASF (WMA) file. */
+  function asfRead(buf) {
+    const h = asfHeader(buf);
+    if (!h) return null;
+    const content = h.kids.find((k) => guidEq(k.guid, 0, ASF_CONTENT)) || null;
+    const ext = h.kids.find((k) => guidEq(k.guid, 0, ASF_EXT)) || null;
+    const tags = asfContentFields(content, buf);
+    for (const d of ext ? asfDescriptors(buf, ext) : []) {
+      const f = ASF_EXT_MAP[d.name.toUpperCase()];
+      if (f && d.value) tags[f] = d.value;
+    }
+    return tags;
+  }
+  function asfFindPic(buf) {
+    const h = asfHeader(buf);
+    if (!h) return null;
+    const ext = h.kids.find((k) => guidEq(k.guid, 0, ASF_EXT)) || null;
+    if (!ext) return null;
+    for (const d of asfDescriptors(buf, ext)) {
+      if (d.name.toUpperCase() !== 'WM/PICTURE') continue;
+      const pic = asfPicture(buf.subarray(d.vs, d.ve));
+      if (pic) return pic;
+    }
+    return null;
+  }
+  function asfObj(guid, payload) { return concat([guid, le64(24 + payload.length), payload]); }
+  function asfDescList(list) {
+    const parts = [u16le(list.length)];
+    for (const d of list) {
+      if (d.raw) { parts.push(d.raw); continue; }
+      const nm = asfWstr(d.name);
+      let v;
+      if (d.bytes) v = d.bytes;
+      else if (d.type === 3) v = le32(Math.max(0, parseInt(d.value, 10) || 0));
+      else if (d.type === 5) v = u16le(Math.min(65535, Math.max(0, parseInt(d.value, 10) || 0)));
+      else { const s = str(d.value); v = asfWstr(s.length > 1000 ? s.slice(0, 1000) : s); }
+      parts.push(u16le(nm.length), nm, u16le(d.type), u16le(v.length), v);
+    }
+    return concat(parts);
+  }
+  /* Write tags and/or cover into a WMA (ASF) file. tags = null keeps the tag values as they are; cover: undefined = keep, { bytes, mime } = set, null = remove. */
+  function writeAsf(buf, tags, cover) {
+    const h = asfHeader(buf);
+    if (!h) return null;
+    const oldContent = h.kids.find((k) => guidEq(k.guid, 0, ASF_CONTENT)) || null;
+    const oldExt = h.kids.find((k) => guidEq(k.guid, 0, ASF_EXT)) || null;
+    const base = tags === null ? (asfRead(buf) || {}) : (tags || {});
+    const contentBytes = asfContentBytes({ title: clean(base.title), artist: clean(base.artist), copyright: clean(base.copyright), comment: clean(base.comment) });
+    const list = [];
+    const keepCover = cover === undefined || cover === 'keep';
+    for (const d of oldExt ? asfDescriptors(buf, oldExt) : []) {
+      const up = d.name.toUpperCase();
+      if (ASF_EXT_MAP[up]) continue;
+      if (up === 'WM/PICTURE') { if (keepCover) list.push({ raw: d.raw }); continue; }
+      list.push({ raw: d.raw });
+    }
+    for (const p of ASF_EXT_FIELDS) {
+      const v = clean(base[p[0]]);
+      if (v) list.push({ name: p[1], type: 0, value: v });
+    }
+    if (cover && !keepCover) {
+      const bytes = asfPictureBytes(cover);
+      if (bytes.length <= 65535) list.push({ name: 'WM/Picture', type: 1, bytes: bytes });
+    }
+    const extBytes = asfDescList(list);
+    const objects = [];
+    let sawContent = false, sawExt = false;
+    for (const k of h.kids) {
+      if (guidEq(k.guid, 0, ASF_CONTENT)) { objects.push({ kind: 'content' }); sawContent = true; }
+      else if (guidEq(k.guid, 0, ASF_EXT)) { objects.push({ kind: 'ext' }); sawExt = true; }
+      else objects.push({ kind: 'raw', raw: buf.subarray(k.off, k.off + k.size), guid: k.guid });
+    }
+    if (!sawContent) objects.push({ kind: 'content' });
+    if (!sawExt) objects.push({ kind: 'ext' });
+    let newSize = 30;
+    for (const o of objects) { o.size = o.kind === 'content' ? 24 + contentBytes.length : o.kind === 'ext' ? 24 + extBytes.length : o.raw.length; newSize += o.size; }
+    const total = buf.length + (newSize - h.size);
+    const head = [ASF_HEADER, le64(newSize), le32(objects.length), new Uint8Array([1, 2])];
+    for (const o of objects) {
+      if (o.kind === 'content') head.push(asfObj(ASF_CONTENT, contentBytes));
+      else if (o.kind === 'ext') head.push(asfObj(ASF_EXT, extBytes));
+      else if (guidEq(o.guid, 0, ASF_FILEPROP)) { const c = u8(o.raw); c.set(le64(total), 40); head.push(c); }
+      else head.push(o.raw);
+    }
+    return concat(head.concat([buf.subarray(h.size)]));
+  }
+
   /* Write all managed tags into the file bytes. Empty or missing fields are removed. */
   function editTags(input, tags) {
     const buf = u8(input);
@@ -723,7 +1027,13 @@
       const out = writeOgg(buf, tags);
       return out ? { ok: true, format: 'Ogg (Vorbis comments)', bytes: out } : { ok: false, error: 'Ogg tag writing supports Vorbis and Opus files only.' };
     }
-    return { ok: false, error: 'FileCraft can write tags only in MP3, FLAC, M4A/MP4 and Ogg Vorbis/Opus files.' };
+    if (fmt === 'wav') return { ok: true, format: 'WAV (ID3v2)', bytes: riffWrite(buf, tags, undefined) };
+    if (fmt === 'aiff') return { ok: true, format: 'AIFF (ID3v2)', bytes: riffWrite(buf, tags, undefined) };
+    if (fmt === 'asf') {
+      const out = writeAsf(buf, tags, undefined);
+      return out ? { ok: true, format: 'WMA (ASF tags)', bytes: out } : { ok: false, error: 'This WMA (ASF) file has no readable header.' };
+    }
+    return { ok: false, error: 'FileCraft can write tags only in MP3, FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF and WMA files.' };
   }
   /* Read the cover picture of an audio file. Returns { ok, format, cover: { bytes, mime, width, height } | null }. */
   function readCover(input) {
@@ -772,7 +1082,16 @@
       }
       return { ok: true, format: h.codec === 'opus' ? 'Ogg Opus' : 'Ogg Vorbis', cover: cover };
     }
-    return { ok: false, error: 'FileCraft can read and write covers only in MP3, FLAC, M4A/MP4 and Ogg Vorbis/Opus files.' };
+    if (fmt === 'wav' || fmt === 'aiff') {
+      const tag = riffId3Tag(buf, fmt === 'aiff');
+      const r = tag ? readCover(tag) : null;
+      return { ok: true, format: fmt === 'wav' ? 'WAV (ID3v2)' : 'AIFF (ID3v2)', cover: r ? r.cover : null };
+    }
+    if (fmt === 'asf') {
+      if (!asfHeader(buf)) return { ok: false, error: 'This WMA (ASF) file has no readable header.' };
+      return { ok: true, format: 'WMA (ASF tags)', cover: asfFindPic(buf) };
+    }
+    return { ok: false, error: 'FileCraft can read and write covers only in MP3, FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF and WMA files.' };
   }
   /* Set (cover = { bytes, mime }) or remove (cover = null) the cover picture inside the audio file. All other tags stay as they are. */
   function setCover(input, cover) {
@@ -794,7 +1113,13 @@
       const out = h ? writeOgg(buf, null, pic) : null;
       return out ? { ok: true, format: h.codec === 'opus' ? 'Ogg Opus' : 'Ogg Vorbis', bytes: out } : { ok: false, error: 'This Ogg file cannot be read.' };
     }
-    return { ok: false, error: 'FileCraft can write covers only in MP3, FLAC, M4A/MP4 and Ogg Vorbis/Opus files.' };
+    if (fmt === 'wav') return { ok: true, format: 'WAV (ID3v2)', bytes: riffWrite(buf, null, pic) };
+    if (fmt === 'aiff') return { ok: true, format: 'AIFF (ID3v2)', bytes: riffWrite(buf, null, pic) };
+    if (fmt === 'asf') {
+      const out = writeAsf(buf, null, pic);
+      return out ? { ok: true, format: 'WMA (ASF tags)', bytes: out } : { ok: false, error: 'This WMA (ASF) file has no readable header.' };
+    }
+    return { ok: false, error: 'FileCraft can write covers only in MP3, FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF and WMA files.' };
   }
 
   /* ---------- text functions and Actions ---------- */
@@ -851,7 +1176,7 @@
   }
 
   /* ---------- masks: names from tags, tags from names ---------- */
-  const MASK_TOKENS = { title: 'title', artist: 'artist', albumartist: 'albumArtist', album: 'album', track: 'track', disc: 'disc', year: 'year', date: 'year', genre: 'genre', label: 'label', catno: 'catno', catalog: 'catno', copyright: 'copyright', comment: 'comment', composer: 'composer', bpm: 'bpm' };
+  const MASK_TOKENS = { title: 'title', artist: 'artist', albumartist: 'albumArtist', album: 'album', track: 'track', disc: 'disc', year: 'year', date: 'year', genre: 'genre', label: 'label', catno: 'catno', catalog: 'catno', copyright: 'copyright', comment: 'comment', composer: 'composer', bpm: 'bpm', musicbrainztrackid: 'musicbrainzTrackId', musicbrainzalbumid: 'musicbrainzReleaseId', musicbrainzreleasetrackid: 'musicbrainzReleaseTrackId', musicbrainzreleasegroupid: 'musicbrainzReleaseGroupId', musicbrainzartistid: 'musicbrainzArtistId', musicbrainzalbumartistid: 'musicbrainzAlbumArtistId', titlesort: 'titleSort', artistsort: 'artistSort', albumartistsort: 'albumArtistSort', albumsort: 'albumSort' };
   function tokenField(name) {
     const k = String(name || '').toLowerCase().replace(/[\s_-]/g, '');
     return MASK_TOKENS[k] || (ALL_FIELDS.indexOf(k) >= 0 ? k : '');
@@ -867,8 +1192,70 @@
     const e = str(ext || '').replace(/^\./, '').toLowerCase();
     return LOSSLESS_EXT.indexOf(e) >= 0 ? 'Lossless' : 'Lossy';
   }
+  function maskTokenText(name, t, e0) {
+    const low = String(name || '').toLowerCase().replace(/[\s_-]/g, '');
+    if (low === 'quality') return e0 ? qualityOf(e0) : '';
+    if (low === 'format') return e0.toUpperCase();
+    const f = tokenField(name);
+    if (!f) return '';
+    return clean(t[f]).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ');
+  }
+  function maskTokenExpand(s, t, e0) { return String(s).replace(/%([^%]+)%/g, (all, name) => maskTokenText(name, t, e0)); }
+  function maskSplitArgs(inner) {
+    const args = [];
+    let cur = '', d = 0;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (ch === '(') d++;
+      else if (ch === ')') d--;
+      if (ch === ',' && d === 0) { args.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    args.push(cur);
+    return args;
+  }
+  /* Picard style mask functions: $if2(a,b,...) = first non-empty value; $if(cond,then,else) and $ifnot(cond,then,else);
+     $ifgt(a,b,then,else) and $ifeq(a,b,then,else) compare two values. Commas separate the arguments. */
+  function maskFunctions(m, t, e0) {
+    if (m.indexOf('$') < 0) return m;
+    let out = '', i = 0, guard = 0;
+    while (i < m.length && guard++ < 4000) {
+      if (m[i] === '$') {
+        const mt = /^\$(if2|ifnot|ifgt|ifeq|if)\s*\(/i.exec(m.slice(i));
+        if (mt) {
+          const fn = mt[1].toLowerCase();
+          let p = i + mt[0].length, lvl = 1, start = p;
+          while (p < m.length && lvl > 0) { if (m[p] === '(') lvl++; else if (m[p] === ')') lvl--; p++; }
+          if (lvl === 0) {
+            const args = maskSplitArgs(m.slice(start, p - 1));
+            const val = (s) => maskTokenExpand(maskFunctions(String(s == null ? '' : s).trim(), t, e0), t, e0);
+            let res = '';
+            if (fn === 'if2') {
+              for (const a of args) { const v = val(a).trim(); if (v) { res = v; break; } }
+            } else {
+              const a0 = val(args[0]).trim();
+              if (fn === 'if' || fn === 'ifnot') {
+                const cond = !!a0 && !/^(?:0|false|no)$/i.test(a0);
+                res = (fn === 'if' ? cond : !cond) ? val(args[1] || '') : val(args[2] || '');
+              } else {
+                const b0 = val(args[1]).trim();
+                const ok = fn === 'ifgt' ? (a0 !== '' && b0 !== '' && isFinite(Number(a0)) && isFinite(Number(b0)) && Number(a0) > Number(b0)) : a0 === b0;
+                res = ok ? val(args[2] || '') : val(args[3] || '');
+              }
+            }
+            out += res;
+            i = p;
+            continue;
+          }
+        }
+      }
+      out += m[i]; i++;
+    }
+    return out;
+  }
   /* New file name from a mask such as "%albumartist% - %track% - %title%" (with $num(%track%,2) padding).
-     A / makes subfolders. %quality% is Lossless or Lossy (from ext) and %format% is the file type in capitals. */
+     A / makes subfolders. %quality% is Lossless or Lossy (from ext) and %format% is the file type in capitals.
+     Functions: $if2(a,b,...), $if(cond,then,else), $ifnot(cond,then,else), $ifgt(a,b,then,else), $ifeq(a,b,then,else). */
   function namesFromMask(mask, tags, ext) {
     const t = tags || {};
     const e0 = str(ext || '').replace(/^\./, '');
@@ -881,14 +1268,7 @@
       const n = w ? parseInt(w, 10) : 0;
       return n > 0 ? v.padStart(n, '0') : v;
     });
-    m = m.replace(/%([^%]+)%/g, (all, name) => {
-      const low = String(name || '').toLowerCase().replace(/[\s_-]/g, '');
-      if (low === 'quality') return e0 ? qualityOf(e0) : '';
-      if (low === 'format') return e0.toUpperCase();
-      const f = tokenField(name);
-      if (!f) return '';
-      return clean(t[f]).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ');
-    });
+    m = maskTokenExpand(maskFunctions(m, t, e0), t, e0);
     m = m.replace(/\s+/g, ' ').replace(/(?:\s*[-\u2013\u2014_]\s*){2,}/g, ' - ');
     /* Empty brackets from an empty token (for example a missing year) go away, so "(%year%) - Album" becomes "Album". */
     m = m.replace(/\(\s*\)|\[\s*\]/g, ' ').replace(/\s+/g, ' ');

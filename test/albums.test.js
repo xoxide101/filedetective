@@ -696,3 +696,136 @@ test('cover links for covers from the web: Cover Art Archive sizes and iTunes ar
   assert.equal(res.candidates[0].artwork, 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/100x100bb.jpg');
   assert.equal(Albums.webCoverUrl(res.candidates[0]), 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/600x600bb.jpg');
 });
+
+/* ---------- Build 85: MusicBrainz release fill and Cover Art Archive images ---------- */
+test('mbRelease reads release details, labels, genres, sort names and tracks of every disc', async () => {
+  const origFetch = global.fetch;
+  global.fetch = async () => { throw new Error('mbRelease must use the fetch option'); };
+  try {
+    const id = '22222222-2222-2222-2222-222222222222';
+    let seenUrl = '';
+    const json = {
+      id: id, title: 'Albums', date: '2020-09-02', country: 'JP',
+      'artist-credit': [{ name: 'Sangatsu no Phantasia', joinphrase: '', artist: { id: '55555555-5555-5555-5555-555555555555', 'sort-name': 'Sangatsu no Phantasia' } }],
+      'release-group': { id: '44444444-4444-4444-4444-444444444444', 'primary-type': 'Album', 'secondary-types': [] },
+      'label-info': [{ 'catalog-number': 'VVXV-00001', label: { name: 'SACRA MUSIC' } }, { 'catalog-number': 'VVXV-00001', label: { name: 'SACRA MUSIC' } }],
+      genres: [{ id: '1', name: 'Pop' }, { id: '2', name: 'Anime' }],
+      media: [
+        { position: 1, tracks: [
+          { id: '33333333-3333-3333-3333-333333333333', title: 'Koi wa Kirai', number: '1', length: 240000, recording: { id: '11111111-1111-1111-1111-111111111111', title: 'Koi wa Kirai' } },
+          { id: '33333333-3333-3333-3333-333333333334', title: 'Second Song', number: '2', recording: { id: '11111111-1111-1111-1111-111111111112' } },
+        ] },
+        { position: 2, tracks: [
+          { id: '33333333-3333-3333-3333-333333333335', title: 'Bonus Track', number: '1', recording: { id: '11111111-1111-1111-1111-111111111113', 'artist-credit': [{ name: 'Guest', joinphrase: '', artist: { id: '77777777-7777-7777-7777-777777777777', 'sort-name': 'Guest' } }] } },
+        ] },
+      ],
+    };
+    const fetch = async (url) => { seenUrl = url; return { ok: true, status: 200, json: async () => json }; };
+    const rel = await Albums.mbRelease(id, { fetch: fetch });
+    assert.match(seenUrl, /\/ws\/2\/release\/22222222-2222-2222-2222-222222222222\?inc=recordings\+artist-credits\+labels\+genres\+release-groups\+media&fmt=json/);
+    assert.equal(rel.ok, true);
+    assert.equal(rel.title, 'Albums');
+    assert.equal(rel.artist, 'Sangatsu no Phantasia');
+    assert.equal(rel.artistId, '55555555-5555-5555-5555-555555555555');
+    assert.equal(rel.artistSort, 'Sangatsu no Phantasia');
+    assert.equal(rel.year, '2020');
+    assert.equal(rel.date, '2020-09-02');
+    assert.equal(rel.label, 'SACRA MUSIC');
+    assert.equal(rel.catno, 'VVXV-00001');
+    assert.equal(rel.genres, 'Pop; Anime');
+    assert.equal(rel.releaseGroupId, '44444444-4444-4444-4444-444444444444');
+    assert.equal(rel.type, 'Album');
+    assert.equal(rel.tracks.length, 3);
+    assert.deepEqual(rel.tracks[0], { disc: 1, number: 1, numberText: '1', title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', artistId: '55555555-5555-5555-5555-555555555555', artistSort: 'Sangatsu no Phantasia', trackId: '11111111-1111-1111-1111-111111111111', releaseTrackId: '33333333-3333-3333-3333-333333333333', length: 240000 });
+    assert.equal(rel.tracks[2].disc, 2);
+    assert.equal(rel.tracks[2].artist, 'Guest');
+    assert.equal(rel.tracks[2].artistId, '77777777-7777-7777-7777-777777777777');
+    assert.equal(rel.tracks[2].number, 1);
+    /* Bad id, 404 and HTTP errors give ok: false. */
+    const bad = await Albums.mbRelease('not-an-id', { fetch: fetch });
+    assert.equal(bad.ok, false);
+    const nf = await Albums.mbRelease(id, { fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+    assert.equal(nf.ok, false);
+    assert.match(nf.error, /no release/);
+    const er = await Albums.mbRelease(id, { fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }) });
+    assert.equal(er.ok, false);
+    assert.match(er.error, /503/);
+  } finally { global.fetch = origFetch; }
+});
+
+test('normalizeRelease handles missing genres (release group fallback), EP/Single/Compilation types and sort names', () => {
+  const rel = Albums.normalizeRelease({
+    id: 'rel', title: 'My EP', 'artist-credit': [{ name: 'A', joinphrase: ' & ', artist: { id: 'a', 'sort-name': 'A, The' } }, { name: 'B', artist: { id: 'b', 'sort-name': 'B' } }],
+    'release-group': { id: 'rg', 'primary-type': 'EP', 'secondary-types': ['Compilation'], genres: [{ name: 'Rock' }] },
+    media: [{ position: 1, tracks: [{ title: 'T', number: 'A1', recording: { id: 'r' } }] }],
+  });
+  assert.equal(rel.artist, 'A & B');
+  assert.equal(rel.artistId, 'a / b');
+  assert.equal(rel.artistSort, 'A, The / B');
+  assert.equal(rel.genres, 'Rock');
+  assert.equal(rel.type, 'Compilation');
+  assert.equal(rel.tracks[0].number, 0);
+  assert.equal(Albums.normalizeRelease({ 'release-group': { 'primary-type': 'EP' } }).type, 'EP');
+  assert.equal(Albums.normalizeRelease({ 'release-group': { 'primary-type': 'Single' } }).type, 'Single');
+  assert.equal(Albums.sortName('The Weeknd'), 'Weeknd, The');
+  assert.equal(Albums.sortName('A Perfect Circle'), 'Perfect Circle, A');
+  assert.equal(Albums.sortName('Sangatsu no Phantasia'), 'Sangatsu no Phantasia');
+});
+
+test('matchReleaseFiles uses track and disc tags first and then the other tracks in release order', () => {
+  const rel = { tracks: [
+    { disc: 1, number: 1, title: 'One' }, { disc: 1, number: 2, title: 'Two' }, { disc: 1, number: 3, title: 'Three' },
+    { disc: 2, number: 1, title: 'D2 One' },
+  ] };
+  const m = Albums.matchReleaseFiles(rel, [
+    { track: '3', disc: '1' }, { track: '', disc: '' }, { track: '1', disc: '2' }, { track: '', disc: '' },
+  ]);
+  assert.equal(m[0].title, 'Three');
+  assert.equal(m[1].title, 'One');
+  assert.equal(m[2].title, 'D2 One');
+  assert.equal(m[3].title, 'Two');
+  const short = Albums.matchReleaseFiles({ tracks: [{ disc: 1, number: 1, title: 'Only' }] }, [{ track: '5' }, { track: '6' }]);
+  assert.equal(short[0].title, 'Only');
+  assert.equal(short[1], null);
+  const noTags = Albums.matchReleaseFiles(rel, [{}, {}]);
+  assert.equal(noTags[0].title, 'One');
+  assert.equal(noTags[1].title, 'Two');
+});
+
+test('caaRelease lists front, back and booklet images with 250/500/1200 links and caaImageUrl picks sizes', async () => {
+  const id = '22222222-2222-2222-2222-222222222222';
+  let seenUrl = '';
+  const json = { images: [
+    { id: 1, front: true, back: false, types: ['Front'], comment: '', image: 'http://coverartarchive.org/release/x/1.jpg', thumbnails: { '250': 'http://coverartarchive.org/release/x/1-250.jpg', '500': 'http://coverartarchive.org/release/x/1-500.jpg', '1200': 'http://coverartarchive.org/release/x/1-1200.jpg' } },
+    { id: 2, front: false, back: true, types: ['Back'], comment: 'obi', image: 'http://coverartarchive.org/release/x/2.jpg', thumbnails: { '500': 'http://coverartarchive.org/release/x/2-500.jpg' } },
+    { id: 3, front: false, back: false, types: ['Booklet'], comment: '', image: 'http://coverartarchive.org/release/x/3.jpg', thumbnails: {} },
+  ] };
+  const res = await Albums.caaRelease(id, { fetch: async (url) => { seenUrl = url; return { ok: true, status: 200, json: async () => json }; } });
+  assert.equal(seenUrl, 'https://coverartarchive.org/release/' + id);
+  assert.equal(res.ok, true);
+  assert.equal(res.images.length, 3);
+  assert.equal(res.images[0].front, true);
+  assert.equal(res.images[0].image, 'https://coverartarchive.org/release/x/1.jpg');
+  assert.equal(res.images[0].thumbs[1200], 'https://coverartarchive.org/release/x/1-1200.jpg');
+  assert.equal(res.images[1].back, true);
+  assert.equal(res.images[1].comment, 'obi');
+  assert.equal(Albums.caaImageUrl(res.images[0], 250), 'https://coverartarchive.org/release/x/1-250.jpg');
+  assert.equal(Albums.caaImageUrl(res.images[0], 500), 'https://coverartarchive.org/release/x/1-500.jpg');
+  assert.equal(Albums.caaImageUrl(res.images[0], 1200), 'https://coverartarchive.org/release/x/1-1200.jpg');
+  assert.equal(Albums.caaImageUrl(res.images[1], 250), 'https://coverartarchive.org/release/x/2-500.jpg');
+  assert.equal(Albums.caaImageUrl(res.images[1], 1200), 'https://coverartarchive.org/release/x/2.jpg');
+  assert.equal(Albums.caaImageUrl(res.images[2], 500), 'https://coverartarchive.org/release/x/3.jpg');
+  assert.equal(Albums.caaTypeLabel(res.images[0]), 'Front');
+  assert.equal(Albums.caaTypeLabel(res.images[1]), 'Back');
+  assert.equal(Albums.caaTypeLabel({ front: true, back: false, types: [] }), 'Front');
+  assert.equal(Albums.caaTypeLabel({ types: [] }), 'Image');
+  const none = await Albums.caaRelease(id, { fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+  assert.equal(none.ok, true);
+  assert.equal(none.images.length, 0);
+  assert.match(none.note, /no cover art/);
+  const err = await Albums.caaRelease(id, { fetch: async () => ({ ok: false, status: 500, json: async () => ({}) }) });
+  assert.equal(err.ok, false);
+  assert.match(err.error, /500/);
+  const bad = await Albums.caaRelease('nope', { fetch: async () => ({}) });
+  assert.equal(bad.ok, false);
+});
