@@ -1016,6 +1016,16 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-album-meta { font-size: 11.5px; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
 .fc-album-cand-acts { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fc-album-cand-acts .fc-mini { margin-left: 0; text-decoration: none; display: inline-block; padding: 2px 8px; }
+.fc-album-cand { display: flex; gap: 8px; align-items: flex-start; }
+.fc-album-cand-in { flex: 1 1 auto; min-width: 0; }
+.fc-cover { flex: 0 0 auto; width: 56px; height: 56px; object-fit: cover; border-radius: 7px; border: 1px solid var(--line); background: #fff; }
+.fc-album-srcbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin: 2px 0 6px; font-size: 12px; }
+.fc-album-srcbar label { font-weight: 600; color: var(--ink-2); }
+.fc-album-srcbar select, .fc-album-srcbar input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: 12.5px var(--sans); max-width: 100%; }
+.fc-album-srcbar input { flex: 1 1 170px; min-width: 0; }
+.fc-album-srcbar select:focus, .fc-album-srcbar input:focus { outline: 2px solid #e7a13b; outline-offset: 1px; }
+.fc-album-weblinks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 3px 0 2px; font-size: 11.5px; }
+.fc-album-weblinks .fc-album-link { text-decoration: none; display: inline-block; padding: 1px 7px; }
 .fc-album-note { font-size: 12px; color: var(--dim); margin: 4px 0 6px; }
 .fc-album-err { color: var(--bad); font-size: 12.5px; margin: 6px 0; }
 .fc-album-item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; background: var(--card); }
@@ -1042,6 +1052,16 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-lvl:hover { border-color: #b45309; color: #8a4b08; }
 .fc-lvl:focus-visible { outline: 2px solid #e7a13b; outline-offset: 1px; }
 .fc-fold-acts .fc-lvl { align-self: center; }
+.fc-tagwrap { margin-top: 14px; }
+.fc-taghead { font-size: 12.5px; margin-bottom: 5px; }
+.fc-tagscroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--card); }
+.fc-tagtable { border-collapse: collapse; width: 100%; min-width: 1120px; font-size: 12px; }
+.fc-tagtable th { text-align: left; font: 600 11px/1.3 var(--sans); color: var(--ink-2); padding: 6px 8px; background: #fffdf8; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.fc-tagtable td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; max-width: 210px; overflow-wrap: anywhere; }
+.fc-tagtable tr:last-child td { border-bottom: 0; }
+.fc-tagfile { min-width: 170px; }
+.fc-tagfile button { border: 0; background: transparent; padding: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); overflow-wrap: anywhere; }
+.fc-tagfile button:hover { text-decoration-color: currentColor; }
 /* ---------- album rename preview ---------- */
 .fc-rename-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px; }
 .fc-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; line-height: 1.4; cursor: pointer; }

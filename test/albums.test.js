@@ -550,3 +550,127 @@ test('Build 81: folder levels follow a renamed folder', () => {
   /* No rows: the stored levels stay as they are. */
   assert.deepEqual(Albums.renameLevels(stored, 'Music', []), stored);
 });
+
+function id3Raw(frames) {
+  const body = [];
+  for (const [id, data] of frames) {
+    const h = Buffer.alloc(10);
+    h.write(id, 0, 'ascii');
+    h.writeUInt32BE(data.length, 4);
+    body.push(h, data);
+  }
+  const payload = Buffer.concat(body);
+  const h = Buffer.alloc(10);
+  h.write('ID3', 0, 'ascii');
+  h[3] = 3;
+  const sz = payload.length;
+  h[6] = (sz >> 21) & 0x7f; h[7] = (sz >> 14) & 0x7f; h[8] = (sz >> 7) & 0x7f; h[9] = sz & 0x7f;
+  return Buffer.concat([h, payload]);
+}
+
+test('Build 82: reads Composer, Comment and BPM tags', () => {
+  const txt = (s) => Buffer.concat([Buffer.from([3]), Buffer.from(s, 'utf8')]);
+  const tag = id3Raw([
+    ['TIT2', txt('Song')],
+    ['TCOM', txt('Kenshi Yonezu')],
+    ['TBPM', txt('128')],
+    ['COMM', Buffer.concat([Buffer.from([3]), Buffer.from('eng'), Buffer.from([0]), Buffer.from('Recorded live', 'utf8')])],
+  ]);
+  const t = Albums.parseTags(tag);
+  assert.equal(t.title, 'Song');
+  assert.equal(t.composer, 'Kenshi Yonezu');
+  assert.equal(t.bpm, '128');
+  assert.equal(t.comment, 'Recorded live');
+  const f = Albums.parseTags(flacBytes(['TITLE=Song', 'COMPOSER=Kenshi Yonezu', 'COMMENT=Great song', 'BPM=140']));
+  assert.equal(f.composer, 'Kenshi Yonezu');
+  assert.equal(f.comment, 'Great song');
+  assert.equal(f.bpm, '140');
+  assert.equal(Albums.parseTags(flacBytes(['BPM=slow']))['bpm'], undefined);
+  const chunk = (id, text) => {
+    const b = Buffer.from(text + '\0', 'ascii');
+    const h = Buffer.alloc(8); h.write(id, 0, 'ascii'); h.writeUInt32LE(b.length, 4);
+    return Buffer.concat([h, b, b.length & 1 ? Buffer.from([0]) : Buffer.alloc(0)]);
+  };
+  const u32 = (n) => { const h = Buffer.alloc(4); h.writeUInt32LE(n, 0); return h; };
+  const info = Buffer.concat([chunk('ICMT', 'Hello'), chunk('IMUS', 'Bach'), chunk('IBPM', '96')]);
+  const list = Buffer.concat([Buffer.from('LIST'), u32(4 + info.length), Buffer.from('INFO'), info]);
+  const wav = Buffer.concat([Buffer.from('RIFF'), u32(4 + list.length), Buffer.from('WAVE'), list]);
+  const r = Albums.parseTags(wav);
+  assert.equal(r.comment, 'Hello');
+  assert.equal(r.composer, 'Bach');
+  assert.equal(r.bpm, '96');
+});
+
+test('Build 82: web search links for Amazon, AllMusic, Discogs, freedb and MusicBrainz', () => {
+  const text = 'Sangatsu no Phantasia 花';
+  const links = Albums.webSearchLinks(text);
+  assert.deepEqual(links.map((l) => l.id), ['amazon', 'allmusic', 'discogs', 'freedb', 'musicbrainz']);
+  const enc = encodeURIComponent(text);
+  assert.equal(links[0].url, 'https://www.amazon.com/s?k=' + enc + '&i=digital-music');
+  assert.equal(links[1].url, 'https://www.allmusic.com/search/albums/' + enc);
+  assert.equal(links[2].url, 'https://www.discogs.com/search/?q=' + enc + '&type=release');
+  assert.equal(links[3].url, 'https://gnudb.org/search.php?query=' + enc);
+  assert.equal(links[4].url, 'https://musicbrainz.org/search?query=' + enc + '&type=release&method=indexed');
+  assert.deepEqual(Albums.webSearchLinks('  '), []);
+});
+
+test('Build 82: cover art comes from the Cover Art Archive for MusicBrainz releases', () => {
+  const id = '76df3287-6cda-33eb-8e9a-044b5e15ffdd';
+  assert.equal(Albums.coverUrl({ id: id, source: 'MusicBrainz' }), 'https://coverartarchive.org/release/' + id + '/front-250');
+  assert.equal(Albums.coverUrl({ id: 'discogs-123', source: 'Discogs' }), '');
+  assert.equal(Albums.coverUrl({ id: 'mb-1', source: 'MusicBrainz' }), '');
+  assert.equal(Albums.coverUrl({ source: 'iTunes' }), '');
+  assert.equal(Albums.coverUrl(null), '');
+});
+
+test('Build 82: Discogs lookup uses the personal token and makes candidates', async () => {
+  assert.deepEqual(Albums.discogsQuery({ artist: 'A', album: 'B' }), { artist: 'A', release_title: 'B' });
+  assert.deepEqual(Albums.discogsQuery({ text: 'A B' }), { q: 'A B' });
+  const calls = [];
+  const fetchMock = async (url) => {
+    calls.push(url);
+    return { ok: true, status: 200, json: async () => ({ results: [
+      { id: 123, type: 'release', title: 'Sangatsu no Phantasia - 花', year: 2021, country: 'Japan', format: ['CD', 'EP'], label: ['Sacra Music'], catno: 'VVCL-1234' },
+      { id: 456, type: 'release', title: 'Other Artist - Other', year: 2000, format: ['Vinyl', 'Compilation'], label: [], catno: '' },
+      { id: 789, type: 'master', title: 'Skip - Master', year: 1999, format: ['CD'], label: [], catno: '' },
+    ] }) };
+  };
+  const res = await Albums.lookup({ artist: 'Sangatsu no Phantasia', album: '花', type: 'EP' }, { source: 'discogs', discogsToken: 'tok123', fetch: fetchMock });
+  assert.equal(res.source, 'Discogs');
+  assert.equal(res.candidates.length, 2);
+  assert.ok(calls.length === 1);
+  const url = calls[0];
+  assert.ok(url.indexOf('https://api.discogs.com/database/search?') === 0);
+  assert.ok(url.indexOf('token=tok123') > 0);
+  assert.ok(url.indexOf('artist=Sangatsu%20no%20Phantasia') > 0);
+  assert.ok(url.indexOf('release_title=%E8%8A%B1') > 0);
+  assert.ok(url.indexOf('type=release') > 0);
+  const c = res.candidates[0];
+  assert.equal(c.title, '花');
+  assert.equal(c.artist, 'Sangatsu no Phantasia');
+  assert.equal(c.type, 'EP');
+  assert.equal(c.year, '2021');
+  assert.equal(c.label, 'Sacra Music');
+  assert.equal(c.catno, 'VVCL-1234');
+  assert.equal(c.source, 'Discogs');
+  assert.equal(c.url, 'https://www.discogs.com/release/123');
+  assert.equal(res.candidates[1].type, 'Compilation');
+  /* A Discogs candidate name uses the release type tag (EP). */
+  assert.equal(Albums.formatAlbumName({ label: c.label, album: c.title, artist: c.artist, catno: c.catno, year: c.year, type: Albums.releaseTypeOf(c) }), 'Sacra Music - 花 (EP) - Sangatsu no Phantasia - (VVCL-1234) - (2021)');
+  /* No token: a note, no request. */
+  let fetched = false;
+  const noTok = await Albums.lookup({ artist: 'A', album: 'B' }, { source: 'discogs', fetch: async () => { fetched = true; throw new Error('must not fetch'); } });
+  assert.equal(fetched, false);
+  assert.equal(noTok.candidates.length, 0);
+  assert.ok(/token/i.test(noTok.note));
+  /* 401: token message. */
+  const bad = await Albums.lookup({ artist: 'A', album: 'B' }, { source: 'discogs', discogsToken: 'x', fetch: async () => ({ ok: false, status: 401 }) });
+  assert.ok(/401/.test(bad.note));
+  /* A bad token answer has no browser-access header: the browser reports a network error. */
+  const netErr = await Albums.lookup({ artist: 'A', album: 'B' }, { source: 'discogs', discogsToken: 'x', fetch: async () => { throw new TypeError('Failed to fetch'); } });
+  assert.ok(/browser access/i.test(netErr.note));
+  assert.ok(/token/i.test(netErr.note));
+  /* Auto (default) still asks MusicBrainz first and does not ask Discogs. */
+  const mb = await Albums.lookup({ artist: 'A', album: 'B' }, { fetch: async () => ({ ok: true, status: 200, json: async () => ({ releases: [{ id: 'mb-1', title: 'B', score: 100, 'artist-credit': [{ name: 'A' }] }] }) }) });
+  assert.equal(mb.source, 'MusicBrainz');
+});

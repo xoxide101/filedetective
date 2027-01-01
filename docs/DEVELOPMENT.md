@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 81** · 130 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 82** · 134 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,6 +849,14 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 82 adds more lookup sources, cover art and audio tag columns.
+- **Source menu.** The Album names dialog and the Album check card have a **Source** menu: **MusicBrainz, then iTunes** (default), **MusicBrainz**, **iTunes** or **Discogs (needs a token)**. The choice is saved in this browser (`localStorage fc.albumSource.v1`).
+- **Discogs.** With **Discogs** selected, paste a free personal token (Discogs → Settings → Developers → Generate new token); **Save token** keeps it in this browser only (`localStorage fc.discogsToken.v1`). Look up asks the Discogs database search with artist and release title (or one text search), `type=release` and the token; candidates show album, artist, year, label, record number, format and the release type (EP, Single, Compilation). A missing token says so. A refused token shows that Discogs did not answer with browser access (Discogs sends no browser-access header on a refused token), so check the token.
+- **Web search links.** Each row of the Album names dialog and the Album check card has **Search on the web** links: **Amazon**, **AllMusic**, **Discogs**, **freedb (gnudb)** and **MusicBrainz**. They open the search page in a new tab. A web page cannot read Amazon or AllMusic results. freedb closed in 2020; gnudb.org runs the freedb database.
+- **Cover art.** A MusicBrainz candidate shows its front cover from the Cover Art Archive (`https://coverartarchive.org/release/<release id>/front-250`). A cover that does not load is hidden. Discogs and iTunes candidates show no cover.
+- **Audio tags.** FileCraft reads **Composer**, **Comment** and **BPM** from ID3v2 (`TCOM`, `COMM`, `TBPM`), FLAC and Ogg (`COMPOSER`, `COMMENT`, `BPM`), MP4 (`©wrt`, `©cmt`, `tmpo`) and RIFF INFO (`IMUS`, `ICMT`, `IBPM`). The folder panel shows an **Audio tags** table for the audio files in the folder with the columns File, Title, Artist, Album artist, Album, Track, Disc, Year, Genre, Comment, Composer, BPM, Size and Modified. Tags are read from the first 512 KB of each file, once per folder, for up to 300 audio files; nothing is changed on disk. The Album check card also lists Comment, Composer and BPM tags.
+- **Notes.** `js/albums.js` adds `webSearchLinks`, `coverUrl`, `discogsQuery`, `discogsCandidate` and the tag fields `comment`, `composer`, `bpm`; `lookup` takes `source` and `discogsToken`. `test/albums.test.js` has 27 tests. 682 extensions are listed and 610 are supported. Tests: 134 pass.
+
 Build 81 keeps folder levels after a rename, shows levels in the Explorer tree, makes lookup level-aware, and raises name accuracy.
 - **Keep levels after rename.** Folder levels are saved from the top folder of the Case files entry down (the same key in the Explorer tree and the Album names dialog), so a level set in one place shows in the other. When **Rename files on disk** renames a folder, its saved level and the levels of the folders below it move to the new name, also when two names swap.
 - **Levels in the Explorer tree.** A folder with a set or guessed level shows a small chip in the Case files tree, search results, the folder panel and the folder header (solid = set, dashed = guessed). Press the chip for the **Folder level** dialog: set the level of that folder, see the levels above and the folder name it gives, and open **Album names…** for that folder. The **Close** button of the Album names and Folder level dialogs now closes the dialog.
@@ -1664,7 +1672,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             130 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
+test/*.test.js             134 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

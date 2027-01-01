@@ -9,7 +9,7 @@
   /* TV tie-in names: TVアニメ「…」エンディングテーマ「途切れないで」 → the song is 途切れないで. */
   const THEME_RE = /(?:エンディングテーマ|オープニングテーマ|挿入歌|主題歌|イメージソング|エンディング|オープニング)\s*[「『]([^」』]{1,80})[」』]\s*$/;
   const THEME_EN_RE = /(?:ending|opening|insert)\s+theme(?:\s+[^"“]{0,60})?\s*["“]([^"”]{1,80})["”]\s*$/i;
-  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright'];
+  const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright', 'comment', 'composer', 'bpm'];
   const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
 
   function str(v) { return v == null ? '' : String(v); }
@@ -50,6 +50,7 @@
     if (!s) return '';
     if (key === 'year') { const m = s.match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
     if (key === 'track' || key === 'disc') { const m = s.match(/\d+/); return m ? String(Number(m[0])) : ''; }
+    if (key === 'bpm') { const m = s.match(/\d+(?:\.\d+)?/); return m ? m[0] : ''; }
     if (key === 'label' || key === 'copyright') {
       return s.replace(/^[\u2117\u00A9]\s*/g, '').replace(/^(?:19|20)\d{2}\s*/, '').replace(/\s*\.\s*$/, '').trim().slice(0, 120);
     }
@@ -58,10 +59,8 @@
   }
 
   /* ---------- audio tag readers ---------- */
-  function decodeTextBytes(b, start, end) {
-    if (end <= start) return '';
-    const enc = b[start];
-    let p = start + 1;
+  function decodeWithEnc(b, enc, p, end) {
+    if (end <= p) return '';
     if (enc === 0) return latin1(b, p, end);
     if (enc === 3) return utf8Decode(b, p, end);
     let be = false;
@@ -77,6 +76,25 @@
     }
     return out;
   }
+  function decodeTextBytes(b, start, end) {
+    if (end <= start) return '';
+    return decodeWithEnc(b, b[start], start + 1, end);
+  }
+  /* COMM / COM frame: encoding byte, 3-byte language, a short description and then the comment text. */
+  function decodeComment(b, start, end) {
+    if (end <= start) return '';
+    const enc = b[start];
+    let p = start + 4;
+    if (p >= end) return '';
+    if (enc === 0 || enc === 3) {
+      while (p < end && b[p] !== 0) p++;
+      p += 1;
+    } else {
+      while (p + 1 < end && !(b[p] === 0 && b[p + 1] === 0)) p += 2;
+      p += 2;
+    }
+    return p < end ? decodeWithEnc(b, enc, p, end) : '';
+  }
   function syncSafe(b, o) { return ((b[o] & 0x7f) << 21) | ((b[o + 1] & 0x7f) << 14) | ((b[o + 2] & 0x7f) << 7) | (b[o + 3] & 0x7f); }
   function id3v2(b, put) {
     if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) return;
@@ -89,7 +107,7 @@
       if (ver === 4) p += syncSafe(b, p);
       else if (p + 4 <= end) p += 4 + (((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0);
     }
-    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre', TPUB: 'label', TCOP: 'copyright' };
+    const MAP = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist', TALB: 'album', TAL: 'album', TDRC: 'year', TYER: 'year', TYE: 'year', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc', TCON: 'genre', TCO: 'genre', TPUB: 'label', TCOP: 'copyright', TCOM: 'composer', TCM: 'composer', TBPM: 'bpm', TBP: 'bpm' };
     const idLen = ver === 2 ? 3 : 4, hdrLen = ver === 2 ? 6 : 10;
     let guard = 0;
     while (p + hdrLen <= end && guard++ < 4000) {
@@ -103,7 +121,8 @@
       const dstart = p + hdrLen, dend = Math.min(end, dstart + fsize);
       if (fsize <= 0 || dend <= dstart) { p = dstart; continue; }
       const key = MAP[id];
-      if (key) put(key, decodeTextBytes(b, dstart, dend));
+      if (id === 'COMM' || id === 'COM') put('comment', decodeComment(b, dstart, dend));
+      else if (key) put(key, decodeTextBytes(b, dstart, dend));
       p = dend;
     }
   }
@@ -116,6 +135,7 @@
     put('artist', latin1(b, o + 33, o + 63));
     put('album', latin1(b, o + 63, o + 93));
     put('year', latin1(b, o + 93, o + 97));
+    put('comment', latin1(b, o + 97, o + 127));
   }
   function mapVorbisKey(k, v, put) {
     const key = k.toUpperCase().replace(/[_ ]/g, '');
@@ -130,6 +150,9 @@
     else if (key === 'LABEL' || key === 'ORGANIZATION' || key === 'PUBLISHER') put('label', v);
     else if (key === 'CATALOGNUMBER' || key === 'CATALOGID' || key === 'CATALOGNO') put('catno', v);
     else if (key === 'COPYRIGHT') put('copyright', v);
+    else if (key === 'COMMENT' || key === 'DESCRIPTION') put('comment', v);
+    else if (key === 'COMPOSER' || key === 'LYRICIST') put('composer', v);
+    else if (key === 'BPM' || key === 'TEMPO') put('bpm', v);
   }
   function vorbisComments(b, start, end, put) {
     let p = start;
@@ -177,7 +200,7 @@
       }
     }
   }
-  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc', '\u00A9cpy': 'copyright' };
+  const MP4_KEYS = { '\u00A9nam': 'title', '\u00A9ART': 'artist', 'aART': 'albumArtist', '\u00A9alb': 'album', '\u00A9day': 'year', '\u00A9gen': 'genre', 'trkn': 'track', 'disk': 'disc', '\u00A9cpy': 'copyright', '\u00A9wrt': 'composer', '\u00A9cmt': 'comment', 'tmpo': 'bpm' };
   function mp4Ilst(b, start, end, put) {
     let p = start, guard = 0;
     while (p + 8 <= end && guard++ < 300) {
@@ -196,6 +219,8 @@
             const dstart = q + 16, dend = Math.min(ce, q + dsize);
             if (key === 'track' || key === 'disc') {
               if (dstart + 4 <= dend) put(key, String((b[dstart + 2] << 8) | b[dstart + 3]));
+            } else if (key === 'bpm') {
+              if (dstart + 2 <= dend) put(key, String((b[dstart] << 8) | b[dstart + 1]));
             } else put(key, utf8Decode(b, dstart, dend));
           }
           q += dsize;
@@ -250,6 +275,9 @@
             else if (sid === 'IGNR') put('genre', val);
             else if (sid === 'ITRK' || sid === 'IPRT') put('track', val);
             else if (sid === 'ICOP') put('copyright', val);
+            else if (sid === 'ICMT') put('comment', val);
+            else if (sid === 'IMUS') put('composer', val);
+            else if (sid === 'IBPM') put('bpm', val);
             q = ds + ssz + (ssz & 1);
           }
         }
@@ -624,12 +652,92 @@
       source: 'iTunes', url: str(r.collectionViewUrl),
     };
   }
+  /* ---------- web search links, Discogs and cover art ---------- */
+  /* Search pages of the sources Mp3tag also uses. FileCraft cannot read Amazon or AllMusic from a page, so these
+     open the search in a new tab. gnudb.org runs the freedb database (freedb closed in 2020). */
+  function webSearchLinks(text) {
+    const q = collapse(text || '');
+    if (!q) return [];
+    const e = encodeURIComponent(q);
+    return [
+      { id: 'amazon', label: 'Amazon', url: 'https://www.amazon.com/s?k=' + e + '&i=digital-music' },
+      { id: 'allmusic', label: 'AllMusic', url: 'https://www.allmusic.com/search/albums/' + e },
+      { id: 'discogs', label: 'Discogs', url: 'https://www.discogs.com/search/?q=' + e + '&type=release' },
+      { id: 'freedb', label: 'freedb (gnudb)', url: 'https://gnudb.org/search.php?query=' + e },
+      { id: 'musicbrainz', label: 'MusicBrainz', url: 'https://musicbrainz.org/search?query=' + e + '&type=release&method=indexed' },
+    ];
+  }
+  /* Cover Art Archive front cover of a MusicBrainz release (other sources have no MusicBrainz release id). */
+  function coverUrl(rel) {
+    const r = rel || {};
+    const id = str(r.id);
+    if (r.source !== 'MusicBrainz' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return '';
+    return 'https://coverartarchive.org/release/' + id + '/front-250';
+  }
+  /* Discogs database search needs a free personal token. Artist and release title go in separate fields when both
+     are known, else one text search. */
+  const DISCOGS_API = 'https://api.discogs.com';
+  function discogsQuery(x) {
+    const q = {};
+    const s = x || {};
+    const artist = collapse(s.artist || s.altArtist || '');
+    const release = collapse(s.album || s.title || '');
+    if (artist && release) { q.artist = artist; q.release_title = release; }
+    else { const text = collapse(s.text || release || artist || ''); if (text) q.q = text; }
+    return q;
+  }
+  function discogsCandidate(r) {
+    const raw = collapse(r && r.title || '');
+    const cut = raw.indexOf(' - ');
+    const artist = cut > 0 ? raw.slice(0, cut).trim() : '';
+    const title = cut > 0 ? raw.slice(cut + 3).trim() : raw;
+    const formats = (Array.isArray(r.format) ? r.format : (r.format ? [r.format] : [])).map((f) => collapse(f)).filter(Boolean);
+    const fl = (' ' + formats.join(' ') + ' ').toLowerCase();
+    let type = '';
+    if (/ compilation /.test(fl)) type = 'Compilation';
+    else if (/ ep /.test(fl)) type = 'EP';
+    else if (/ single /.test(fl)) type = 'Single';
+    else if (/ album | lp /.test(fl)) type = 'Album';
+    const labels = (Array.isArray(r.label) ? r.label : (r.label ? [r.label] : [])).map((l) => collapse(l)).filter(Boolean);
+    const catnos = (Array.isArray(r.catno) ? r.catno : (r.catno ? [r.catno] : [])).map((c) => collapse(c)).filter(Boolean);
+    const year = (str(r.year).match(/(?:19|20)\d{2}/) || [''])[0];
+    return {
+      id: r.id ? 'discogs-' + r.id : '', title: title, artist: artist,
+      year: year, date: year, country: str(r.country), status: '',
+      type: type, tracks: 0, formats: formats.join(', '),
+      label: labels.join(', '), catno: catnos.join(' / '),
+      score: 0, source: 'Discogs', url: r.id ? 'https://www.discogs.com/release/' + r.id : '',
+    };
+  }
   async function lookup(q, opts) {
     const o = opts || {};
     const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
     if (!fetchFn) throw new Error('This browser cannot look up albums.');
     const x = typeof q === 'string' ? { text: q } : (q || {});
     const limit = Math.max(1, Math.min(12, Number(o.limit) || 6));
+    if (o.source === 'discogs') {
+      const token = collapse(o.discogsToken || '');
+      const dq = discogsQuery(x);
+      const text = dq.q || [dq.artist, dq.release_title].filter(Boolean).join(' ');
+      if (!Object.keys(dq).length) return { source: '', query: '', candidates: [], note: 'No album or artist text to look up on Discogs.' };
+      if (!token) return { source: '', query: text, candidates: [], note: 'Discogs needs your free personal token. Set Source to Discogs, paste the token and look up again.' };
+      const params = Object.assign({ type: 'release', per_page: String(limit) }, dq, { token: token });
+      const url = DISCOGS_API + '/database/search?' + Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&');
+      try {
+        const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+        if (res.status === 401) return { source: '', query: text, candidates: [], note: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.' };
+        if (!res.ok) throw new Error('Discogs answered with HTTP ' + res.status + '.');
+        const data = await res.json();
+        const list = ((data && data.results) || []).filter((r) => r && (!r.type || r.type === 'release')).map(discogsCandidate).filter((c) => c.title);
+        if (list.length) return { source: 'Discogs', query: text, candidates: list, note: '' };
+        return { source: 'Discogs', query: text, candidates: [], note: 'Discogs has no release for this search.' };
+      } catch (e) {
+        const msg = (e && e.message) || String(e);
+        /* A bad token answer from Discogs has no browser-access header, so the browser reports a network error. */
+        const note = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
+        return { source: '', query: text, candidates: [], note: note };
+      }
+    }
     let mbErr = '';
     if (o.source !== 'itunes') {
       const mq = musicbrainzQuery(x);
@@ -1005,6 +1113,7 @@
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
+    webSearchLinks, coverUrl, discogsQuery, discogsCandidate,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };
