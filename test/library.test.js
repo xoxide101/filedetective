@@ -12,6 +12,36 @@ const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
 
+test('spine titles drop format words, ISBNs and timestamps but keep real titles', () => {
+  assert.equal(Core.spineTitle('Advanced_CPP_Programming_Cookbook.pdf'), 'Advanced CPP Programming Cookbook');
+  assert.equal(Core.spineTitle('Clean Code 9780132350884 (PDF)'), 'Clean Code');
+  assert.equal(Core.spineTitle('Python Tricks - EPUB'), 'Python Tricks');
+  assert.equal(Core.spineTitle('Go in Action webpdf 2023-08-01T12-16-50Z'), 'Go in Action');
+  assert.equal(Core.spineTitle('Learning PDF'), 'Learning PDF');
+  assert.equal(Core.spineTitle('PDF'), 'PDF');
+});
+
+test('one spine for the same title in different formats, never for two files of one format', () => {
+  const book = (id, title, ext, author) => ({ id, title, ext, author, shelf: 'books' });
+  const sets = Core.spineSets([
+    book(1, 'Clean Code', 'pdf', 'Martin'), book(2, 'Clean Code PDF', 'pdf', ''), book(3, 'Clean_Code', 'epub', ''),
+    book(4, 'Clean Code', 'mobi', 'Someone Else'),
+  ]);
+  assert.deepEqual(sets.map((s) => s.map((e) => e.id)), [[1, 3], [2, 4]]);
+});
+
+test('spine titles break between words over two lines and only then shrink and cut', () => {
+  const measure = (t, size) => t.length * size * 0.5;
+  assert.deepEqual(Art.spineLines('Dune', 200, measure), { size: 14, lines: ['Dune'] });
+  assert.deepEqual(Art.spineLines('Advanced C++ Programming Cookbook', 140, measure).lines, ['Advanced C++', 'Programming Cookbook']);
+  assert.deepEqual(Art.spineLines('Clean Code: A Handbook of Craft', 140, measure).lines, ['Clean Code', 'A Handbook of Craft']);
+  const long = Art.spineLines('one two three four five six seven eight nine ten eleven twelve', 100, measure);
+  assert.equal(long.size, 12);
+  assert.equal(long.lines.length, 2);
+  assert.ok(long.lines[1].endsWith('…'));
+  assert.ok(long.lines.every((l) => measure(l, 12) <= 100));
+});
+
 test('a picture is flagged by where it came from, never guessed', () => {
   assert.equal(Art.autoFlag({}, true), 'original');
   assert.equal(Art.autoFlag({ coverPath: 'a/cover.jpg', coverUrl: 'https://server/cover.jpg' }, true), 'original');

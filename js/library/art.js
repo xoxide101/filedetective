@@ -138,7 +138,43 @@
     return paper > w * h * 0.75 && colour < w * h * 0.03 && lines >= 8 && tall < h * 0.2;
   }
 
-  const model = { FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks, FLAGS, autoFlag, looksLikeText };
+  /* A spine title as one or two lines no longer than `max`: broken only between words, at a
+     subtitle mark if both halves fit, else balanced. Shrinks to the smallest size, then ellipsis. */
+  function spineLines(text, max, measure, sizes) {
+    sizes = sizes || [14, 13, 12];
+    const all = String(text || '').trim();
+    const words = all.split(/\s+/);
+    for (const size of sizes) {
+      const fits = (v) => measure(v, size) <= max;
+      if (fits(all)) return { size, lines: [all] };
+      const mark = /^(.{3,}?)(?:\s+[-–—|]\s+|:\s+)(.{3,})$/.exec(all);
+      if (mark && fits(mark[1]) && fits(mark[2])) return { size, lines: [mark[1], mark[2]] };
+      let best = null;
+      for (let i = 1; i < words.length; i++) {
+        const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+        const wide = Math.max(measure(lines[0], size), measure(lines[1], size));
+        if (wide <= max && (!best || wide < best.wide)) best = { wide, lines };
+      }
+      if (best) return { size, lines: best.lines };
+    }
+    const size = sizes[sizes.length - 1];
+    const cut = (v) => {
+      if (measure(v, size) <= max) return v;
+      const part = v.split(' ');
+      while (part.length > 1 && measure(part.join(' ') + '…', size) > max) part.pop();
+      let out = part.join(' ');
+      // A single word longer than the spine has nowhere else to break.
+      while (out.length > 1 && measure(out + '…', size) > max) out = out.slice(0, -1);
+      return out + '…';
+    };
+    let n = 1;
+    while (n < words.length && measure(words.slice(0, n + 1).join(' '), size) <= max) n++;
+    const first = cut(words.slice(0, n).join(' '));
+    const rest = words.slice(n).join(' ');
+    return { size, lines: rest ? [first, cut(rest)] : [first] };
+  }
+
+  const model = { spineLines, FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks, FLAGS, autoFlag, looksLikeText };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftArtModel = model;
   if (typeof document === 'undefined') return;
@@ -274,6 +310,8 @@
     changed(item);
   }
 
+  const spineName = (item) => (root.FileCraftLibCore ? root.FileCraftLibCore.spineTitle(item.title) : String(item.title || ''));
+
   /* ---------- stand-ins, so every item has all three faces ---------- */
   function drawStandIn(item, face, height, width) {
     const g = geom(item);
@@ -286,10 +324,13 @@
     x.textBaseline = 'middle';
     const who = item.artist || item.author || '';
     if (face === 'spine') {
+      const size = Math.max(9, Math.min(c.width * 0.34, height * 0.07));
+      const font = (n) => '600 ' + n + 'px system-ui, "Segoe UI", sans-serif';
+      const fit = spineLines(spineName(item), height * 0.92, (t, n) => { x.font = font(n); return x.measureText(t).width; }, [size, size * 0.9, size * 0.8]);
       x.translate(c.width / 2, 0);
       x.rotate(Math.PI / 2);
-      x.font = '600 ' + Math.max(9, Math.min(c.width * 0.55, height * 0.09)) + 'px system-ui, sans-serif';
-      x.fillText(item.title + (who ? '  ·  ' + who : ''), height * 0.04, 0, height * 0.92);
+      x.font = font(fit.size);
+      fit.lines.forEach((line, i) => x.fillText(line, height * 0.04, (i - (fit.lines.length - 1) / 2) * fit.size * 1.2));
     } else {
       x.textAlign = 'center';
       x.font = '600 ' + Math.round(height * 0.055) + 'px system-ui, sans-serif';
@@ -316,19 +357,39 @@
     });
   }
 
-  /* One spine on the shelf; shown at 1 mm = 0.8 px high, and at least thick enough to touch. */
-  function spine(item, label, onclick) {
+  /* One spine on the shelf: the title on two lines, the format always in the same place at the foot.
+     A found spine picture replaces the title, never the format label. */
+  let ruler = null;
+  function spine(item, label, onclick, formats) {
     const g = geom(item);
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'lib-spine';
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    const size = { w: Math.max(22, Math.round(g.spine * 2)), h: Math.max(100, Math.min(250, Math.round(g.h * 0.8))) };
+    const who = item.artist || item.author || '';
+    const list = (formats && formats.length ? formats : [item.ext]).filter(Boolean).map((f) => String(f).toUpperCase());
+    b.title = label + (who ? ' · ' + who : '');
+    b.setAttribute('aria-label', b.title + (list.length ? ' · ' + list.join(', ') : ''));
+    const size = { w: Math.max(46, Math.round(g.spine * 2)), h: Math.max(200, Math.min(280, Math.round(g.h * 0.95))) };
     b.style.width = size.w + 'px';
     b.style.height = size.h + 'px';
+    b.style.backgroundColor = colourFor(item.series || item.album || item.title);
     b.addEventListener('click', onclick);
-    paint(b, item, 'spine', size);
+
+    const feet = list.slice(0, 3);
+    ruler = ruler || canvas(1, 1).getContext('2d');
+    const room = size.h - feet.length * 18 - 14;
+    const fit = spineLines(spineName(item), room, (t, n) => { ruler.font = '600 ' + n + 'px system-ui, "Segoe UI", sans-serif'; return ruler.measureText(t).width; });
+    const title = el('span', 'lib-spine-title');
+    title.style.fontSize = fit.size + 'px';
+    const second = fit.lines.length === 1 && who && ruler.measureText(who).width <= room ? who : '';
+    for (const line of fit.lines) title.append(el('span', '', line));
+    if (second) title.append(el('span', 'lib-spine-who', second));
+    const foot = el('span', 'lib-spine-foot');
+    for (const f of feet) foot.append(el('span', 'lib-spine-fmt fmt-' + f.toLowerCase().replace(/[^a-z0-9]/g, ''), f.slice(0, 5)));
+    b.append(title, foot);
+    urlFor(item, 'spine').then((url) => {
+      if (url) { b.style.backgroundImage = 'url("' + url + '")'; b.classList.add('has-art'); }
+    });
     return b;
   }
 

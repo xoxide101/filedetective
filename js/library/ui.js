@@ -521,15 +521,24 @@
       isGroup ? null : el('button', { type: 'button', class: 'lib-more', title: 'More actions', 'aria-label': 'More actions for ' + entry.title, text: '⋯', onclick: () => itemMenu(entry) }));
   }
 
-  function spineOf(entry) {
+  function spineOf(set) {
+    const entry = set[0];
     const head = entry.group ? { ...entry.items[0], title: entry.title } : entry;
-    const label = entry.group ? entry.title + ' (' + entry.items.length + ')' : entry.title;
+    const name = Core.spineTitle(entry.title);
+    const label = entry.group ? name + ' (' + entry.items.length + ')' : name;
+    const formats = Array.from(new Set([].concat(...set.map((e) => [].concat(...(e.items || [e]).map((i) => i.formats || [i.ext]))))));
     return window.FileCraftArt.spine(head, label, () => {
-      if (entry.group) { view.group = entry.key; view.limit = PAGE; render(); } else itemMenu(entry);
-    });
+      if (entry.group) { view.group = entry.key; view.limit = PAGE; render(); } else if (set.length > 1) formatsMenu(name, set); else itemMenu(entry);
+    }, formats);
+  }
+  /* A shared spine still opens each of its files separately. */
+  function formatsMenu(name, set) {
+    const d = dialog(name, ...set.map((item) => el('p', {},
+      el('button', { type: 'button', class: 'btn sm', text: (item.formats || [item.ext]).join(', ').toUpperCase(), onclick: () => { d.close(); itemMenu(item); } }),
+      el('small', { text: ' ' + item.path }))));
   }
   const grid = (entries) => view.spines && window.FileCraftArt
-    ? el('div', { class: 'lib-shelf' }, ...entries.map(spineOf))
+    ? el('div', { class: 'lib-shelf' }, ...Core.spineSets(entries).map(spineOf))
     : el('div', { class: 'lib-grid' }, ...entries.map(card));
 
   /* ---------- the pane can show only what is selected in the file list ---------- */
