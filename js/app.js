@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 105;
+  const BUILD = 106;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -8401,11 +8401,12 @@
   }
   /* ---------- extension list ---------- */
   const Types = (typeof window !== 'undefined' && window.FileCraftTypes) ? window.FileCraftTypes : null;
+  const TestFiles = (typeof window !== 'undefined' && window.FileCraftTestFiles) ? window.FileCraftTestFiles : null;
   const HOW_LABEL = { bytes: 'Found from bytes', text: 'Found from text', alias: 'Alias of', name: 'Name only' };
   const TYPES_ABOUT = {
     supported: '<article class="fc-tacard ok"><h3>✓ Supported extensions</h3>' +
       '<p><b>What this section is for:</b> These types are found from the file itself. FileCraft reads the bytes (a signature or the file structure) or the readable text, then checks the file name. Each one has a made test file in the automated tests.</p>' +
-      '<p>Each row shows how FileCraft finds the type, what it does with the file (view → convert), and, where known, apps that open it. You only need to act if a test fails or a real file gets the wrong name.</p></article>',
+      '<p>Each row shows how FileCraft finds the type, what it does with the file (view → convert), and, where known, apps that open it. Use <b>Test file</b> on a row to make one small valid test file for that type, or <b>Make test files</b> above to make one for every supported extension; both add the files to Case files (Temp, this browser only) and do not change files on disk.</p></article>',
     unsupported: '<article class="fc-tacard warn"><h3>— Unsupported extensions</h3>' +
       '<p><b>What this section is for:</b> These types are known by name only. FileCraft has no byte check for them yet. For these files it says "Only the name says …" and marks them <b>Name only</b>; the bytes are not proof.</p>' +
       '<p><b>This is the to-do list.</b> Each row shows apps that open the file and the next step to add a real check. When a check is added and passes, the row moves to Supported.</p></article>',
@@ -8426,6 +8427,10 @@
     const c = Types ? Types.counts() : { total: all.length, checked: 0, name: 0 };
     const setCount = (id, n) => { const el = $(id); if (el) el.textContent = String(n); };
     setCount('fc-tsw-all', c.total); setCount('fc-tsw-sup', c.checked); setCount('fc-tsw-uns', c.name);
+    const mkAll = $('fc-types-make-all');
+    if (mkAll) mkAll.textContent = 'Make test files (' + c.checked + ')';
+    const canMakeAll = !!(TestFiles && Types && TestFiles.count(all) > 0);
+    if (mkAll) mkAll.disabled = !!state.busy || !canMakeAll;
     document.querySelectorAll('[data-action="types-state"]').forEach((b) => {
       const on = b.dataset.state === st;
       b.classList.toggle('on', on);
@@ -8454,15 +8459,51 @@
       const info = esc(t.mime) + (t.note ? ' · ' + esc(t.note) : '');
       const tools = esc(t.pv) + (t.cv && t.cv !== '—' ? ' → ' + esc(t.cv) : ' · no conversion');
       const extra = (t.app ? '<i class="fc-tapp"><b>Apps that open it:</b> ' + esc(t.app) + '</i>' : '') + (!t.v && t.todo ? '<i class="fc-todo"><b>Next step:</b> ' + esc(t.todo) + '</i>' : '');
+      const canMake = !!(TestFiles && TestFiles.has(t));
+      const act = (t.v ? '<span class="fc-tyes" title="Supported: FileCraft finds this type from the bytes or text, and a made test file passes">✓ Supported</span>' : '<span class="fc-tno" title="Unsupported: name only, no byte test yet">— Unsupported</span>') +
+        (canMake ? '<button class="btn sm fc-tmake" type="button" data-action="types-make-one" data-ext="' + esc(t.ext) + '" data-how="' + esc(t.how) + '" title="Make a small valid test file for .' + esc(t.ext) + ' and add it to Case files">Test file</button>' : '');
       html.push('<div class="fc-trow' + (t.v ? ' is-on' : '') + '">' +
         '<span class="fc-text">.' + esc(t.ext) + '</span>' +
         '<span class="fc-tinfo"><b>' + esc(t.name) + '</b><i>' + info + '</i>' + extra + '</span>' +
         '<span class="fc-thow">' + esc(how) + '<i>' + (t.v ? 'FileCraft: ' : '') + tools + '</i></span>' +
-        (t.v ? '<span class="fc-tyes" title="Supported: FileCraft finds this type from the bytes or text, and a made test file passes">✓ Supported</span>' : '<span class="fc-tno" title="Unsupported: name only, no byte test yet">— Unsupported</span>') +
+        '<span class="fc-tact">' + act + '</span>' +
         '</div>');
     }
     const none = '<div class="fc-msg">No extensions match that search. ' + (st === 'supported' ? 'Press Unsupported to look at the name-only list.' : st === 'unsupported' ? 'Press Supported to look at the checked list.' : '') + '</div>';
     list.innerHTML = html.length ? html.join('') : none;
+  }
+  /* Make test files for the given catalog entries (all supported entries when list is empty) and add them to Case files. */
+  async function makeTypeTestFiles(entries) {
+    if (state.busy) return;
+    if (!TestFiles) { toast('The test file maker is not loaded. Reload the page and try again.'); return; }
+    const all = Types ? Types.types : [];
+    const list = (entries && entries.length ? entries : all).filter((t) => TestFiles.has(t));
+    if (!list.length) { toast('No test file is available for that type.'); return; }
+    const one = list.length === 1;
+    state.busy = true;
+    const mkAll = $('fc-types-make-all');
+    const label = (text, off) => { if (mkAll) { mkAll.textContent = text; mkAll.disabled = !!off; } };
+    label(one ? 'Making the test file…' : 'Making test files…', true);
+    try {
+      const files = [];
+      for (let i = 0; i < list.length; i++) {
+        const s = await TestFiles.build(list[i], all);
+        if (!s) continue;
+        files.push(new File([s.bytes], s.name, { type: s.mime || 'application/octet-stream', lastModified: Date.now() }));
+        if (!one && i > 0 && i % 20 === 0) label('Making test files… ' + (i + 1) + ' of ' + list.length, true);
+      }
+      if (!files.length) { toast('No test file could be made.'); return; }
+      closeTypes();
+      leaveLibrary();
+      await addFiles(files);
+      toast(one ? 'Made ' + files[0].name + ' and added it to Case files.' : 'Made ' + files.length + ' test files and added them to Case files.');
+    } catch (e) {
+      toast('Could not make the test file' + (one ? '' : 's') + ': ' + (e.message || e));
+    } finally {
+      state.busy = false;
+      if (mkAll) mkAll.disabled = false;
+      renderTypes();
+    }
   }
 
   function onAction(btn, ev) {
@@ -8671,6 +8712,16 @@
     if (a === 'types') { openTypes(); return; }
     if (a === 'types-state') { state.types.state = btn.dataset.state; renderTypes(); return; }
     if (a === 'types-close') { closeTypes(); return; }
+    if (a === 'types-make-one') {
+      if (!Types) return;
+      const t = Types.types.find((x) => x.ext === btn.dataset.ext && x.how === btn.dataset.how);
+      if (t) makeTypeTestFiles([t]);
+      return;
+    }
+    if (a === 'types-make-all') {
+      if (Types) makeTypeTestFiles(Types.types.filter((x) => x.v));
+      return;
+    }
     if (a === 'library') { openLibraryScreen(); return; }
     if (a === 'history') { openHistoryDialog(); return; }
     if (a === 'history-search') { runHistorySearch(false); return; }

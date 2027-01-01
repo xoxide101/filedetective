@@ -237,12 +237,12 @@ test('CHANGES.md and code cover move into layout and layout folder names (Build 
   assert.ok(/id="fc-build">Build 10[4-9]</.test(idx), 'index is Build 104 or later');
 });
 
-test('the Library flow of Build 105: Back closes the reader, albums play through, search works on a selection', () => {
+test('the Library flow of Build 106: Back closes the reader, albums play through, search works on a selection', () => {
   const reader = read('js/reader/reader.js'), ui = read('js/library/ui.js'), idx = read('index.html');
   assert.ok(reader.includes("addEventListener('popstate'"), 'Back closes the reader');
   assert.ok(ui.includes('Play album') && ui.includes('function search_('), 'album play and search from a selection');
-  assert.ok(idx.includes('id="fc-build">Build 105<'), 'index is Build 105');
-  assert.ok(read('js/app.js').includes('const BUILD = 105;'), 'app.js writes the same number into the header');
+  assert.ok(idx.includes('id="fc-build">Build 106<'), 'index is Build 106');
+  assert.ok(read('js/app.js').includes('const BUILD = 106;'), 'app.js writes the same number into the header');
 });
 
 test('File details has a Read tab, and the Library view previews the selected item without running its content', () => {
@@ -250,4 +250,15 @@ test('File details has a Read tab, and the Library view previews the selected it
   assert.ok(idx.includes('data-action="read"') && app.includes('FileCraftLibrary.canRead(entry.file.name)') && ui.includes('canRead, read'), 'Read tab');
   assert.ok(idx.includes('js/library/preview.js') && ui.includes('window.FileCraftPreview'), 'preview in the Library view');
   assert.ok(peek.includes("sandbox: ''") && peek.includes("default-src \\'none\\'"), 'preview frame has no scripts and no network');
+});
+
+test('CHANGES.md and code cover test files for all extensions (Build 105)', () => {
+  const app = read('js/app.js'), tf = read('js/testfiles.js'), idx = read('index.html'), css = read('app.css');
+  assert.ok(doc.includes('| **A25** |') && doc.includes('| A25 |') && doc.includes('js/testfiles.js'), 'doc A25 and code map');
+  assert.ok(tf.includes('FileCraftTestFiles') && tf.includes('async function makeAll') && tf.includes('function bmpPicture(') && tf.includes('async function buildZip('), 'testfiles.js module');
+  assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
+  assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
+  assert.ok(idx.includes('id="fc-types-make-all"') && idx.includes('./js/testfiles.js?v=105') &&   /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
+  assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'testfiles.js')), 'testfiles.js exists');
 });
