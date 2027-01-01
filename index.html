@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://xoxide101.github.io/filedetective/docs/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="./app.css?v=104">
-<link rel="stylesheet" href="./js/library/library.css?v=7">
+<link rel="stylesheet" href="./js/library/library.css?v=9">
 <link rel="stylesheet" href="./js/reader/reader.css?v=4">
 </head>
 <body>
@@ -132,6 +132,10 @@
   </aside>
   <div class="fc-side-resizer" id="fc-side-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the Case files panel" aria-valuemin="200" aria-valuemax="900" tabindex="0" title="Drag to resize the Case files panel. Double-click to reset. Arrow keys also resize."></div>
   <section class="fc-main" id="fc-main" aria-label="File report">
+    <div class="fc-viewswitch" role="group" aria-label="What this side shows">
+      <button type="button" id="fc-view-details" aria-pressed="true">File details</button>
+      <button type="button" id="fc-view-library" aria-pressed="false">Library view</button>
+    </div>
     <div class="fc-exp-empty" id="fc-exp-empty" hidden>
       <h2>Explorer</h2>
       <p>Your case files show on the left. Add a file or a folder to read its real type, facts, preview and copies.</p>
@@ -524,7 +528,7 @@
 <script src="./js/ai.js?v=104"></script>
 <script src="./js/tables.js?v=104"></script>
 <script src="./js/history.js?v=104"></script>
-<script src="./js/app.js?v=104-lib6"></script>
+<script src="./js/app.js?v=104-lib7"></script>
 <script src="./js/catalog-browser.js?v=104-lib2"></script>
 <script src="./js/catalog.js?v=104"></script>
 <script src="./js/reader/archive.js?v=3"></script>
@@ -540,6 +544,6 @@
 <script src="./js/library/sources.js?v=12"></script>
 <script src="./js/library/player.js?v=2"></script>
 <script src="./js/library/art.js?v=1"></script>
-<script src="./js/library/ui.js?v=6"></script>
+<script src="./js/library/ui.js?v=7"></script>
 </body>
 </html>

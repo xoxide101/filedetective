@@ -554,7 +554,7 @@
     body = el('main', { class: 'lib-body' });
     box = el('div', { class: 'lib', role: 'dialog', 'aria-label': 'Library', hidden: true },
       el('header', { class: 'lib-bar' },
-        btn('‹ Files', hide), el('b', { text: 'Library' }), search, sort,
+        btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }), search, sort,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
@@ -585,17 +585,40 @@
     }, { root: body, rootMargin: '200px' });
   }
 
+  /* The Library sits in the right-hand pane beside the file list; before any file is open it fills the window. */
+  const app = document.getElementById('fc-app'), main = document.getElementById('fc-main');
+  const VIEW_KEY = 'fc-lib-view';
+  const remember = (on) => { try { localStorage.setItem(VIEW_KEY, on ? '1' : '0'); } catch (e) { /* private window */ } };
+  const wanted = () => { try { return localStorage.getItem(VIEW_KEY) === '1'; } catch (e) { return false; } };
+  const shown = () => !!box && !box.hidden;
+  function place() {
+    const host = app && !app.hidden ? main : null;
+    const parent = host || document.body;
+    if (box.parentNode !== parent) parent.appendChild(box);
+    box.classList.toggle('is-pane', !!host);
+    box.setAttribute('role', host ? 'region' : 'dialog');
+    const open = shown();
+    if (main) main.classList.toggle('show-lib', open && !!host);
+    document.documentElement.classList.toggle('lib-open-page', open && !host);
+    for (const [id, on] of [['fc-view-details', !(open && host)], ['fc-view-library', open && !!host]]) {
+      const b = document.getElementById(id);
+      if (b) b.setAttribute('aria-pressed', String(on));
+    }
+  }
+
   async function show() {
     if (!box) build();
     box.hidden = false;
-    document.documentElement.classList.add('lib-open-page');
+    place();
+    remember(true);
     try { await reload(); } catch (e) { say('The library could not be read: ' + e.message); return; }
     follow();
   }
   function hide() {
     if (!box) return;
     box.hidden = true;
-    document.documentElement.classList.remove('lib-open-page');
+    place();
+    remember(false);
   }
 
   window.addEventListener('fc-lib-art', (e) => {
@@ -605,9 +628,20 @@
     render();
   });
 
-  const opener = document.getElementById('fc-libmode-btn');
-  if (opener) opener.addEventListener('click', show);
-  if (location.hash === '#library') show();
+  /* In the pane, bring it into view too: on a phone it sits below the file list. */
+  const showHere = () => { show(); if (box.classList.contains('is-pane')) main.scrollIntoView({ block: 'nearest' }); };
+  const on = (id, fn) => { const node = document.getElementById(id); if (node) node.addEventListener('click', fn); };
+  on('fc-libmode-btn', () => (shown() && box.classList.contains('is-pane') ? hide() : showHere()));
+  on('fc-view-library', showHere);
+  on('fc-view-details', hide);
+  /* Picking a file in the list shows that file. */
+  const list = document.getElementById('fc-list');
+  if (list) list.addEventListener('click', (e) => { if (shown() && e.target.closest('.fc-item-main')) hide(); }, true);
+  if (app) new MutationObserver(() => {
+    if (shown()) place();
+    else if (!app.hidden && wanted()) show();
+  }).observe(app, { attributes: true, attributeFilter: ['hidden'] });
+  if (location.hash === '#library' || (app && !app.hidden && wanted())) show();
 
   /* The file inspector hands over what is open or ticked there. items: app.js tree items
      ({ kind: 'root', entry } | { kind: 'folder', node } | { kind: 'file', node, fileRec }). */

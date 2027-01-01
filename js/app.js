@@ -1818,9 +1818,9 @@
     const r = READS.find((x) => x[0] === id);
     return '<span class="fc-chip sm fc-read ' + id + '" title="' + r[1] + '" role="img" aria-label="' + r[1] + '">' + r[2] + '</span>';
   }
-  function typeChipHTML(chip, color, read) {
-    const html = '<span class="fc-chip sm" style="--k:' + color + '">' + esc(chip) + '</span>';
-    return read ? '<span class="fc-typecol">' + html + readChipHTML(read) + '</span>' : html;
+  /* The file type chip, then one second slot: the reading type icon, or else the cover picture. */
+  function typeChipHTML(chip, color, read, cover) {
+    return '<span class="fc-typecol"><span class="fc-chip sm" style="--k:' + color + '">' + esc(chip) + '</span>' + (read ? readChipHTML(read) : cover || '') + '</span>';
   }
   /* Music and video keep the small shelf chip; reading matter has the type icon instead. */
   function mediaChip(name, size, path) { return readOf(name, size, path) ? '' : shelfChip(name, size, path); }
@@ -1861,8 +1861,7 @@
       selBoxHTML(key, node.name, sel) +
       '<button class="fc-twisty" type="button" data-action="tree-toggle" data-id="' + entry.id + '" data-path="' + esc(node.relPath) + '" aria-label="' + (open ? 'Collapse ' : 'Expand ') + esc(node.name) + '">' + (open ? '▾' : '▸') + '</button>' +
       '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(node.path) + '">' +
-      coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-tree') +
-      '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
+      typeChipHTML('DIR', '#8a6d1f', '', coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-tree')) +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(node.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
       folderLevelChipHTML(entry, node) +
@@ -1891,8 +1890,7 @@
       selBoxHTML(key, fileRec.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(node.relPath) + '" data-index="' + index + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(fileRec.path) + '">' +
-      (fileRec.file && ALBUM_EXTS.test(fileRec.name) ? coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-tree') : '') +
-      typeChipHTML(info.chip, color, readOf(fileRec.name, fileRec.size, rel)) +
+      typeChipHTML(info.chip, color, readOf(fileRec.name, fileRec.size, rel), fileRec.file && ALBUM_EXTS.test(fileRec.name) ? coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-tree') : '') +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(fileRec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
       '</li>');
@@ -1910,8 +1908,7 @@
       selBoxHTML(key, e.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
-      (ALBUM_EXTS.test(e.name) ? coverSlotHTML(() => (e.sourceFile ? coverUrlForRec(e.sourceFile) : coverUrlForFile(e.file)), 'fc-cov-tree') : '') +
-      typeChipHTML(info.chip, color, readOf((e.file || e).name, e.size, e.name)) +
+      typeChipHTML(info.chip, color, readOf((e.file || e).name, e.size, e.name), ALBUM_EXTS.test(e.name) ? coverSlotHTML(() => (e.sourceFile ? coverUrlForRec(e.sourceFile) : coverUrlForFile(e.file)), 'fc-cov-tree') : '') +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
       '<button class="fc-item-x" data-action="remove" data-id="' + e.id + '" title="Remove from the list" aria-label="Remove ' + esc(e.name) + '">×</button></li>';
@@ -1927,8 +1924,7 @@
         selBoxHTML(key, item.node.name, sel) +
         '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
         '<button class="fc-item-main" type="button" data-action="folder-open" data-id="' + item.entry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" title="' + esc(item.node.path) + '">' +
-        coverSlotHTML(() => folderCoverUrl(item.entry, item.node), 'fc-cov-tree') +
-        '<span class="fc-chip sm" style="--k:#8a6d1f">DIR</span>' +
+        typeChipHTML('DIR', '#8a6d1f', '', coverSlotHTML(() => folderCoverUrl(item.entry, item.node), 'fc-cov-tree')) +
         '<span class="fc-item-text"><span class="fc-item-name">' + esc(item.node.name) + '</span>' +
         '<span class="fc-item-meta">' + meta + '</span></span></button>' + folderLevelChipHTML(item.entry, item.node) + '</li>';
     }
@@ -1960,8 +1956,7 @@
       selBoxHTML(key, rec.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="folder-file" data-id="' + item.folderEntry.id + '" data-key="' + esc(key) + '" data-path="' + esc(item.node.relPath) + '" data-index="' + item.index + '" title="' + esc(rec.path) + '">' +
-      (rec.file && ALBUM_EXTS.test(rec.name) ? coverSlotHTML(() => coverUrlForRec(rec), 'fc-cov-tree') : '') +
-      typeChipHTML(info.chip, color, readOf(rec.name, rec.size, rel)) +
+      typeChipHTML(info.chip, color, readOf(rec.name, rec.size, rel), rec.file && ALBUM_EXTS.test(rec.name) ? coverSlotHTML(() => coverUrlForRec(rec), 'fc-cov-tree') : '') +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(rec.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
       '</li>';
