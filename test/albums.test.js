@@ -1166,3 +1166,48 @@ test('Discogs token test and layout folders keep their names (Build 103)', async
   assert.equal(Albums.renameNameFor(music), 'Music');
   assert.equal(Albums.folderLevelName({ kind: 'folder', name: 'Discographies', level: 'structure', context: {}, en: null, guess: {} }), 'Discographies');
 });
+
+test('layout folder names and move into layout values (Build 104)', () => {
+  assert.equal(typeof Albums.cleanLayoutNames, 'function');
+  assert.deepEqual(Albums.cleanLayoutNames([' Collection ', 'collection', '', 7, 'CD  Rips', 'CD Rips', '  ', 'Vault']), ['Collection', '7', 'CD Rips', 'Vault']);
+  assert.deepEqual(Albums.cleanLayoutNames('nope'), []);
+  assert.equal(Albums.cleanLayoutNames([{ name: 'Archive' }])[0], 'Archive');
+  const many = [];
+  for (let i = 0; i < 80; i++) many.push('Shelf ' + i);
+  assert.equal(Albums.cleanLayoutNames(many).length, 60);
+  for (const n of Albums.STRUCTURE_NAMES) assert.equal(Albums.guessLevel(n), 'structure', n);
+  assert.equal(Albums.guessLevel('Collection'), 'auto');
+  assert.equal(Albums.guessLevel('Collection', ['Collection']), 'structure');
+  assert.equal(Albums.guessLevel('collection', [' Collection ']), 'structure');
+  assert.equal(Albums.guessLevel('My Collection', ['Collection']), 'auto');
+  assert.equal(Albums.guessLevel('Music', ['Collection']), 'structure');
+  assert.equal(Albums.guessLevel('Various Artists - 80s', ['Collection']), 'compilation');
+  const res = Albums.resolveLevels([{ name: 'My Vault' }, { name: 'Lossless' }, { name: 'Sangatsu no Phantasia' }, { name: '四角運命 (2020)' }], { 'My Vault / Lossless / Sangatsu no Phantasia': 'discography' }, ['My Vault']);
+  assert.equal(res[0].level, 'structure');
+  assert.equal(res[1].level, 'structure');
+  assert.equal(res[2].level, 'discography');
+  assert.equal(res[3].context.artist, 'Sangatsu no Phantasia');
+  assert.equal(res[3].context.album, '四角運命');
+  /* A folder level set by hand wins over a custom name. */
+  assert.equal(Albums.resolveLevels([{ name: 'Collection' }], { Collection: 'tracks' }, ['Collection'])[0].level, 'tracks');
+  /* Move into layout values: lookup result and folder context fill the tokens, tag cells fill the rest. */
+  const item = { kind: 'file', name: '03.flac', tags: { title: 'Old', genre: 'Pop', bpm: '120', copyright: '2020 Lab' }, guess: { title: 'Song', artist: 'Singer', albumArtist: 'Artist', album: 'Record', track: '3', disc: '1' }, context: { label: 'Lab', catno: 'CAT-1', year: '2020' } };
+  const t = Albums.layoutTagsFor(item);
+  assert.equal(t.title, 'Song');
+  assert.equal(t.artist, 'Singer');
+  assert.equal(t.albumArtist, 'Artist');
+  assert.equal(t.album, 'Record');
+  assert.equal(t.track, '3');
+  assert.equal(t.label, 'Lab');
+  assert.equal(t.catno, 'CAT-1');
+  assert.equal(t.year, '2020');
+  assert.equal(t.genre, 'Pop');
+  assert.equal(t.bpm, '120');
+  assert.equal(t.copyright, '2020 Lab');
+  /* Folder context fills albumArtist and album when the file guess has none. */
+  const t2 = Albums.layoutTagsFor({ kind: 'file', name: 'x.mp3', tags: {}, guess: { title: 'T', track: '1' }, context: { artist: 'Various Artists', album: 'Hits', year: '2021' } });
+  assert.equal(t2.albumArtist, 'Various Artists');
+  assert.equal(t2.album, 'Hits');
+  assert.equal(t2.year, '2021');
+  assert.equal(t2.title, 'T');
+});

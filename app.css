@@ -1183,3 +1183,9 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-cov-more { align-self: center; }
 .fc-token-note { font-weight: 600; }
 .fc-te-layoutbar { margin-top: 4px; }
+
+/* Build 104: move into layout preview and layout folder names */
+.fc-move-dup { color: var(--bad); font-size: 12px; }
+.fc-layout-name-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.fc-layout-name { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
+.fc-layout-name-msg { margin-top: 8px; color: var(--amber-2); }

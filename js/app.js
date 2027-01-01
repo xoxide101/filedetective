@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 103;
+  const BUILD = 104;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1198,6 +1198,8 @@
     if (state.albumPick && state.dialog === state.albumPick.cfg) state.albumPick = null;
     if (state.discogsDetails && state.dialog === state.discogsDetails.cfg) state.discogsDetails = null;
     if (state.mbDetails && state.dialog === state.mbDetails.cfg) state.mbDetails = null;
+    if (state.albumMove && state.dialog === state.albumMove.cfg) state.albumMove = null;
+    if (state.layoutNames && state.dialog === state.layoutNames.cfg) state.layoutNames = null;
     state.dialog = null;
   }
   /* Backdrop and Escape: when release details came from the picker, go back to the picker and keep its state. */
@@ -2679,6 +2681,12 @@
     if (!level || level === 'auto') delete all[key]; else all[key] = level;
     try { localStorage.setItem(ALBUM_LEVELS_KEY, JSON.stringify(all)); } catch (e) { /* ignore */ }
   }
+  /* Your own layout folder names (Build 104): folders with one of these exact names (any case) are guessed
+     Layout folder (keep), like Music or Lossless. Saved in this browser only (localStorage fc.layoutFolders.v1). */
+  const LAYOUT_NAMES_KEY = 'fc.layoutFolders.v1';
+  function layoutNamesAll() { try { const raw = localStorage.getItem(LAYOUT_NAMES_KEY); const A = window.FileCraftAlbums; const list = raw ? JSON.parse(raw) : []; return A && typeof A.cleanLayoutNames === 'function' ? A.cleanLayoutNames(list) : []; } catch (e) { return []; } }
+  function layoutNamesWrite(list) { const A = window.FileCraftAlbums; const clean = A && typeof A.cleanLayoutNames === 'function' ? A.cleanLayoutNames(list) : []; try { localStorage.setItem(LAYOUT_NAMES_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ } return clean; }
+  function layoutNameBuiltIn(name) { const A = window.FileCraftAlbums; const n = String(name || '').trim().toLowerCase(); return Boolean(n && A && Array.isArray(A.STRUCTURE_NAMES) && A.STRUCTURE_NAMES.some((x) => x.toLowerCase() === n)); }
   function albumLevelOptionsHTML(A, selected, guessed) {
     const sel = selected || 'auto';
     let out = '', open = false, group = '';
@@ -2707,7 +2715,7 @@
     if (!A || !node) return null;
     const nodes = levelChainNodes(entry, node);
     const chain = nodes.map((n) => ({ name: n.name, guess: A.parseName(n.name, { folder: true }) }));
-    const res = A.resolveLevels(chain, albumLevelsAll());
+    const res = A.resolveLevels(chain, albumLevelsAll(), layoutNamesAll());
     for (let i = 0; i < res.length; i++) res[i].node = nodes[i];
     const cur = res[res.length - 1] || null;
     if (cur) cur.chain = res;
@@ -2734,12 +2742,18 @@
     const item = { kind: 'folder', name: node.name, guess: g, en: albumEnMerge(null, node.name, g), level: info.level, context: info.above || {} };
     const name = A.folderLevelName(item);
     const nameLab = A.isReleaseLevel(info.level) || info.level === 'auto' ? 'Album name' : (info.level === 'structure' ? 'Kept name' : (info.level === 'label' ? 'Label name' : (info.level === 'discography' ? 'Discography' : (A.isMediaLevel(info.level) ? 'Media folder' : 'Folder name'))));
+    const nm = String(node.name || '').trim();
+    const inCustom = layoutNamesAll().some((n) => n.toLowerCase() === nm.toLowerCase());
+    const nameBtn = layoutNameBuiltIn(nm) ? '' : (inCustom
+      ? '<button class="btn sm" type="button" data-action="layout-name-remove" data-name="' + esc(nm) + '" title="Folders with this exact name are guessed Layout folder (keep) because the name is in your layout folder names. Select to remove the name.">Remove name from layout names</button>'
+      : '<button class="btn sm" type="button" data-action="layout-name-add" data-name="' + esc(nm) + '" title="Add this folder name to your layout folder names. Folders with this exact name are then guessed Layout folder (keep) in this browser.">Add name to layout names</button>');
     return '<div class="fc-album-levelbar"><label for="fc-dialog-level">This folder is</label>' +
       '<select id="fc-dialog-level" data-level-for="' + esc(info.key) + '" title="' + esc(li.hint) + '">' + albumLevelOptionsHTML(A, info.stored, info.guessed) + '</select>' +
       '<span class="fc-dim">— <b>' + esc(li.label) + '</b>: ' + esc(li.hint) + ' Inside: ' + esc(li.under) + '.</span></div>' +
       (above.length ? '<div class="fc-album-above"><span class="fc-dim">Above:</span> ' + above.join(' <span class="fc-dim">›</span> ') + '</div>' : '') +
       (name ? '<p class="fc-album-item-guess">' + nameLab + ': <strong>' + esc(name) + '</strong></p>' : '') +
-      '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="folder-level-album" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Open the Album names dialog for this folder to see the folders and tracks below it.">Album names…</button></div>';
+      '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="folder-level-album" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Open the Album names dialog for this folder to see the folders and tracks below it.">Album names…</button>' + nameBtn +
+      '<button class="btn sm" type="button" data-action="layout-names-open" data-name="' + esc(nm) + '" title="Manage your own layout folder names. Folders with one of these exact names are guessed Layout folder (keep) in this browser.">Layout folder names…</button></div>';
   }
   function syncFolderLevelDialog() {
     const fl = state.folderLevel;
@@ -2778,7 +2792,7 @@
     const A = window.FileCraftAlbums;
     const nodes = albumFolderChainNodes(ac);
     const chain = nodes.map((n) => ({ name: n.name, guess: A.parseName(n.name, { folder: true }) }));
-    const res = A.resolveLevels(chain, albumLevelsAll());
+    const res = A.resolveLevels(chain, albumLevelsAll(), layoutNamesAll());
     for (let i = 0; i < res.length; i++) res[i].node = nodes[i];
     ac.chain = res;
     ac.cur = res[res.length - 1] || null;
@@ -2796,7 +2810,7 @@
     const items = [];
     for (const d of ac.node.dirs || []) {
       const k = key ? key + ' / ' + d.name : d.name;
-      const stored = albumLevelStored(k), guessed = A.guessLevel(d.name);
+      const stored = albumLevelStored(k), guessed = A.guessLevel(d.name, layoutNamesAll());
       const o = old.get('folder:' + d.name);
       const g = A.folderGuessWithContext(A.parseName(d.name, { folder: true }), ctx);
       items.push({ kind: 'folder', name: d.name, guess: g, en: albumEnMerge(o ? o.en : null, d.name, g), level: stored !== 'auto' ? stored : guessed, stored: stored, guessed: guessed, key: k, context: ctx, res: o ? o.res : null, busy: false, error: o ? o.error : '' });
@@ -2863,12 +2877,14 @@
     const chain = ctx.chain || [], aboveBits = chain.slice(0, -1).map((c) => '<b>' + esc(c.name) + '</b> <span class="fc-pill">' + esc(A.levelInfo(c.level).label) + '</span>');
     let out = '<div class="fc-album-levelbar"><label for="fc-album-level">This folder is</label>' +
       '<select id="fc-album-level" data-album-level="-1" title="' + esc(curInfo.hint) + '">' + albumLevelOptionsHTML(A, cur ? cur.stored : 'auto', cur ? cur.guessed : 'auto') + '</select>' +
-      '<span class="fc-dim">— <b>' + esc(curInfo.label) + '</b>: ' + esc(curInfo.hint) + ' Inside: ' + esc(curInfo.under) + '.</span></div>';
+      '<span class="fc-dim">— <b>' + esc(curInfo.label) + '</b>: ' + esc(curInfo.hint) + ' Inside: ' + esc(curInfo.under) + '.</span>' +
+      '<button class="btn sm" type="button" data-action="layout-names-open" data-name="' + esc(ctx.node.name) + '" title="Manage your own layout folder names (for example Collection or CD Rips). Folders with one of these exact names are guessed Layout folder (keep) in this browser.">Layout folder names…</button></div>';
     if (aboveBits.length) out += '<div class="fc-album-above"><span class="fc-dim">Above:</span> ' + aboveBits.join(' <span class="fc-dim">›</span> ') + '</div>';
     out += albumSourceBarHTML();
     out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
       '<button class="btn sm" type="button" data-action="album-folder-copyall" title="Copy every combined album and track name in this folder, one name on each line">Copy all names</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-renames" title="Show the new folder and file names. Pick the names to change, confirm, and only then FileCraft renames them on disk.">Rename preview…</button>' +
+      (ctx.items.some((it) => it.kind === 'file') ? '<button class="btn sm" type="button" data-action="album-folder-move" title="Move the audio files in this folder into a saved layout tree (for example Music / Lossless / Artist / (Year) Album). You see the old and new path first, then confirm.">Move into layout…</button>' : '') +
       (ctx.items.some((it) => albumFolderCanLookup(A, it)) ? '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button>' : '') + '</span></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
@@ -3569,6 +3585,304 @@
     if (r && entry && r.node) openAlbumFolderDialog(entry, r.node);
   }
 
+  /* ---------- Album names: move audio files into a layout tree (Build 104) ---------- */
+  const MOVE_MASK_KEY = 'fc.moveMask.v1';
+  const MOVE_DEFAULT_MASK = '%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%';
+  function albumMoveDefaultMask() { try { return String(localStorage.getItem(MOVE_MASK_KEY) || '').trim() || MOVE_DEFAULT_MASK; } catch (e) { return MOVE_DEFAULT_MASK; } }
+  function albumMoveSaveMask(mask) { try { localStorage.setItem(MOVE_MASK_KEY, String(mask || '').trim().slice(0, 400)); } catch (e) { /* ignore */ } }
+  /* A path from namesFromMask that is safe to move to: folder parts only, no . or .. and no bad characters. */
+  function albumMoveSafePath(p) {
+    const s = String(p || '');
+    if (!s) return '';
+    const parts = s.split('/');
+    for (const part of parts) {
+      if (!part || part === '.' || part === '..' || /[\\:*?"<>|\u0000-\u001f]/.test(part)) return '';
+    }
+    return parts.join('/');
+  }
+  /* New path (from the folder opened in FileCraft) for one audio file row with the layout mask. Uses the values shown in
+     the Album names dialog (lookup result, folder levels above) and the tag cells of the file. */
+  function albumMovePath(mask, it) {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite;
+    if (!A || !Tw || typeof Tw.namesFromMask !== 'function') return '';
+    const ext = (String((it && it.name) || '').match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
+    const tags = typeof A.layoutTagsFor === 'function' ? A.layoutTagsFor(it) : Object.assign({}, (it && it.tags) || {}, (it && it.guess) || {});
+    return albumMoveSafePath(Tw.namesFromMask(mask, tags, ext));
+  }
+  function albumMoveRows(st, mask) {
+    const rows = [], seen = {};
+    (st.items || []).forEach((it, i) => {
+      if (!it || it.kind !== 'file') return;
+      const nn = albumMovePath(mask, it);
+      if (!nn) return;
+      const oldRel = st.relDir ? st.relDir + '/' + it.name : it.name;
+      if (nn === oldRel) return;
+      const key = nn.toLowerCase();
+      const dup = !!seen[key];
+      if (!dup) seen[key] = true;
+      rows.push({ oldName: oldRel, newName: nn, fileName: it.name, kind: 'file', on: !dup, dup: dup, index: i });
+    });
+    return rows;
+  }
+  function albumMoveCount(r) { return (r && r.rows ? r.rows : []).filter((x) => x.on).length; }
+  async function openAlbumMove() {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite, ctx = state.albumFolder;
+    if (!A || !Tw || !ctx || ctx.running) return;
+    if (!(ctx.items || []).some((it) => it && it.kind === 'file')) { toast('This folder has no audio files to move.'); return; }
+    const entry = state.entries.find((x) => x.id === ctx.entryId);
+    if (!entry) return;
+    if ((ctx.items || []).some((it) => it && it.kind === 'file' && it.tags === undefined)) { toast('Reading the tags…'); try { await albumFolderFillTags(ctx); } catch (e) { /* use the tags that are there */ } }
+    const nodes = levelChainNodes(entry, ctx.node);
+    const base = nodes[0] || ctx.node;
+    const relDir = nodes.slice(1).map((n) => n.name).join('/');
+    state.albumMove = { entryId: ctx.entryId, node: ctx.node, items: ctx.items, base: base, baseName: base.name, relDir: relDir, mask: albumMoveDefaultMask(), rows: [], step: 'layout', result: null, msg: '', cfg: null };
+    state.albumFolder = null;
+    renderAlbumMove();
+  }
+  function albumMoveStepHTML(r) {
+    if (r.step === 'layout') {
+      let out = '<p>Move the audio files from <strong>' + esc(r.relDir || r.baseName) + '</strong> into a layout tree in <strong>' + esc(r.baseName) + '</strong>.</p>' +
+        '<div class="fc-album-srcbar"><label for="fc-move-preset">Layout</label><select id="fc-move-preset" aria-label="Layout">' + tagLayoutOptionsHTML(r.mask, 'Choose a saved layout…') + '</select></div>' +
+        '<div class="fc-album-srcbar"><label for="fc-move-mask">Layout mask</label><input id="fc-move-mask" value="' + esc(r.mask) + '" placeholder="%albumartist%/(%year%) - %album%/$num(%track%,2) - %title%" autocomplete="off" spellcheck="false"></div>' +
+        '<div class="fc-dim">New paths start inside the folder you opened in FileCraft: <strong>' + esc(r.baseName) + '</strong>. Do not write that folder name again at the start of the mask. A / makes a folder: each part is a folder name and the last part is the file name. Tokens use the values in the Album names dialog (lookup results and the folder levels above) and the tag cells of the file: %quality% is Lossless or Lossy from the file type, %format% is the file type in capitals. Only the audio files directly in this folder move. Folders that are already there stay where they are. FileCraft does not overwrite a file.</div>';
+      if (r.msg) out += '<div class="fc-rename-err">' + esc(r.msg) + '</div>';
+      return out;
+    }
+    if (r.step === 'pick') {
+      const n = albumMoveCount(r);
+      let out = '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim" id="fc-move-count">' + n + ' of ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' selected.</span><span class="fc-album-item-act"><button class="btn sm" type="button" data-action="album-move-all">All</button><button class="btn sm" type="button" data-action="album-move-none">None</button></span></div>';
+      out += '<p>These files get a new path from the layout mask <code>' + esc(r.mask) + '</code>. Untick a file to keep it where it is. Nothing is changed until you select <strong>Yes</strong> on the next step.</p><div class="fc-rename-list">';
+      r.rows.forEach((x, i) => {
+        out += '<label class="fc-rename-row"><input type="checkbox" data-move-row="' + i + '"' + (x.on ? ' checked' : '') + '><span class="fc-chip sm" style="--k:#57534e">FILE</span><span class="fc-rename-old">' + esc(x.oldName) + '</span><span class="fc-rename-arrow" aria-hidden="true">→</span><span class="fc-rename-new">' + esc(x.newName) + '</span>' + (x.dup ? ' <span class="fc-move-dup">Same new path as another file</span>' : '') + '</label>';
+      });
+      out += '</div>';
+      if (r.msg) out += '<div class="fc-rename-err">' + esc(r.msg) + '</div>';
+      return out;
+    }
+    if (r.step === 'confirm') {
+      const on = r.rows.filter((x) => x.on);
+      let out = '<p><strong>Move ' + on.length + ' file' + (on.length === 1 ? '' : 's') + ' into the layout in "' + esc(r.baseName) + '"?</strong></p><p class="fc-dim">FileCraft makes the new folders and moves the files on your disk. Folders that are already there stay where they are. Old folders that become empty stay on disk. A file is never overwritten: if a file with the new name is already there, that file is not moved. FileCraft cannot undo this move.</p><ul class="fc-rename-confirm">';
+      on.forEach((x) => { out += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
+      out += '</ul>';
+      return out;
+    }
+    if (r.step === 'busy') { const n = albumMoveCount(r); return '<p>Moving ' + n + ' file' + (n === 1 ? '' : 's') + ' into the layout…</p>'; }
+    if (r.step === 'done') {
+      const res = r.result || { done: [], errors: [] };
+      let out = '<p><strong>' + res.done.length + ' moved</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not moved.' : '.') + '</p>';
+      if (res.done.length) { out += '<ul class="fc-rename-done">'; res.done.forEach((x) => { out += '<li>✓ ' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; }); out += '</ul>'; }
+      if (res.errors.length) { out += '<ul class="fc-rename-err">'; res.errors.forEach((x) => { out += '<li>✗ ' + esc(x) + '</li>'; }); out += '</ul>'; }
+      return out;
+    }
+    return '';
+  }
+  function renderAlbumMove() {
+    const r = state.albumMove;
+    if (!r) return;
+    const n = albumMoveCount(r);
+    const cfg = {
+      title: r.step === 'done' ? 'Move result' : (r.step === 'confirm' ? 'Confirm move on disk' : (r.step === 'pick' ? 'Move preview' : 'Move into layout')),
+      sub: 'Folder "' + r.node.name + '"', html: albumMoveStepHTML(r), msg: '', buttons: [], wide: true,
+    };
+    if (r.step === 'layout') cfg.buttons = [{ label: 'Cancel', act: closeAlbumMove }, { label: 'Preview', primary: true, act: albumMovePreview }];
+    else if (r.step === 'pick') cfg.buttons = [{ label: 'Back', act: albumMoveBack }, { label: 'Next: confirm (' + n + ')', primary: true, act: albumMoveNext }];
+    else if (r.step === 'confirm') cfg.buttons = [{ label: 'Back', act: albumMoveBack }, { label: 'Yes, move ' + n + ' file' + (n === 1 ? '' : 's'), primary: true, act: albumMoveRun }];
+    else if (r.step === 'busy') cfg.buttons = [{ label: 'Moving…' }];
+    else cfg.buttons = [{ label: 'Close', primary: true, act: closeAlbumMove }];
+    r.cfg = cfg;
+    openDialog(cfg);
+  }
+  function albumMoveSyncPick() {
+    const r = state.albumMove;
+    if (!r || r.step !== 'pick') return;
+    const n = albumMoveCount(r);
+    const cnt = $('fc-move-count');
+    if (cnt) cnt.textContent = n + ' of ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' selected.';
+    const b = document.querySelector('#fc-dialog-acts [data-dialog-act="1"]');
+    if (b) b.textContent = 'Next: confirm (' + n + ')';
+  }
+  function albumMoveSetAll(on) {
+    const r = state.albumMove;
+    if (!r || r.step !== 'pick') return;
+    r.rows.forEach((x) => { x.on = !!on && !x.dup; });
+    document.querySelectorAll('#fc-dialog-body input[data-move-row]').forEach((el) => { const row = r.rows[Number(el.dataset.moveRow)]; el.checked = !!(row && row.on); });
+    albumMoveSyncPick();
+  }
+  function albumMovePreview() {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite, r = state.albumMove;
+    if (!A || !Tw || !r) return;
+    const inp = $('fc-move-mask');
+    const mask = String((inp && inp.value) || r.mask || '').trim();
+    r.mask = mask;
+    if (!mask) { r.msg = 'Type a layout mask first, for example %albumartist%/(%year%) - %album%/$num(%track%,2) - %title%.'; renderAlbumMove(); return; }
+    const rows = albumMoveRows(r, mask);
+    if (!rows.length) { r.msg = 'No audio file in this folder would get a new path with this mask. Check the mask and the tag cells.'; renderAlbumMove(); return; }
+    r.rows = rows; r.msg = ''; r.step = 'pick';
+    albumMoveSaveMask(mask);
+    renderAlbumMove();
+  }
+  function albumMoveNext() {
+    const r = state.albumMove;
+    if (!r || r.step !== 'pick') return;
+    if (!albumMoveCount(r)) { toast('Tick at least one file to move.'); return; }
+    r.step = 'confirm';
+    renderAlbumMove();
+  }
+  function albumMoveBack() {
+    const r = state.albumMove;
+    if (!r) return;
+    if (r.step === 'confirm') { r.step = 'pick'; renderAlbumMove(); return; }
+    if (r.step === 'pick') { r.step = 'layout'; renderAlbumMove(); }
+  }
+  function resetFolderNodeCache(node) {
+    if (!node) return;
+    node.loaded = false; node._albumItems = null; node._tagsDone = false; node._tagsBusy = false; node.error = '';
+    (node.dirs || []).forEach((d) => { if (d && (d.loaded || d.dirs)) resetFolderNodeCache(d); });
+  }
+  async function albumMoveRun() {
+    const Tw = window.FileCraftTagWrite, r = state.albumMove;
+    if (!Tw || !r || r.step !== 'confirm') return;
+    const on = r.rows.filter((x) => x.on).map((x) => ({ oldName: x.oldName, newName: x.newName }));
+    if (!on.length) { r.step = 'pick'; renderAlbumMove(); toast('Nothing was moved.'); return; }
+    let dir = r.base && r.base.handle;
+    if (!dir) {
+      if (typeof window.showDirectoryPicker !== 'function') {
+        r.result = { done: [], errors: ['This folder has no directory handle with edit access, so FileCraft cannot move its files. Use Chrome or Edge, drop the folder in FileCraft, and keep Allow when the browser asks for edit access. Nothing changed.'] };
+        r.step = 'done'; renderAlbumMove(); return;
+      }
+      let handle = null;
+      try { handle = await window.showDirectoryPicker({ id: 'filecraft-album-move', mode: 'readwrite' }); }
+      catch (e) { toast(e && e.name === 'AbortError' ? 'No folder picked. Nothing changed.' : 'Could not open the folder picker: ' + ((e && e.message) || String(e))); return; }
+      if (!handle || handle.kind !== 'directory') { toast('Pick a folder, not a file. Nothing changed.'); return; }
+      if (String(handle.name || '').toLowerCase() !== String(r.baseName || '').toLowerCase()) { toast('Pick the folder "' + r.baseName + '" again. You picked "' + (handle.name || '?') + '". Nothing changed.'); return; }
+      r.base.handle = handle;
+      dir = handle;
+    }
+    let perm = 'granted';
+    try {
+      if (typeof dir.queryPermission === 'function') perm = await dir.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
+    } catch (e) { perm = 'denied'; }
+    if (perm !== 'granted') {
+      r.result = { done: [], errors: ['FileCraft does not have edit access to "' + r.baseName + '". Allow edit access when the browser asks, then try again. Nothing changed.'] };
+      r.step = 'done'; renderAlbumMove(); return;
+    }
+    r.step = 'busy'; r.msg = ''; renderAlbumMove();
+    const done = [], errors = [];
+    for (const x of on) {
+      try { await Tw.moveFileInDir(dir, x.oldName, x.newName); done.push(x); }
+      catch (e) { errors.push(x.oldName + ': ' + ((e && e.message) || String(e))); }
+    }
+    r.result = { done: done, errors: errors };
+    r.step = 'done';
+    if (done.length) {
+      resetFolderNodeCache(r.base);
+      r.node.loaded = false; r.node._albumItems = null; r.node.error = '';
+      try { await loadFolderNode(r.node); } catch (e) { /* shown on the next open */ }
+      renderSidebar();
+    }
+    if (state.albumMove === r) renderAlbumMove();
+  }
+  function closeAlbumMove() {
+    const r = state.albumMove;
+    const entry = r && state.entries.find((x) => x.id === r.entryId);
+    state.albumMove = null;
+    closeDialog();
+    if (!r || !entry) return;
+    const moved = r.result && r.result.done ? r.result.done.length : 0;
+    const left = ((r.node.dirs || []).length) + ((r.node.files || []).filter((f) => ALBUM_EXTS.test(f.name)).length);
+    if (moved && !left) { toast('Moved ' + moved + ' file' + (moved === 1 ? '' : 's') + ' into the layout. Open the new folders in the tree to see them.'); renderSidebar(); return; }
+    openAlbumFolderDialog(entry, r.node);
+  }
+
+  /* ---------- Layout folder names dialog: your own exact folder names guessed as Layout folder (keep) (Build 104) ---------- */
+  function layoutNamesDialogHTML() {
+    const ln = state.layoutNames;
+    if (!ln) return '';
+    const list = layoutNamesAll();
+    let out = '<p>Folders with one of these exact names (any case) are guessed <strong>Layout folder (keep)</strong>. FileCraft keeps their names and uses the folders above them for the words below. Built-in names (Music, Lossless, Albums, Unsorted, …) work too.</p>';
+    out += '<div class="fc-album-srcbar"><label for="fc-layout-name-input">Folder name</label><input id="fc-layout-name-input" value="' + esc(ln.input) + '" placeholder="For example Collection or CD Rips" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="layout-name-add">Add name</button></div>';
+    out += '<div class="fc-layout-name-list">';
+    if (!list.length) out += '<span class="fc-dim">No names of your own yet.</span>';
+    else list.forEach((n) => { out += '<span class="fc-layout-name"><b>' + esc(n) + '</b><button class="btn sm" type="button" data-action="layout-name-remove" data-name="' + esc(n) + '" title="Remove this name from your layout folder names.">Remove</button></span>'; });
+    out += '</div><div class="fc-dim">Saved in this browser only. Folders whose level you set by hand keep that level.</div>';
+    if (ln.msg) out += '<div class="fc-layout-name-msg">' + esc(ln.msg) + '</div>';
+    return out;
+  }
+  function syncLayoutNamesDialog() {
+    const ln = state.layoutNames;
+    if (!ln || !state.dialog || state.dialog !== ln.cfg) return;
+    const body = $('fc-dialog-body');
+    if (body) body.innerHTML = layoutNamesDialogHTML();
+  }
+  function renderLayoutNames() {
+    const ln = state.layoutNames;
+    if (!ln) return;
+    const cfg = { title: 'Layout folder names', sub: 'Folders with these names are guessed Layout folder (keep) in this browser', html: layoutNamesDialogHTML(), msg: '', buttons: [{ label: 'Close', act: closeLayoutNames }], wide: true };
+    ln.cfg = cfg;
+    openDialog(cfg);
+  }
+  function openLayoutNamesDialog(prefill) {
+    const from = state.folderLevel ? 'folderLevel' : (state.albumFolder ? 'albumFolder' : '');
+    state.layoutNames = { input: String(prefill || '').slice(0, 60), cfg: null, from: from, msg: '' };
+    renderLayoutNames();
+  }
+  function closeLayoutNames() {
+    const ln = state.layoutNames;
+    state.layoutNames = null;
+    if (ln && ln.from === 'folderLevel' && state.folderLevel) {
+      const fl = state.folderLevel;
+      const entry = state.entries.find((x) => x.id === fl.entryId);
+      if (entry && fl.node) { fl.node = findFolderNode(entry.node, fl.node.relPath || '') || fl.node; fl.cfg.html = folderLevelHTML(entry, fl.node); openDialog(fl.cfg); return; }
+    } else if (ln && ln.from === 'albumFolder' && state.albumFolder) {
+      const ac = state.albumFolder;
+      ac.cfg.html = albumFolderHTML();
+      openDialog(ac.cfg);
+      return;
+    }
+    closeDialog();
+  }
+  function layoutNamesChanged() {
+    const ac = state.albumFolder;
+    if (ac) albumFolderRebuild(ac);
+    syncFolderLevelDialog();
+    syncAlbumFolderDialog();
+    renderSidebar();
+    const active = state.entries.find((x) => x.id === state.active);
+    if (active && active.type === 'folder') renderMain();
+  }
+  function layoutNameAddFrom(btn) {
+    const A = window.FileCraftAlbums, ln = state.layoutNames;
+    if (!A) return;
+    const inp = ln ? $('fc-layout-name-input') : null;
+    const raw = ln ? String((inp && inp.value) || ln.input || '').trim() : String((btn && btn.dataset && btn.dataset.name) || '').trim();
+    const clean = typeof A.cleanLayoutNames === 'function' ? A.cleanLayoutNames([raw]) : [];
+    const show = (msg) => { if (ln) { ln.msg = msg; syncLayoutNamesDialog(); } else toast(msg); };
+    if (ln) ln.input = raw;
+    if (!clean.length) { show('Type a folder name first.'); return; }
+    const name = clean[0];
+    if (layoutNameBuiltIn(name)) { show('"' + name + '" is a built-in layout folder name. It already works.'); return; }
+    const list = layoutNamesAll();
+    if (list.some((n) => n.toLowerCase() === name.toLowerCase())) { show('"' + name + '" is already in your layout folder names.'); return; }
+    list.push(name);
+    const saved = layoutNamesWrite(list);
+    if (ln) ln.input = '';
+    show('"' + name + '" added. Folders named "' + name + '" are guessed Layout folder (keep). ' + saved.length + ' name' + (saved.length === 1 ? '' : 's') + ' in your list.');
+    layoutNamesChanged();
+  }
+  function layoutNameRemoveFrom(btn) {
+    const A = window.FileCraftAlbums, ln = state.layoutNames;
+    const name = String((btn && btn.dataset && btn.dataset.name) || '').trim();
+    if (!A || !name) return;
+    const list = layoutNamesAll();
+    const left = list.filter((n) => n.toLowerCase() !== name.toLowerCase());
+    const show = (msg) => { if (ln) { ln.msg = msg; syncLayoutNamesDialog(); } else toast(msg); };
+    if (left.length === list.length) { show('"' + name + '" is not in your layout folder names.'); return; }
+    const saved = layoutNamesWrite(left);
+    show('"' + name + '" removed. ' + saved.length + ' name' + (saved.length === 1 ? '' : 's') + ' left in your list.');
+    layoutNamesChanged();
+  }
+
   /* ---------- Tag editor: edit tag cells, save tags into the audio files, masks, functions, Actions, AcoustID ---------- */
   const TAG_ACTIONS_KEY = 'fc.tagActions.v1';
   const TE_ALBUM_FIELDS = ['album', 'albumArtist', 'year', 'genre', 'label', 'disc', 'comment'];
@@ -3654,8 +3968,8 @@
   const TAG_LAYOUTS_KEY = 'fc.tagLayouts.v1';
   function tagLayoutsAll() { try { const raw = localStorage.getItem(TAG_LAYOUTS_KEY); const Tw = window.FileCraftTagWrite; const list = raw ? JSON.parse(raw) : []; return Tw && typeof Tw.cleanLayouts === 'function' ? Tw.cleanLayouts(list) : []; } catch (e) { return []; } }
   function tagLayoutsWrite(list) { const Tw = window.FileCraftTagWrite; const clean = Tw && typeof Tw.cleanLayouts === 'function' ? Tw.cleanLayouts(list) : []; try { localStorage.setItem(TAG_LAYOUTS_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ } return clean; }
-  function tagLayoutOptionsHTML(currentMask) {
-    let out = '<option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (currentMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('');
+  function tagLayoutOptionsHTML(currentMask, placeholder) {
+    let out = '<option value="">' + esc(placeholder || 'Folder templates…') + '</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (currentMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('');
     const saved = tagLayoutsAll();
     if (saved.length) out += '<optgroup label="My saved layouts">' + saved.map((p) => '<option value="' + esc(p.mask) + '"' + (currentMask === p.mask ? ' selected' : '') + '>Saved: ' + esc(p.name) + '</option>').join('') + '</optgroup>';
     return out;
@@ -8163,6 +8477,13 @@
     if (a === 'album-folder-all') { if (state.albumFolder) runAlbumFolderLookupAll(); return; }
     if (a === 'album-folder-copyall') { albumFolderCopyAll(); return; }
     if (a === 'album-folder-renames') { runAlbumFolderRenames(); return; }
+    if (a === 'album-folder-move') { openAlbumMove(); return; }
+    if (a === 'album-move-preview') { albumMovePreview(); return; }
+    if (a === 'album-move-all') { albumMoveSetAll(true); return; }
+    if (a === 'album-move-none') { albumMoveSetAll(false); return; }
+    if (a === 'layout-names-open') { openLayoutNamesDialog(btn.dataset.name || ''); return; }
+    if (a === 'layout-name-add') { layoutNameAddFrom(btn); return; }
+    if (a === 'layout-name-remove') { layoutNameRemoveFrom(btn); return; }
     if (a === 'album-rename-all') { albumRenameSetAll(true); return; }
     if (a === 'album-rename-none') { albumRenameSetAll(false); return; }
     if (a === 'types') { openTypes(); return; }
@@ -8478,6 +8799,15 @@
         if (row) row.on = !!t.checked;
         albumRenameSyncPick();
       }
+      else if (t && t.dataset && t.dataset.moveRow !== undefined && state.albumMove && state.albumMove.step === 'pick') {
+        const row = state.albumMove.rows[Number(t.dataset.moveRow)];
+        if (row) row.on = !!t.checked;
+        albumMoveSyncPick();
+      }
+      else if (t && t.id === 'fc-move-preset' && state.albumMove) {
+        if (t.value) { state.albumMove.mask = t.value; const mi = $('fc-move-mask'); if (mi) mi.value = t.value; }
+        else { const cur = state.albumMove.mask; t.value = Array.from(t.options).some((o) => o.value === cur) ? cur : ''; }
+      }
       else if (t && t.dataset && t.dataset.teF && state.tagEditor) {
         const it = state.tagEditor.files[Number(t.dataset.teI)];
         if (it) {
@@ -8556,6 +8886,8 @@
     document.addEventListener('input', (e) => {
       const t = e.target;
       if (!t) return;
+      if (t.id === 'fc-layout-name-input' && state.layoutNames) { state.layoutNames.input = t.value; return; }
+      if (t.id === 'fc-move-mask' && state.albumMove) { state.albumMove.mask = t.value; return; }
       if (t.id === 'fc-hist-q') histState().q = t.value;
       if (t.id === 'fc-te-release-q' && state.tagEditor && state.tagEditor.release) { state.tagEditor.release.q = t.value; return; }
       if (t.id === 'fc-te-amazon-q' && state.tagEditor && state.tagEditor.release) { state.tagEditor.release.amazonQ = t.value; return; }
@@ -8588,6 +8920,7 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target && e.target.id === 'fc-hist-q') { e.preventDefault(); histState().q = e.target.value; runHistorySearch(false); return; }
+      if (e.key === 'Enter' && e.target && e.target.id === 'fc-layout-name-input') { e.preventDefault(); layoutNameAddFrom(null); return; }
       if (e.key === 'Escape') {
         if (state.dialog) { dialogBackdropClose(); return; }
         hideTreeCtx();

@@ -1415,7 +1415,7 @@
      artist, album, record number, year) and the release type (EP, Single, Compilation). */
   const LEVELS = [
     { id: 'auto', label: 'Auto (guess)', short: 'Auto', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
-    { id: 'structure', label: 'Layout folder (keep)', short: 'Keep', group: 'Structure', under: 'the folders and tracks to organize', keep: true, hint: 'A folder of your saved layout (Music, Lossless, Lossy, Discographies, Albums, Compilations, Soundtracks, Various Artists, Record Labels, Other, Live Recordings, Demos, Bootlegs, Radio Shows, Unsorted). FileCraft keeps its name and sorts the music under it.' },
+    { id: 'structure', label: 'Layout folder (keep)', short: 'Keep', group: 'Structure', under: 'the folders and tracks to organize', keep: true, hint: 'A folder of your layout (Music, Lossless, Lossy, Discographies, Albums, Compilations, Soundtracks, Various Artists, Record Labels, Other, Live Recordings, Demos, Bootlegs, Radio Shows, Unsorted, or a name in your layout folder names). FileCraft keeps its name and sorts the music under it.' },
     { id: 'label', label: 'Record label', short: 'Label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
     { id: 'discography', label: 'Discography (artist)', short: 'Discography', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
     { id: 'album', label: 'Album', short: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
@@ -1441,10 +1441,30 @@
   function mediaLabel(id) { return levelInfo(id).media || ''; }
   /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette).
      Also Japanese words: シングル, ミニアルバム, コンピレーション, ベストアルバム, エンディングテーマ and 主題歌 (single), ディスク, アナログ, カセット. */
-  const STRUCTURE_RE = /^(?:music|lossless|lossy|discographies|albums|compilations|soundtracks|various artists|record labels|other|live recordings|demos|bootlegs|radio shows|unsorted)$/i;
-  function guessLevel(name) {
+  const STRUCTURE_NAMES = ['Music', 'Lossless', 'Lossy', 'Discographies', 'Albums', 'Compilations', 'Soundtracks', 'Various Artists', 'Record Labels', 'Other', 'Live Recordings', 'Demos', 'Bootlegs', 'Radio Shows', 'Unsorted'];
+  const STRUCTURE_RE = new RegExp('^(?:' + STRUCTURE_NAMES.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')$', 'i');
+  /* Your own layout folder names: plain strings. Trim, collapse spaces, drop empty names, skip duplicate names (by case)
+     and keep at most 60. */
+  const MAX_LAYOUT_NAMES = 60;
+  function cleanLayoutNames(list) {
+    const out = [], seen = {};
+    for (const x of Array.isArray(list) ? list : []) {
+      const raw = x && typeof x === 'object' ? x.name : x;
+      const s = collapse(raw).slice(0, 60);
+      if (!s) continue;
+      const key = s.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push(s);
+      if (out.length >= MAX_LAYOUT_NAMES) break;
+    }
+    return out;
+  }
+  function guessLevel(name, custom) {
     const s = collapse(name || '');
     if (!s) return 'auto';
+    const low = s.toLowerCase();
+    if (Array.isArray(custom) && custom.some((n) => collapse(n).toLowerCase() === low)) return 'structure';
     if (STRUCTURE_RE.test(s)) return 'structure';
     if (/\bdiscography\b|ディスコグラフィ/i.test(s)) return 'discography';
     if (/\b(?:compilation|compilations|various artists)\b|コンピレーション|オムニバス|ベストアルバム|ベスト盤/i.test(s) || /(?:^|[\s._\-(\[])v\.?\s?a\.?(?=$|[\s._\-)\]])/i.test(s)) return 'compilation';
@@ -1520,7 +1540,7 @@
   /* Resolve the levels and the context of a chain of folders from the root to the folder in view.
      chain: [{ name, guess }] (guess = parseName(name, { folder: true })). stored: map from path key to level id.
      A level that is not set is guessed from the folder name. */
-  function resolveLevels(chain, stored) {
+  function resolveLevels(chain, stored, custom) {
     const out = [];
     let above = blankContext('auto');
     (Array.isArray(chain) ? chain : []).forEach((c) => {
@@ -1530,7 +1550,7 @@
       const key = prevKey ? prevKey + ' / ' + name : name;
       const raw = stored && typeof stored === 'object' ? stored[key] : '';
       const own = (typeof raw === 'string' && LEVEL_IDS.indexOf(raw) >= 0 && raw !== 'auto') ? raw : 'auto';
-      const guessed = guessLevel(name);
+      const guessed = guessLevel(name, custom);
       const level = own !== 'auto' ? own : guessed;
       const g = c.guess || parseName(name, { folder: true });
       const context = levelContext(level, g, above, name);
@@ -1624,6 +1644,25 @@
       title: g.title || '', titleEn: en && en.title, version: g.version || '',
       type: g.type || c.type || '', tracks: g.tracks || 0,
     });
+  }
+  /* Mask values for a "Move into layout" path from an Album names file row: the values shown in the dialog (folder levels
+     above, lookup result) fill the tokens and the tag cells read from the file fill the rest. */
+  function layoutTagsFor(item) {
+    const it = item || {}, g = it.guess || {}, c = it.context || {}, t = it.tags || {};
+    const out = {};
+    FIELD_KEYS.forEach((k) => { const v = collapse(t[k]); if (v) out[k] = v; });
+    const put = (k, v) => { const s = collapse(v); if (s) out[k] = s; else delete out[k]; };
+    put('title', g.title || t.title);
+    put('artist', g.artist || t.artist);
+    put('albumArtist', g.albumArtist || c.artist || t.albumArtist);
+    put('album', g.album || c.album || t.album);
+    put('track', g.track || t.track);
+    put('disc', g.disc || c.disc || t.disc);
+    put('year', g.year || c.year || t.year);
+    put('label', g.label || c.label || t.label);
+    put('catno', g.catno || c.catno || t.catno);
+    put('genre', g.genre || t.genre);
+    return out;
   }
   /* New name for an Album names dialog row: folder = folder name for its level (album name format for a release),
      file = track name format + its extension. Returns '' when there is nothing to put in the name. */
@@ -1747,7 +1786,8 @@
     webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, discogsDetails, discogsTestToken, retryNote, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, isStructureLevel, guessLevel, levelContext, resolveLevels,
-    folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
+    folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName, layoutTagsFor,
+    STRUCTURE_NAMES, cleanLayoutNames,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftAlbums = api;

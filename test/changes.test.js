@@ -8,9 +8,9 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const doc = read('docs/CHANGES.md');
 
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
-  const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
+  const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D2.4', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20', 'A21', 'A22', 'A23'];
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20', 'A21', 'A22', 'A23', 'A24'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -192,7 +192,7 @@ test('CHANGES.md and code cover Discogs release details, retry countdown and cov
   assert.ok(app.includes("coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero')") && app.includes("coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-row')"), 'covers on folder header and track rows');
   assert.ok(app.includes('function retryText(') && app.includes('onRetry: onRetryCover'), 'UI passes the retry countdown callback');
   assert.ok(css.includes('.fc-covs.fc-cov-hero') && css.includes('.fc-covthumb'), 'cover thumbnail CSS');
-  assert.ok(idx.includes('id="fc-build">Build 101<') || idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<'), 'index is Build 101 or later');
+  assert.ok(idx.includes('id="fc-build">Build 101<') || idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 101 or later');
 });
 
 test('CHANGES.md and code cover picker Details and the folder cover scan limit (Build 102)', () => {
@@ -203,7 +203,7 @@ test('CHANGES.md and code cover picker Details and the folder cover scan limit (
   assert.ok(!app.includes('ALBUM_EXTS.test(f.name))).slice(0, 300)'), 'folder cover does not scan 300 audio files');
   assert.ok(app.includes('function albumDetailsBack(') && app.includes('data-from="pick"') && app.includes("btn.dataset.from === 'pick'"), 'Details in pick dialog returns to picker');
   assert.ok(app.includes("label: d.fromPick && state.albumPick ? 'Back to results' : 'Close'"), 'Back to results label');
-  assert.ok(idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<'), 'index is Build 102 or later');
+  assert.ok(idx.includes('id="fc-build">Build 102<') || idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 102 or later');
 });
 
 test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, scan more covers, layouts and structure folders (Build 103)', () => {
@@ -220,5 +220,19 @@ test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, sc
   assert.ok(app.includes('TAG_LAYOUTS_KEY') && app.includes('tagLayoutsAll') && app.includes('tagLayoutOptionsHTML') && app.includes('te-layout-save') && app.includes('te-layout-del') && app.includes('fc-te-layout-name'), 'saved naming layouts');
   assert.ok(tw.includes('function cleanLayouts(') && tw.includes('cleanLayouts,'), 'cleanLayouts in tagwrite.js');
   assert.ok(css.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more'), 'Scan more cover files CSS');
-  assert.ok(idx.includes('id="fc-build">Build 103<'), 'index is Build 103');
+  assert.ok(idx.includes('id="fc-build">Build 103<') || idx.includes('id="fc-build">Build 104<'), 'index is Build 103 or later');
+});
+
+test('CHANGES.md and code cover move into layout and layout folder names (Build 104)', () => {
+  const app = read('js/app.js'), alb = read('js/albums.js'), css = read('app.css'), idx = read('index.html');
+  assert.ok(doc.includes('| **A24** |') && doc.includes('Move into layout') && doc.includes('fc.layoutFolders.v1'), 'doc A24');
+  assert.ok(doc.includes('| **D2.4** |') && doc.includes('| A24 |') && doc.includes('layoutTagsFor'), 'doc D2.4 and code map A24');
+  assert.ok(alb.includes('const STRUCTURE_NAMES = [') && alb.includes('function cleanLayoutNames(') && alb.includes('function layoutTagsFor('), 'albums.js layout names and move tags');
+  assert.ok(alb.includes('function guessLevel(name, custom)') && alb.includes('function resolveLevels(chain, stored, custom)'), 'custom layout folder names in guessLevel and resolveLevels');
+  assert.ok(app.includes('LAYOUT_NAMES_KEY') && app.includes('layoutNamesAll') && app.includes('openLayoutNamesDialog') && app.includes('layoutNameAddFrom') && app.includes('layoutNameRemoveFrom') && app.includes('layout-names-open'), 'layout folder names UI');
+  assert.ok(app.includes('data-action="album-folder-move"') && app.includes('openAlbumMove') && app.includes('albumMovePreview') && app.includes('albumMoveRun') && app.includes('MOVE_MASK_KEY') && app.includes('albumMoveSafePath'), 'Move into layout dialog');
+  assert.ok(app.includes('moveFileInDir(dir, x.oldName, x.newName)'), 'Move into layout uses moveFileInDir');
+  assert.ok(app.includes('resolveLevels(chain, albumLevelsAll(), layoutNamesAll())') && app.includes('guessLevel(d.name, layoutNamesAll())'), 'dialog passes the custom names');
+  assert.ok(css.includes('.fc-layout-name-list') && css.includes('.fc-move-dup'), 'Build 104 CSS');
+  assert.ok(idx.includes('id="fc-build">Build 104<'), 'index is Build 104');
 });
