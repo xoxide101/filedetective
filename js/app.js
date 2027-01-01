@@ -372,7 +372,8 @@
     const pill = v.nameMatches === true ? ['ok', 'Name agrees'] : v.nameMatches === false ? ['bad', 'Name disagrees'] : ['dim', v.nameExt ? 'Name gives no clue' : 'No extension'];
     const guess = v.confidence === 'guess' ? '<span class="fc-pill warn" title="Only the file name suggests this type">Name only</span>' : '';
     const fixBtn = v.mismatch && v.ext ? '<button class="btn sm" data-action="convert" data-conv="rename" title="Save a copy with the right extension">Save as .' + esc(v.ext) + '</button>' : '';
-    return '<span class="fc-chip" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
+    return (entry.type !== 'folder' && entry.file && ALBUM_EXTS.test(entry.name) ? coverSlotHTML(() => coverUrlForFile(entry.file), 'fc-cov-hero') : '') +
+      '<span class="fc-chip" style="--k:' + kind.color + '">' + esc(chipOf(v)) + '</span>' +
       '<div class="fc-vtext">' +
       '<h2 title="' + esc(entry.name) + '">' + esc(entry.name) + '</h2>' +
       '<p class="fc-vline"><strong>' + esc(v.family) + '</strong> · ' + esc(v.mime) + ' · ' + Hash.size(entry.size) + '</p>' +
@@ -1811,7 +1812,7 @@
       selBoxHTML(key, e.name, sel) +
       '<span class="fc-twisty fc-twisty-gap" aria-hidden="true"></span>' +
       '<button class="fc-item-main" type="button" data-action="select" data-id="' + e.id + '" data-key="' + esc(key) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + esc(e.name) + '">' +
-      (e.sourceFile && ALBUM_EXTS.test(e.name) ? coverSlotHTML(() => coverUrlForRec(e.sourceFile), 'fc-cov-tree') : '') +
+      (ALBUM_EXTS.test(e.name) ? coverSlotHTML(() => (e.sourceFile ? coverUrlForRec(e.sourceFile) : coverUrlForFile(e.file)), 'fc-cov-tree') : '') +
       '<span class="fc-chip sm" style="--k:' + color + '">' + esc(info.chip) + '</span>' +
       '<span class="fc-item-text"><span class="fc-item-name">' + esc(e.name) + '</span>' +
       '<span class="fc-item-meta">' + meta + '</span></span></button>' +
