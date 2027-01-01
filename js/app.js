@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 114;
+  const BUILD = 115;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -5901,7 +5901,9 @@
     res.rows.forEach((r) => {
       const where = (r.folderName || 'Folder') + (r.rel ? ' / ' + r.rel : '');
       const fc = r.folderCounts && Counts ? Counts.short(r.folderCounts) : '';
-      out += '<div class="fc-hist-hit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#57534e">' + (r.inText ? 'TEXT' : 'NAME') + '</span><b>' + esc(r.name || r.rel) + '</b> <span class="fc-dim">' + esc(where) + ' · ' + esc(Hash.size(r.size || 0)) + (fc ? ' · <span class="fc-hist-cnt" title="Items in the folder that holds this file and in its tree">' + esc(fc) + '</span>' : '') + (r.noAccess ? ' · name only, content needs access' : '') + '</span></div>';
+      /* Build 114: a non-text file in an allowed folder is a name hit; say so (PDF, Office, pictures, audio). */
+      const nameOnlyNote = r.noAccess ? ' · name only, content needs access' : (r.nameOnly && !r.inText ? ' · name only' : '');
+      out += '<div class="fc-hist-hit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#57534e">' + (r.inText ? 'TEXT' : 'NAME') + '</span><b>' + esc(r.name || r.rel) + '</b> <span class="fc-dim">' + esc(where) + ' · ' + esc(Hash.size(r.size || 0)) + (fc ? ' · <span class="fc-hist-cnt" title="Items in the folder that holds this file and in its tree">' + esc(fc) + '</span>' : '') + nameOnlyNote + '</span></div>';
       if (r.snippet) out += '<div class="fc-hist-snip">' + histMarked(r.snippet) + '</div>';
       out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="history-hit-open" data-id="' + esc(r.folderId) + '" data-rel="' + esc(r.rel) + '" data-name="' + esc(r.name || '') + '">Open</button>' +
         (r.noAccess ? '<button class="btn sm" type="button" data-action="history-folder-allow" data-id="' + esc(r.folderId) + '">Allow access</button>' : '') + '</div></div>';

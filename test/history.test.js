@@ -100,6 +100,22 @@ test('history: folder hits by name and path', () => {
   assert.equal(H.folderHits(rows, 'disc 1', { mode: 'phrase' }).total, 1);
 });
 
+test('history: name-only file hits match by name and path, not by content', () => {
+  const docs = [
+    { key: '1', folderId: 'f1', folderName: 'Music', rel: 'Alpha/01.mp3', name: '01.mp3', size: 900, mtimeMs: 2000, text: '', nameOnly: true },
+    { key: '2', folderId: 'f1', folderName: 'Music', rel: 'Beta/Sub/cover.jpg', name: 'cover.jpg', size: 500, mtimeMs: 1000, text: '', nameOnly: true },
+    { key: '3', folderId: 'f1', folderName: 'Music', rel: 'notes.txt', name: 'notes.txt', size: 20, mtimeMs: 1500, text: 'paper invoice total' },
+  ];
+  const alpha = H.searchDocs(docs, 'alpha', { limit: 10 });
+  assert.deepEqual(alpha.rows.map((r) => r.name), ['01.mp3']);
+  assert.equal(alpha.rows[0].inText, false);
+  assert.equal(alpha.rows[0].nameOnly, true);
+  assert.equal(H.searchDocs(docs, 'invoice').rows[0].name, 'notes.txt');
+  assert.equal(H.searchDocs(docs, 'cover').rows[0].name, 'cover.jpg');
+  assert.equal(H.searchDocs(docs, 'mp3').total, 1);
+  assert.equal(H.searchDocs(docs, 'zzz').total, 0);
+});
+
 test('history: when labels', () => {
   const now = 1767225600000; /* 2026-01-01 00:00 UTC */
   assert.equal(H.when(now - 10000, now), 'just now');

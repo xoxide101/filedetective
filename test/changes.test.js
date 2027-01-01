@@ -296,7 +296,16 @@ test('CHANGES.md and code cover folder covers, search hit counts and card count 
   assert.ok(app.includes("Tw.imageInfo(buf, '')") && acss.includes('.fc-cov-pick.on') && acss.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more { display: inline-flex; }'), 'folder image files as covers and candidate CSS');
   assert.ok(hist.includes('function dirCounts(') && hist.includes('function folderHits(') && app.includes('folderCounts: H.dirCounts') && app.includes('folderHits(fInput, q') && app.includes('fc-hist-cnt') && app.includes('history-folder-open'), 'history search hit counts');
   assert.ok(css.includes('.lib-card.is-group .lib-open small { white-space: normal;') && ui.includes('lib-search-count') && ui.includes('sub.title = sub.textContent'), 'library card count wrap and search count');
-  assert.ok(idx.includes('./js/covers.js?v=113') && /id="fc-build">Build 11[3-9]</.test(idx) && /js\/library\/ui\.js\?v=1[5-9]/.test(idx) && idx.includes('./js/library/library.css?v=17'), 'index Build 113');
+  assert.ok(idx.includes('./js/covers.js?v=113') && /id="fc-build">Build 11[3-9]</.test(idx) && /js\/library\/ui\.js\?v=1[5-9]/.test(idx) && idx.includes('./js/library/library.css?v=17'), 'index Build 113 or later');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'covers.js')) && fs.existsSync(path.join(ROOT, 'test', 'covers.test.js')), 'covers files exist');
   assert.ok(read('README.md').includes('folder cover thumbnails') && doc.includes('fc.folderCovers.v1'), 'docs mention folder covers');
+});
+
+test('CHANGES.md and code cover name search hits for non-text files (Build 114)', () => {
+  const cat = read('js/catalog-browser.js'), app = read('js/app.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **A31** |') && doc.includes('| A31 |') && doc.includes('name hit'), 'doc A31 and code map');
+  assert.ok(cat.includes('/* Build 114: every scanned file is a name hit') && cat.includes("{ text: '', nameOnly: true }") && cat.includes('tooBig: true'), 'histFolderScan name-only docs');
+  assert.ok(app.includes("r.nameOnly && !r.inText ? ' · name only' : ''"), 'app shows name only on non-text hits');
+  assert.ok(/\.\/js\/catalog-browser\.js\?v=11[4-9]/.test(idx) && /id="fc-build">Build 11[4-9]</.test(idx), 'index Build 114 or later');
+  assert.ok(read('README.md').includes('name hits') && doc.includes('found by name only'), 'docs mention name hits');
 });
