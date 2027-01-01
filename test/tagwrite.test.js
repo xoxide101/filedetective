@@ -571,6 +571,8 @@ test('namesFromMask makes subfolders when the mask has / and drops empty parts',
   assert.equal(Tw.namesFromMask('%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%', { albumArtist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '1', disc: '1', title: 'Koi wa Kirai' }, '.flac'), 'Lossless/Sangatsu no Phantasia/(2020) - 四角運命/1-01 Koi wa Kirai.flac');
   assert.equal(Tw.namesFromMask('%quality%/%albumartist%/(%year%) - %album%/%title%', { albumArtist: 'A', album: 'B', year: '2020', title: 'C' }, 'mp3'), 'Lossy/A/(2020) - B/C.mp3');
   assert.equal(Tw.namesFromMask('%format%/%label%/%album%/%title%', { label: 'Label Co', album: 'Alb', title: 'T' }, '.ogg'), 'OGG/Label Co/Alb/T.ogg');
+  assert.equal(Tw.namesFromMask('Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%', { albumArtist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '1', disc: '1', title: 'Koi wa Kirai' }, '.flac'), 'Music/Lossless/Sangatsu no Phantasia/(2020) - 四角運命/1-01 Koi wa Kirai.flac');
+  assert.equal(Tw.namesFromMask('Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%', { albumArtist: 'The Weeknd', album: 'Beauty Behind the Madness', year: '2015', track: '7', disc: '1', title: 'Often' }, '.mp3'), 'Music/Lossy/The Weeknd/(2015) - Beauty Behind the Madness/1-07 Often.mp3');
   assert.equal(Tw.qualityOf('.FLAC'), 'Lossless');
   assert.equal(Tw.qualityOf('m4a'), 'Lossy');
   assert.equal(Tw.qualityOf('opus'), 'Lossy');

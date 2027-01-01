@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 90;
+  const BUILD = 91;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -3201,6 +3201,7 @@
   const TAG_NAME_PRESETS = [
     { label: 'Album artist / Album / Track - Title', mask: '%albumartist%/%album%/$num(%track%,2) - %title%' },
     { label: 'Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title', mask: '%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%' },
+    { label: 'Music / Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title', mask: 'Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%' },
     { label: 'Artist / (Year) - Album / Track - Title', mask: '%artist%/(%year%) - %album%/$num(%track%,2) - %title%' },
     { label: 'Label / Album / Track - Title', mask: '%label%/%album%/$num(%track%,2) - %title%' },
     { label: 'Discography / Artist / (Year) - Album / Track Title', mask: 'Discography/%albumartist%/(%year%) - %album%/$num(%track%,2) %title%' },
