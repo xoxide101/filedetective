@@ -35,8 +35,22 @@
   }
   const pad = (n) => String(n).padStart(2, '0');
 
+  /* Well-known titles, compared with everything but letters removed. A dated issue of one
+     of these is shelved as a periodical even outside a telling folder. */
+  const NEWSPAPER_NAMES = /wallstreetjournal|newyorktimes|financialtimes|washingtonpost|usatoday|thetimes|sundaytimes|theguardian|theobserver|dailymail|dailytelegraph|dailymirror|losangelestimes|chicagotribune|bostonglobe|newyorkpost|globeandmail|torontostar|lemonde/;
+  const MAGAZINE_NAMES = /theeconomist|newyorker|nationalgeographic|timemagazine|newscientist|scientificamerican|forbesmagazine|wiredmagazine|barrons/;
+
+  /* Which shelves a file can be put on by hand. */
+  function canShelve(name, shelf) {
+    if (AUDIO.test(name)) return shelf === 'music' || shelf === 'books';
+    if (VIDEO.test(name)) return shelf === 'video';
+    if (COMIC.test(name) || BOOK.test(name) || DOC.test(name)) return shelf !== 'music' && shelf !== 'video';
+    return false;
+  }
+
   /* Which shelf a file belongs on. Folder names decide for PDF and text, which have
-     no fixed meaning; outside a telling folder they count as books. */
+     no fixed meaning; outside a telling folder, a dated issue of a known title is a
+     periodical and everything else counts as a book. */
   function shelfFor(name, path) {
     const dirs = String(path || name || '').toLowerCase().replace(/\\/g, '/').split('/').slice(0, -1).join('/');
     if (AUDIO.test(name)) return 'music';
@@ -46,6 +60,11 @@
       if (/newspaper|\bnews\b|gazette/.test(dirs)) return 'newspapers';
       if (/magazine|\bmags?\b|periodical/.test(dirs)) return 'magazines';
       if (/comic|manga|graphic.?novel/.test(dirs)) return 'comics';
+      const letters = stem(name).toLowerCase().replace(/[^a-z]/g, '');
+      if (parseDate(stem(name))) {
+        if (NEWSPAPER_NAMES.test(letters)) return 'newspapers';
+        if (MAGAZINE_NAMES.test(letters)) return 'magazines';
+      }
       return 'books';
     }
     return '';
@@ -54,8 +73,10 @@
   function parseDate(s) {
     const mon = (x) => pad(MONTHS.indexOf(x.toLowerCase().slice(0, 3)) + 1);
     const year = '((?:19|20)\\d\\d)';
+    s = String(s).replace(/_/g, ' ');
     const tries = [
       [/\b((?:19|20)\d\d)[-._ ](0[1-9]|1[0-2])[-._ ](0[1-9]|[12]\d|3[01])\b/, (m) => m[1] + '-' + m[2] + '-' + m[3]],
+      [/\b((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/, (m) => m[1] + '-' + m[2] + '-' + m[3]],
       [new RegExp('\\b([0-3]?\\d)(?:st|nd|rd|th)?[-._ ]+' + MONTH_RE + '[-._, ]+' + year + '\\b', 'i'), (m) => m[3] + '-' + mon(m[2]) + '-' + pad(m[1])],
       [new RegExp('\\b' + MONTH_RE + '[-._ ]+([0-3]?\\d)(?:st|nd|rd|th)?[-._, ]+' + year + '\\b', 'i'), (m) => m[3] + '-' + mon(m[1]) + '-' + pad(m[2])],
       [new RegExp('\\b' + MONTH_RE + '[-._, ]+' + year + '\\b', 'i'), (m) => m[2] + '-' + mon(m[1])],
@@ -66,6 +87,17 @@
       if (m) return { date: build(m), match: m[0] };
     }
     return null;
+  }
+
+  /* "wallstreetjournal TheWallStreetJournal" -> "The Wall Street Journal". */
+  function publication(s) {
+    let words = tidy(s).split(' ').map((w) => (/[a-z][A-Z].*[a-z][A-Z]/.test(w) ? w.replace(/([a-z])([A-Z])/g, '$1 $2') : w)).join(' ').split(' ');
+    const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^the/, '');
+    for (let i = 0; i < words.length && words.length > 1; i++) {
+      const rest = words.slice(0, i).concat(words.slice(i + 1));
+      if (words[i].length > 6 && norm(words[i]) === norm(rest.join(''))) { words = rest; break; }
+    }
+    return words.join(' ');
   }
 
   /* Title, series and order from the file name and folders. */
@@ -96,11 +128,12 @@
       return out;
     }
     if (shelf === 'magazines' || shelf === 'newspapers') {
+      s = s.replace(/_/g, ' ');
       const d = parseDate(s);
       if (d) { out.date = d.date; out.year = d.date.slice(0, 4); s = s.replace(d.match, ' '); }
       const iss = /(?:\bissue|\bno\.?|#)[ ._-]*(\d{1,5})\b/i.exec(s);
       if (iss) { out.index = Number(iss[1]); s = s.replace(iss[0], ' '); }
-      out.series = tidy(s) || tidy(parent);
+      out.series = publication(s) || tidy(parent);
       out.title = out.series + (out.date ? ' — ' + out.date : out.index != null ? ' #' + out.index : '');
       return out;
     }
@@ -228,6 +261,52 @@
     return out;
   }
 
+  /* Move an item to another shelf. What came from the file name is read again for the
+     new shelf; details from tags or sidecar files are kept. */
+  function reshelve(item, shelf) {
+    const before = parseName(item.name, item.path, item.shelf);
+    const after = parseName(item.name, item.path, shelf);
+    const out = Object.assign({}, item, { shelf: shelf });
+    for (const k of Object.keys(after)) if (out[k] == null || out[k] === '' || out[k] === before[k]) out[k] = after[k];
+    return out;
+  }
+
+  /* One entry per identical content hash; the others are listed in `copies`, never deleted.
+     `score` picks which copy to show (higher wins). */
+  function dedupe(items, score) {
+    const rank = score || (() => 0);
+    /* A file FileCraft already had may not be readable yet to hash: same name and size is enough for those. */
+    const named = (it) => String(it.name).toLowerCase() + '|' + it.size + '|' + it.shelf;
+    const linked = new Set(items.filter((i) => i.linked && i.size).map(named));
+    const hashed = new Map();
+    for (const it of items) if (it.hash) hashed.set(named(it), it.hash + '|' + it.size + '|' + it.shelf);
+    const byHash = new Map();
+    for (const it of items) {
+      let k;
+      if (it.hash) k = it.hash + '|' + it.size + '|' + it.shelf;
+      else if (linked.has(named(it))) k = hashed.get(named(it)) || 'named|' + named(it);
+      else continue;
+      if (!byHash.has(k)) byHash.set(k, []);
+      byHash.get(k).push(it);
+    }
+    const hidden = new Set(), shown = new Map();
+    for (const list of byHash.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => rank(b) - rank(a) || (a.added || 0) - (b.added || 0) || cmp(a.path, b.path));
+      shown.set(list[0].id, Object.assign({}, list[0], { copies: list.slice(1).map((x) => x.path) }));
+      for (const x of list.slice(1)) hidden.add(x.id);
+    }
+    return items.filter((i) => !hidden.has(i.id)).map((i) => shown.get(i.id) || i);
+  }
+
+  /* The same kind of file as `like`, for "find more like this" in a folder. */
+  function similar(name, like) {
+    if (AUDIO.test(like)) return AUDIO.test(name);
+    if (VIDEO.test(like)) return VIDEO.test(name);
+    if (COMIC.test(like)) return COMIC.test(name);
+    return ext(name) === ext(like);
+  }
+
   /* "What can I do with this file": a registry other apps can add to.
      register({ id, label, order, test(item), run(item) }). */
   const actions = [];
@@ -241,7 +320,7 @@
     return actions.filter((a) => { try { return a.test(item); } catch (e) { return false; } });
   }
 
-  const api = { SHELVES, AUDIO, VIDEO, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor };
+  const api = { SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

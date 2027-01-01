@@ -1,4 +1,6 @@
 html.lib-open-page { overflow: hidden; }
+.fc-ctx-shelves { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 7px 4px; }
+.fc-lib-ctx .fc-ctx-shelves button { width: auto; border: 1px solid var(--line-2); padding: 4px 9px; }
 .lib { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font-family: var(--sans); }
 .lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--card); }
 .lib-bar b { font-family: var(--serif); font-size: 20px; }
@@ -62,6 +64,9 @@ html.lib-open-page { overflow: hidden; }
 .lib-thumb { display: flex; flex-direction: column; gap: 4px; width: 104px; height: auto; white-space: normal; }
 .lib-thumb img { width: 100%; height: 104px; object-fit: contain; }
 .lib-found p { flex-basis: 100%; }
+.lib.is-drop::after { content: "Drop to add to the Library"; position: absolute; inset: 8px; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 24px; border: 2px dashed var(--amber); border-radius: var(--radius); color: var(--amber); font-size: 16px; font-weight: 600; pointer-events: none; }
+.lib-copies { position: absolute; top: 4px; left: 4px; padding: 1px 6px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line-2); color: var(--ink-2); font-size: 11px; font-style: normal; }
+.lib-crumb h2 { flex: 1; min-width: 0; }
 @media (max-width: 640px) {
   .lib-bar { padding: 8px 10px; gap: 6px; }
   .lib-bar input[type="search"] { order: 9; flex-basis: 60%; }

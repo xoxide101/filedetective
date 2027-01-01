@@ -27,13 +27,32 @@
   const say = (msg) => { statusEl.textContent = msg || ''; };
 
   async function reload() {
-    [items, sources] = await Promise.all([Store.all('items'), Store.all('sources')]);
+    const [all, srcs] = await Promise.all([Store.all('items'), Store.all('sources')]);
+    sources = srcs;
     progress = {};
-    for (const i of items) {
+    for (const i of all) {
       const s = await Store.get('state', Sources.stateKey(i));
       if (s) progress[i.id] = s;
     }
+    /* Of identical files, show the one being read, then one added here, then one that stays readable after a reload. */
+    const passing = new Set(srcs.filter((s) => s.type === 'files' || s.type === 'cases').map((s) => s.id));
+    items = Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1));
     render();
+  }
+
+  /* Take in what the file pages hold, so nothing has to be added a second time. */
+  let following = Promise.resolve();
+  function follow() {
+    following = following.then(async () => {
+      try {
+        if (await Sources.syncFileCraft(say)) {
+          await Sources.markDuplicates(say);
+          await reload();
+        }
+        if (!busy) say('');
+      } catch (e) { say('Could not read FileCraft’s own files: ' + e.message); }
+    });
+    return following;
   }
 
   async function saveState(item, patch) {
@@ -50,12 +69,134 @@
     busy = true;
     try {
       say('Working…');
+      await following;
       const source = await fn(say);
+      await Sources.markDuplicates(say);
       await reload();
-      say(source && source.name ? 'Added ' + source.name + ': ' + source.count + ' items.' : '');
+      say(source && source.message ? source.message : source && source.name ? 'Added ' + source.name + ': ' + source.count + ' items.' : '');
     } catch (e) {
       say(e && e.name === 'AbortError' ? '' : (e && e.message) || String(e));
     } finally { busy = false; }
+  }
+
+  /* ---------- drag and drop, and files sent over from the inspector ---------- */
+  const shelfLabel = (id) => (Core.SHELVES.find((s) => s.id === id) || {}).label || id;
+
+  /* Some browsers never settle the handle request for a dropped folder, so don't wait forever. */
+  const soon = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, 1500, null))]);
+
+  /* Must run inside the drop event: the browser empties dataTransfer afterwards. */
+  function takeDrop(dt) {
+    const list = Array.from(dt.items || []).filter((i) => i.kind === 'file').map((i) => ({
+      file: i.getAsFile(),
+      entry: i.webkitGetAsEntry ? i.webkitGetAsEntry() : null,
+      handle: i.getAsFileSystemHandle ? soon(i.getAsFileSystemHandle().catch(() => null)) : Promise.resolve(null),
+    }));
+    return list.length ? list : Array.from(dt.files || []).map((file) => ({ file, entry: null, handle: Promise.resolve(null) }));
+  }
+
+  async function entryFiles(entry, prefix, out) {
+    if (entry.isFile) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      out.push({ file, path: prefix + entry.name });
+      return;
+    }
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) return;
+      for (const child of batch) await entryFiles(child, prefix + entry.name + '/', out);
+    }
+  }
+
+  async function handleDrop(dropped, shelf) {
+    const picks = [], dirs = [], loose = [];
+    for (const d of dropped) {
+      const handle = await d.handle;
+      if (handle && handle.kind === 'directory') dirs.push(handle);
+      else if (d.entry && d.entry.isDirectory) {
+        try { await entryFiles(d.entry, '', loose); } catch (e) { say('A dropped folder could not be read.'); }
+      } else if (d.file) picks.push({ file: d.file, handle: handle || null });
+    }
+    if (loose.length) {
+      /* No folder handle: keep the folder names, which series and shelves are read from. */
+      for (const f of loose) Object.defineProperty(f.file, 'webkitRelativePath', { value: f.path, configurable: true });
+    }
+    addDialog({ picks, dirs, folderFiles: loose.map((f) => f.file) }, shelf);
+  }
+
+  /* what: { picks: [{file, handle}], dirs: [handle], folderFiles: [File], similar: [File] } */
+  function addNow(what, shelf, extra) {
+    const picks = (what.picks || []).concat(extra || []), dirs = what.dirs || [], folderFiles = what.folderFiles || [];
+    task(async (p) => {
+      const notes = [];
+      for (const dir of dirs) { const s = await Sources.addHandle(dir, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
+      if (folderFiles.length) { const s = await Sources.addFiles(folderFiles, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
+      if (picks.length) {
+        const r = await Sources.addPicked(picks, p, shelf);
+        notes.push(r.added + ' added' + (r.duplicates ? ', ' + r.duplicates + ' already in the library' : '') + (r.skipped ? ', ' + r.skipped + ' not a supported type' : '') + (r.session ? ' (' + r.session + ' will need adding again after a reload)' : ''));
+      }
+      if (shelf) { view.shelf = shelf; view.group = null; }
+      return { message: 'Library: ' + notes.join('; ') + '.' };
+    });
+  }
+
+  function addDialog(what, preferred) {
+    const picks = what.picks || [], dirs = what.dirs || [], folderFiles = what.folderFiles || [], similar = what.similar || [];
+    const names = [...picks.map((p) => p.file.name), ...folderFiles.map((f) => f.name)];
+    const shelves = Core.SHELVES.filter((s) => dirs.length || names.some((n) => Core.canShelve(n, s.id)));
+    if (!shelves.length) return say('Nothing there can go in the Library (music, video, books, comics, magazines or newspapers).');
+    const guesses = new Set(picks.map((p) => Core.shelfFor(p.file.name, p.file.name)).filter(Boolean));
+    const guess = !dirs.length && !folderFiles.length && guesses.size === 1 ? shelfLabel([...guesses][0]) : '';
+    const select = el('select', { 'aria-label': 'Shelf' },
+      el('option', { value: '', text: guess ? 'Automatic (' + guess + ')' : 'Automatic (by type and folder name)' }),
+      ...shelves.map((s) => el('option', { value: s.id, text: s.label })));
+    if (shelves.some((s) => s.id === preferred)) select.value = preferred;
+    const also = similar.length ? el('input', { type: 'checkbox' }) : null;
+    const what1 = names.length === 1 && !dirs.length ? names[0]
+      : [names.length ? names.length + ' files' : '', ...dirs.map((d) => 'folder “' + d.name + '”')].filter(Boolean).join(', ');
+    const add = (extra) => {
+      const shelf = select.value || undefined;
+      d.close();
+      addNow(what, shelf, (extra || []).concat(also && also.checked ? similar.map((file) => ({ file })) : []));
+    };
+    const one = picks.length === 1 && !dirs.length && !folderFiles.length ? picks[0] : null;
+    const d = dialog('Add to Library',
+      el('p', { class: 'lib-facts', text: what1 }),
+      el('label', {}, el('span', { text: 'Put on shelf' }), select),
+      also ? el('label', { class: 'lib-check' }, also, el('span', { text: 'Also add ' + similar.length + ' similar file' + (similar.length === 1 ? '' : 's') + ' from the same folder' })) : null,
+      el('p', { class: 'lib-facts', text: 'Identical files are added once. Nothing is uploaded, and your files are not changed.' }),
+      el('div', { class: 'lib-actions' },
+        btn('Add', () => add(), 'primary'),
+        one && window.showDirectoryPicker ? btn('Find similar in its folder…', async () => {
+          let found;
+          try {
+            const dir = await window.showDirectoryPicker(Object.assign({ mode: 'read' }, one.handle ? { startIn: one.handle } : {}));
+            say('Looking for similar files…');
+            found = await Sources.findSimilar(dir, one.file.name, say);
+          } catch (e) { say(e && e.name === 'AbortError' ? '' : e.message); return; }
+          say('');
+          const others = found.filter((f) => !(f.file.name === one.file.name && f.file.size === one.file.size));
+          if (!others.length) say('No other similar files there.');
+          else if (window.confirm('Found ' + others.length + ' similar file' + (others.length === 1 ? '' : 's') + '. Add them as well?')) add(others);
+        }) : null));
+  }
+
+  function moveDialog(list, title) {
+    const shelves = Core.SHELVES.filter((s) => list.every((i) => Core.canShelve(i.name, s.id) || i.shelf === s.id));
+    const select = el('select', { 'aria-label': 'Shelf' }, ...shelves.map((s) => el('option', { value: s.id, text: s.label })));
+    select.value = list[0].shelf;
+    const d = dialog('Move to shelf', el('p', { class: 'lib-facts', text: title }), el('label', {}, el('span', { text: 'Shelf' }), select),
+      el('div', { class: 'lib-actions' }, btn('Move', () => {
+        d.close();
+        task(async () => {
+          const ids = new Set(list.map((i) => i.id));
+          const paths = new Set([].concat(...list.map((i) => i.copies || [])));
+          for (const i of await Store.all('items')) if (ids.has(i.id) || (paths.has(i.path) && i.hash && list.some((x) => x.hash === i.hash))) await Sources.setShelf(i, select.value);
+          view.group = null;
+          return { message: 'Moved to ' + shelfLabel(select.value) + '.' };
+        });
+      }, 'primary')));
   }
 
   function pickFiles(directory, then) {
@@ -73,7 +214,7 @@
   /* ---------- actions: other apps can add their own through FileCraftLibCore ---------- */
   Core.registerAction({
     id: 'read', label: 'Read', order: 10,
-    test: (i) => i.shelf !== 'music' && i.shelf !== 'video' && READABLE.includes(i.ext),
+    test: (i) => !Core.AUDIO.test(i.name) && !Core.VIDEO.test(i.name) && READABLE.includes(i.ext),
     run: async (item) => {
       const blob = await Sources.blobFor(item, true);
       window.FileCraftReader.open({
@@ -92,7 +233,7 @@
 
   Core.registerAction({
     id: 'play', label: 'Play', order: 10,
-    test: (i) => i.shelf === 'music' || i.shelf === 'video',
+    test: (i) => i.shelf === 'music' || i.shelf === 'video' || Core.AUDIO.test(i.name) || Core.VIDEO.test(i.name),
     run: async (item) => {
       const key = (item.shelf === 'music' ? item.album : item.series) || '';
       const queue = key ? items.filter((x) => x.shelf === item.shelf && ((x.shelf === 'music' ? x.album : x.series) || '') === key).sort(Core.seriesOrder) : [item];
@@ -161,10 +302,12 @@
 
   function itemMenu(item) {
     const state = progress[item.id];
-    const facts = [item.author || item.artist, item.series || item.album, item.year, (item.formats || [item.ext]).join(', ').toUpperCase(), item.path]
+    const facts = [item.author || item.artist, item.series || item.album, item.year, (item.formats || [item.ext]).join(', ').toUpperCase(), item.path,
+      item.copies ? 'Identical copies: ' + item.copies.join(', ') : '']
       .filter(Boolean).join(' · ');
     const d = dialog(item.title, el('p', { class: 'lib-facts', text: facts }),
       el('div', { class: 'lib-actions' }, ...Core.actionsFor(item).map((a) => btn(a.label, () => { d.close(); runAction(a, item); })),
+        btn('Move to shelf…', () => { d.close(); moveDialog([item], item.title); }),
         state ? btn(state.done ? 'Mark as unread' : 'Mark as finished', async () => {
           d.close();
           await saveState(item, { done: !state.done, fraction: state.done ? 0 : 1, pos: state.done ? null : state.pos });
@@ -175,11 +318,13 @@
   /* ---------- sources and connections ---------- */
   function sourcesDialog() {
     const rows = sources.map((s) => el('div', { class: 'lib-source' },
-      el('div', {}, el('b', { text: s.name }), el('small', { text: (s.count || 0) + ' items' + (s.type === 'files' ? ' · needs choosing again after a reload' : '') })),
-      s.type === 'files'
-        ? btn('Choose again', () => { d.close(); pickFiles(true, (f) => task((p) => Sources.addFiles(f, p))); })
-        : btn('Rescan', () => { d.close(); task(async (p) => { await Sources.rescan(s, p); return s; }); }),
-      btn('Remove', async () => { d.close(); await Sources.forget(s.id); await reload(); say('Removed ' + s.name + '. Your files were not touched.'); })));
+      el('div', {}, el('b', { text: s.name }), el('small', { text: (s.count || 0) + ' items' + (s.type === 'files' ? ' · needs choosing again after a reload' : Sources.isLinked(s) ? ' · follows FileCraft' : '') })),
+      s.type === 'picked'
+        ? null
+        : s.type === 'files'
+          ? btn('Choose again', () => { d.close(); pickFiles(true, (f) => task((p) => Sources.addFiles(f, p))); })
+          : btn('Rescan', () => { d.close(); task(async (p) => { await Sources.rescan(s, p); return s; }); }),
+      Sources.isLinked(s) ? null : btn('Remove', async () => { d.close(); await Sources.forget(s.id); await reload(); say('Removed ' + s.name + '. Your files were not touched.'); })));
     const d = dialog('Sources',
       rows.length ? el('div', {}, ...rows) : el('p', { text: 'No sources yet.' }),
       el('h4', { text: 'Other apps' }),
@@ -257,6 +402,7 @@
     const sub = isGroup ? entry.items.length + (entry.shelf === 'music' ? ' tracks' : ' in series') + (entry.artist || entry.author ? ' · ' + (entry.artist || entry.author) : '')
       : [entry.artist || entry.author, entry.date || entry.year].filter(Boolean).join(' · ') || entry.ext.toUpperCase();
     const cover = el('span', { class: 'lib-cover' + (coverUrls.has(head.id) ? ' has-art' : '') }, el('span', { text: entry.title }));
+    if (!isGroup && entry.copies) cover.append(el('em', { class: 'lib-copies', text: '+' + entry.copies.length, title: 'Identical copies: ' + entry.copies.join(', ') }));
     const state = !isGroup && progress[entry.id];
     if (state && (state.fraction > 0 || state.done)) {
       const bar = el('i', { class: 'lib-progress' });
@@ -289,7 +435,7 @@
     const counts = {};
     for (const i of items) counts[i.shelf] = (counts[i.shelf] || 0) + 1;
     tabs.replaceChildren(...[{ id: 'all', label: 'Home' }, ...Core.SHELVES].map((s) => el('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(view.shelf === s.id),
+      type: 'button', role: 'tab', 'aria-selected': String(view.shelf === s.id), 'data-shelf': s.id,
       onclick: () => { view.shelf = s.id; view.group = null; view.limit = PAGE; render(); },
     }, s.label, s.id !== 'all' && counts[s.id] ? el('small', { text: String(counts[s.id]) }) : null)));
 
@@ -297,7 +443,7 @@
     if (!items.length) {
       body.append(el('div', { class: 'lib-empty' },
         el('h2', { text: 'Your library is empty' }),
-        el('p', { text: 'Add folders of music, films, books, comics, magazines or newspapers. Files stay where they are; nothing is uploaded.' }),
+        el('p', { text: 'Add folders of music, films, books, comics, magazines or newspapers, or drop files here. Files stay where they are; nothing is uploaded.' }),
         el('p', { text: 'PDF and text files are shelved by folder name: put magazines under “Magazines” and newspapers under “Newspapers”.' }),
         Sources.canPickFolders() ? null : el('p', { text: 'This browser cannot remember folders, so you will choose them again after a reload.' }),
         el('div', { class: 'lib-actions' }, btn('Add a folder', addFolder, 'primary'), btn('Add files', addFiles))));
@@ -308,7 +454,7 @@
     if (view.group) {
       const g = Core.group(shelfItems, 'title').find((x) => x.key === view.group);
       if (g) {
-        body.append(el('div', { class: 'lib-crumb' }, btn('‹ Back', () => { view.group = null; render(); }), el('h2', { text: g.title })), grid(g.items.filter((i) => Core.matches(i, view.query))));
+        body.append(el('div', { class: 'lib-crumb' }, btn('‹ Back', () => { view.group = null; render(); }), el('h2', { text: g.title }), btn('Move all to shelf…', () => moveDialog(g.items, g.title))), grid(g.items.filter((i) => Core.matches(i, view.query))));
         return;
       }
       view.group = null;
@@ -350,7 +496,24 @@
       tabs, statusEl, body);
     box.firstChild.firstChild.setAttribute('aria-label', 'Close library');
     /* Keep drops and keys inside the Library away from the file inspector behind it. */
-    for (const type of ['dragenter', 'dragover', 'drop']) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
+    let over = 0;
+    const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
+    const lit = (on) => { if (!on) over = 0; box.classList.toggle('is-drop', on); };
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) box.addEventListener(type, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!hasFiles(e)) return;
+      if (type === 'dragenter') { over++; lit(true); }
+      else if (type === 'dragleave') { if (--over <= 0) lit(false); }
+      else if (type === 'drop') {
+        lit(false);
+        if (box.querySelector('dialog[open]')) return say('Close the open window first, then drop again.');
+        const dropped = takeDrop(e.dataTransfer);
+        /* A tab under the pointer picks the shelf; otherwise the one being looked at. */
+        const tab = e.target.closest && e.target.closest('[data-shelf]');
+        handleDrop(dropped, tab ? tab.dataset.shelf : view.shelf);
+      }
+    });
     for (const type of ['paste', 'keydown']) box.addEventListener(type, (e) => e.stopPropagation());
     document.body.append(box);
     observer = new IntersectionObserver((found) => {
@@ -362,7 +525,8 @@
     if (!box) build();
     box.hidden = false;
     document.documentElement.classList.add('lib-open-page');
-    try { await reload(); } catch (e) { say('The library could not be read: ' + e.message); }
+    try { await reload(); } catch (e) { say('The library could not be read: ' + e.message); return; }
+    follow();
   }
   function hide() {
     if (!box) return;
@@ -381,5 +545,59 @@
   if (opener) opener.addEventListener('click', show);
   if (location.hash === '#library') show();
 
-  window.FileCraftLibrary = { show, hide };
+  /* The file inspector hands over what is open or ticked there. items: app.js tree items
+     ({ kind: 'root', entry } | { kind: 'folder', node } | { kind: 'file', node, fileRec }). */
+  async function assign(items, load, entries, shelf) {
+    await show();
+    say('Reading…');
+    const what = { picks: [], dirs: [], folderFiles: [], similar: [] };
+    const walk = async (node, prefix) => {
+      if (what.folderFiles.length >= 5000) return;
+      await load(node);
+      for (const f of node.files || []) {
+        if (!f.file) continue;
+        const copy = new File([f.file], f.name, { lastModified: f.mtime });
+        Object.defineProperty(copy, 'webkitRelativePath', { value: prefix + f.name });
+        what.folderFiles.push(copy);
+      }
+      for (const d of node.dirs || []) await walk(d, prefix + d.name + '/');
+    };
+    try {
+      let siblings = [];
+      for (const it of items) {
+        const node = it.kind === 'folder' ? it.node : it.kind === 'root' && it.entry.type === 'folder' ? it.entry.node : null;
+        if (node) {
+          if (node.handle) what.dirs.push(node.handle);
+          else await walk(node, node.name + '/');
+        } else if (it.kind === 'file' && it.fileRec.file) {
+          const dir = it.node.handle;
+          what.picks.push({ file: it.fileRec.file, handle: dir ? await dir.getFileHandle(it.fileRec.name).catch(() => null) : null });
+          siblings = (it.node.files || []).map((f) => f.file);
+        } else if (it.kind === 'root' && it.entry.file) {
+          what.picks.push({ file: it.entry.file, handle: it.entry.handle || null });
+          siblings = (entries || []).filter((e) => e.type !== 'folder' && !e.hidden).map((e) => e.file);
+        }
+      }
+      if (what.picks.length === 1 && !what.dirs.length && !what.folderFiles.length) {
+        const own = what.picks[0].file;
+        what.similar = siblings.filter((f) => f && f !== own && Core.similar(f.name, own.name));
+      }
+    } catch (e) { return say('Those files could not be read: ' + e.message); }
+    say('');
+    if (shelf) addNow(what, shelf);
+    else addDialog(what, '');
+  }
+
+  /* The shelves a selection can go on: any for a folder, by file type otherwise. */
+  function shelvesFor(items) {
+    const names = [];
+    for (const it of items) {
+      if (it.kind === 'folder' || (it.kind === 'root' && it.entry.type === 'folder')) return Core.SHELVES;
+      const name = it.kind === 'file' ? it.fileRec.name : it.entry.file && it.entry.file.name;
+      if (name) names.push(name);
+    }
+    return Core.SHELVES.filter((s) => names.some((n) => Core.canShelve(n, s.id)));
+  }
+
+  window.FileCraftLibrary = { show, hide, assign, shelvesFor };
 })();

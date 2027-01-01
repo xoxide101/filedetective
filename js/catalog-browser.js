@@ -946,18 +946,19 @@
   }
   /* Open a file without reading all of it: a linked folder gives a disk-backed File
      that the browser streams. Used for files over 256 MB. */
-  async function openBlobDeep(db, lib, relPath, depth, name, type, mtime) {
+  async function openBlobDeep(db, lib, relPath, depth, name, type, mtime, quiet) {
     const link = db.pulls && db.pulls[lib.id];
     if (lib.source === 'pull' && link && depth < 8) {
       const odb = await getDb(link.originDb);
       if (!odb) throw err(404, 'The database "' + (link.originDbName || '') + '" is not in this browser now. Add its folder again.');
       const olib = odb.libraries.find((l) => l.slug === link.originLibrarySlug);
       if (!olib) throw err(404, 'The source "' + (link.originLibraryName || '') + '" is not in "' + (link.originDbName || '') + '" now. Add its folder again.');
-      return openBlobDeep(odb, olib, relPath, depth + 1, name, type, mtime);
+      return openBlobDeep(odb, olib, relPath, depth + 1, name, type, mtime, quiet);
     }
     const handle = await handleForLib(db, lib);
     if (handle) {
-      if (!(await ensurePerm(handle, 'read'))) throw err(409, 'Allow access to the folder again, then open the file.');
+      const allowed = quiet && handle.queryPermission ? (await handle.queryPermission({ mode: 'read' })) === 'granted' : await ensurePerm(handle, 'read');
+      if (!allowed) throw err(409, 'Allow access to the folder again, then open the file.');
       const parts = String(relPath).split('/');
       try {
         let dir = handle;
@@ -983,6 +984,22 @@
     const lib = db.libraries.find((l) => l.id === f.libraryId);
     if (!lib) throw err(404, 'Source not found.');
     return openBlobDeep(db, lib, f.relPath, 0, f.name, f.mime, f.mtimeMs);
+  }
+
+  /* Every file of one database, for Library mode: the list, and a reader that loads the
+     database only once. `ask` false never shows a permission prompt. */
+  async function libraryFiles(dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const libs = new Map(db.libraries.map((l) => [l.id, l]));
+    const byId = new Map(db.files.map((f) => [f.id, f]));
+    return {
+      files: db.files.filter((f) => libs.has(f.libraryId)).map((f) => ({ id: f.id, path: libs.get(f.libraryId).name + '/' + f.relPath, name: f.name, size: f.size || 0, mtime: f.mtimeMs || 0, sha256: f.sha256 || '' })),
+      open: async (id, ask) => {
+        const f = byId.get(id);
+        if (!f) throw err(404, 'File not found in the catalog.');
+        return openBlobDeep(db, libs.get(f.libraryId), f.relPath, 0, f.name, f.mime, f.mtimeMs, !ask);
+      },
+    };
   }
 
   /* ---------- list, browse, search, storage ---------- */
@@ -2125,7 +2142,7 @@
   async function histViewsClear() { try { await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.clear()); } catch (e) { /* ignore */ } }
 
   window.FileCraftBrowser = {
-    api, readFile, openBlob, exportFile,
+    api, readFile, openBlob, libraryFiles, exportFile,
     parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
     addFolderFromHandle: (h, s, p) => dbChange(() => addFolderFromHandle(h, s, p)),
     addFolderFromFiles: (n, e, s, p) => dbChange(() => addFolderFromFiles(n, e, s, p)),

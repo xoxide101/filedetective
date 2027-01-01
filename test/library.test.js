@@ -179,6 +179,44 @@ test('shelves follow the file type, and folders decide for PDF and text', () => 
   assert.equal(Core.shelfFor('a.exe', 'x/a.exe'), '');
 });
 
+test('compact dates and known titles shelve a downloaded newspaper', () => {
+  const name = 'wallstreetjournal_20261223_TheWallStreetJournal.pdf';
+  assert.equal(Core.shelfFor(name, name), 'newspapers');
+  const paper = item(name, '');
+  assert.deepEqual([paper.series, paper.date, paper.title], ['The Wall Street Journal', '2026-12-23', 'The Wall Street Journal — 2026-12-23']);
+  assert.equal(Core.shelfFor('The Economist 2026-03-07.pdf', 'x.pdf'), 'magazines');
+  assert.equal(Core.shelfFor('Lemonade recipes.pdf', 'x.pdf'), 'books');
+  assert.equal(Core.shelfFor('invoice_20261223.pdf', 'x.pdf'), 'books');
+});
+
+test('reshelving reads the name again but keeps sidecar details; only compatible shelves are offered', () => {
+  const moved = Core.reshelve(Object.assign(item('Daily Planet 2026-01-05.pdf', 'Books/'), { author: 'Kept' }), 'newspapers');
+  assert.deepEqual([moved.shelf, moved.series, moved.date, moved.author], ['newspapers', 'Daily Planet', '2026-01-05', 'Kept']);
+  assert.equal(Core.canShelve('a.mp3', 'books'), true);
+  assert.equal(Core.canShelve('a.mp3', 'comics'), false);
+  assert.equal(Core.canShelve('a.pdf', 'music'), false);
+  assert.equal(Core.canShelve('a.exe', 'books'), false);
+});
+
+test('identical files show once with their other paths; similar names are found', () => {
+  const rec = (id, hash, size) => ({ id, hash, size, path: id, shelf: 'books' });
+  const out = Core.dedupe([rec('a', 'h', 1), rec('b', 'h', 1), rec('c', 'h', 2), rec('d', '', 1)], (i) => (i.id === 'b' ? 1 : 0));
+  assert.deepEqual(out.map((i) => i.id), ['b', 'c', 'd']);
+  assert.deepEqual(out[0].copies, ['a']);
+  const like = 'wallstreetjournal_20261223_TheWallStreetJournal.pdf';
+  assert.equal(Core.similar('wallstreetjournal_20261224_TheWallStreetJournal.pdf', like), true);
+  assert.equal(Core.similar('nytimes_20261223.pdf', like), true);
+  assert.equal(Core.similar('wallstreetjournal_20261224.epub', like), false);
+  assert.equal(Core.similar('vol 2.cbr', 'vol 1.cbz'), true);
+  // A file FileCraft already had, not yet readable to hash, is not shown a second time.
+  const both = Core.dedupe([
+    { id: 'add', name: 'A.pdf', size: 10, shelf: 'books', path: 'x/A.pdf' },
+    { id: 'db', name: 'a.pdf', size: 10, shelf: 'books', path: 'lib/a.pdf', linked: true },
+    { id: 'other', name: 'b.pdf', size: 10, shelf: 'books', path: 'lib/b.pdf', linked: true },
+  ], (i) => (i.linked ? 0 : 1));
+  assert.deepEqual(both.map((i) => i.id), ['add', 'other']);
+});
+
 test('names give series, numbers and dates', () => {
   const ep = item('The.Show.S02E05.Pilot.720p.mkv', 'TV/');
   assert.deepEqual([ep.series, ep.season, ep.index, ep.title], ['The Show', 2, 5, 'S02E05 Pilot']);

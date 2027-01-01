@@ -50,7 +50,7 @@
     const item = opts.queue[opts.index];
     current = { onSave: (s) => opts.onSave(item, s), onClose: opts.onClose };
     if (!bar) { bar = el('div', 'lib-player'); bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Player'); document.body.append(bar); }
-    const video = item.shelf === 'video';
+    const video = window.FileCraftLibCore.VIDEO.test(item.name) || item.shelf === 'video';
     bar.classList.toggle('is-video', video);
     const head = el('div', 'lib-player-head');
     const title = el('b', '', item.title + (item.artist ? ' — ' + item.artist : ''));

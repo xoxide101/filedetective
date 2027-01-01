@@ -4,13 +4,33 @@ Open it with the Library button, or add `#library` to the page address. Library 
 
 ## Adding things
 
+### What FileCraft already has
+
+Files open as case files, and everything in the **File library**, appear in Library mode by themselves: each time it is opened it reads those lists again, so nothing has to be added twice. Removing something there removes it here. This is read-only and never asks for folder permission on its own; a folder that needs it is read when you open one of its files. Loose `.txt`, `.md` and HTML files are left out (add them by hand if wanted). The local server's catalog is included when the File library is set to server mode.
+
+### Other ways
+
 | Source | How it behaves |
 |---|---|
 | Add folder | Uses the browser's folder picker. The folder is remembered; the browser may ask again before reading it. |
 | Add files | Fallback for browsers without a folder picker. The list is remembered, but the files must be chosen again after a reload. |
 | This computer's FileCraft catalog | Uses the local server's libraries (see [CATALOG.md](CATALOG.md)). |
 
-PDF and text files are shelved by folder name: put magazines under a `Magazines` folder and newspapers under `Newspapers`.
+PDF and text files are shelved by folder name (put magazines under a `Magazines` folder and newspapers under `Newspapers`) or by a well-known publication name such as The Wall Street Journal. A compact date in the name (`20261223`) is read as the issue date.
+
+### Drag and drop, and files already open
+
+Drop files or folders onto Library mode and choose a shelf, or leave it on **Automatic**. Dropping onto a shelf tab preselects that shelf. In the normal view, use **Add to Library…** above the file, or right-click it in the file list and press a shelf name (Books, Comics, Magazines, Newspapers and so on) to add it in one click.
+
+**Move to shelf…** in an item's menu (or **Move all to shelf…** for a series) corrects a wrong shelf; the choice is kept when the folder is rescanned.
+
+**Find similar in its folder…** in the add dialog scans a folder you pick for files of the same type and offers to add them.
+
+A file dropped without a file handle is kept as a copy in the browser (up to 500 MB); a larger one must be added again after a reload.
+
+### Duplicates
+
+Local files of the same size are compared by a hash of their contents. Identical files appear once, with a "+N" badge for the extra copies. Nothing is deleted from your disk.
 
 Calibre `metadata.opf` and covers, Calibre's `metadata.db` (when the chosen folder holds the library root; title, authors, series and year), `ComicInfo.xml` and Kodi `.nfo` files are read automatically. An iTunes or Apple Music library XML can be imported from **Sources**.
 
@@ -35,6 +55,12 @@ CBR and CB7 are unpacked in memory by the vendored [libarchive.js](../js/vendor/
 Kindle books are read with the vendored [foliate-js](../js/vendor/foliate/NOTICE.md) MOBI module. KF8/AZW3 and HUFF/CDIC books need the page served over http(s); opened from disk, only the simpler older MOBI books open.
 
 DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+
+### Zoom and magnifier
+
+The reader's status bar holds the zoom controls: fit and zoom for PDF, comic and DjVu pages, text size for books. Select the percentage to go back to 100%.
+
+The magnifying-glass button (or **Z**) puts a lens on the page that follows the mouse or a finger, at 1.5× to 4×. On a touch screen it sits above the finger. PDF and DjVu pages are redrawn more sharply inside it. While it is on, turn pages with the arrows; **Esc** turns it off.
 
 ## Music and video
 
