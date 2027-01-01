@@ -712,6 +712,8 @@
     const x = q || {};
     const artist = cleanQuery(x.artist), album = cleanQuery(x.album), title = cleanQuery(x.title);
     const bits = [];
+    /* Amazon ASIN: MusicBrainz releases can hold the same ASIN as a barcode-like id. */
+    if (x.asin) bits.push('asin:' + cleanQuery(x.asin).toUpperCase());
     if (album) bits.push('release:"' + album + '"');
     else if (!artist && title) bits.push('release:"' + title + '"');
     if (artist) bits.push('artist:"' + artist + '"');
@@ -764,6 +766,74 @@
       { id: 'freedb', label: 'freedb (gnudb)', url: 'https://gnudb.org/search.php?query=' + e },
       { id: 'musicbrainz', label: 'MusicBrainz', url: 'https://musicbrainz.org/search?query=' + e + '&type=release&method=indexed' },
     ];
+  }
+  /* Amazon links: a web page cannot read Amazon pages (they need a sign-in and block other sites), so the user pastes
+     the link from the Amazon page they have open. parseAmazon reads the ASIN, the product kind and the words of an
+     Amazon product link slug (amazon.com/Artist-Album/dp/B0XXXXXXXX) or an Amazon image link
+     (m.media-amazon.com/images/I/... or images-na.ssl-images-amazon.com/images/P/...). */
+  const AMZ_ASIN = /^[A-Z0-9]{10}$/;
+  function amazonSlugText(seg) {
+    let s = '';
+    try { s = decodeURIComponent(seg || ''); } catch (e) { s = String(seg || ''); }
+    s = s.replace(/[+_]+/g, ' ').replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return s.length > 100 ? s.slice(0, 100).trim() : s;
+  }
+  function parseAmazon(input) {
+    let raw = String(input == null ? '' : input).trim();
+    if (!raw) return null;
+    if (AMZ_ASIN.test(raw) && /\d/.test(raw)) {
+      return { kind: 'product', asin: raw, host: 'www.amazon.com', url: 'https://www.amazon.com/dp/' + raw, productUrl: 'https://www.amazon.com/dp/' + raw, text: '', imageUrl: '' };
+    }
+    if (!/^https?:\/\//i.test(raw)) {
+      if (!/^(?:[a-z0-9-]+\.)*(?:amazon\.[a-z.]+|media-amazon\.com|images-amazon\.com|ssl-images-amazon\.com)(?:\/|$)/i.test(raw)) return null;
+      raw = 'https://' + raw;
+    }
+    let u;
+    try { u = new URL(raw); } catch (e) { return null; }
+    const host = String(u.hostname || '').toLowerCase();
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (/(?:^|\.)(?:media-amazon\.com|images-amazon\.com|ssl-images-amazon\.com)$/.test(host)) {
+      if (!/^\/images\//.test(u.pathname)) return null;
+      const imageUrl = 'https://' + host + u.pathname + u.search;
+      return { kind: 'image', asin: '', host: host, url: imageUrl, productUrl: '', text: '', imageUrl: imageUrl };
+    }
+    if (!/(?:^|\.)amazon\.[a-z.]+$/.test(host)) return null;
+    let segs = [];
+    try { segs = u.pathname.split('/').filter(Boolean); } catch (e) { segs = []; }
+    let asin = '', kind = '', ai = -1;
+    for (let i = 0; i < segs.length; i++) {
+      const m = segs[i].match(/^([A-Za-z0-9]{10})$/);
+      if (!m) continue;
+      const prev = (segs[i - 1] || '').toLowerCase();
+      if (['dp', 'product', 'd', 'asin', 'albums', 'tracks'].indexOf(prev) >= 0) {
+        asin = m[1].toUpperCase();
+        kind = prev === 'albums' ? 'album' : (prev === 'tracks' ? 'track' : 'product');
+        ai = i;
+        break;
+      }
+    }
+    if (!asin) {
+      let qa = '';
+      try { qa = u.searchParams.get('asin') || u.searchParams.get('ASIN') || ''; } catch (e) { qa = ''; }
+      if (qa && AMZ_ASIN.test(qa.trim().toUpperCase())) { asin = qa.trim().toUpperCase(); kind = 'product';}
+    }
+    if (!asin) {
+      const k = (u.searchParams && u.searchParams.get && (u.searchParams.get('k') || u.searchParams.get('field-keywords'))) || '';
+      if (/^\/s(?:\/|$)/.test(u.pathname) || /search/i.test(u.pathname)) {
+        return { kind: 'search', asin: '', host: host, url: u.href, productUrl: '', text: collapse(k).slice(0, 100), imageUrl: '' };
+      }
+      return { kind: 'other', asin: '', host: host, url: u.href, productUrl: '', text: '', imageUrl: '' };
+    }
+    let text = '';
+    if (ai >= 2) {
+      const prev = (segs[ai - 1] || '').toLowerCase();
+      if (prev === 'dp' || prev === 'product' || prev === 'd') text = amazonSlugText(segs[ai - 2]);
+    } else if (ai === 1) {
+      const prev = (segs[0] || '').toLowerCase();
+      if (prev !== 'dp' && prev !== 'product' && prev !== 'albums' && prev !== 'tracks' && prev !== 'd' && prev !== 'asin') text = amazonSlugText(segs[0]);
+    }
+    const base = host.replace(/^music\./, 'www.');
+    return { kind: kind, asin: asin, host: host, url: u.href, productUrl: 'https://' + base + '/dp/' + asin, text: text, imageUrl: '' };
   }
   /* Cover Art Archive front cover of a MusicBrainz release (other sources have no MusicBrainz release id).
      Size can be 250, 500 or 1200; the default is 250. */
@@ -1381,7 +1451,7 @@
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,

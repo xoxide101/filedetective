@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 85** · 169 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 86** · 171 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -848,6 +848,12 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 86 adds Amazon links for tags and covers. A web page cannot read Amazon pages (they need a sign-in and block other sites), and Amazon’s old image-by-ASIN links now answer with a 1×1 pixel placeholder. So you open the album on Amazon in your tab and paste its link into FileCraft; FileCraft reads the ASIN (the 10-letter product id in the link), the words of a product link and image links on Amazon’s image hosts.
+- **Tag fill from an Amazon link.** In the tag editor, **Fill from MusicBrainz…** has an **Amazon link** box: paste an Amazon album link or ASIN and select **Use link**. FileCraft reads the ASIN (and the link words, for example `Sangatsu-no-Phantasia-Albums` → `Sangatsu no Phantasia Albums`) and searches MusicBrainz with `asin:<ASIN>` first, then with the link words. The results, confirm table, **Fill cells** and **Save tags** work as before. An Amazon image link is refused here with a note: use the Cover panel.
+- **Cover from an Amazon link.** In the tag editor Cover panel, **Amazon link…** opens a box: paste an Amazon image link (on the Amazon page, right-click the cover image and choose **Copy image address**) and select **Get cover** to load it as the pending cover; or paste an album link or ASIN and FileCraft looks the ASIN up on MusicBrainz and loads the front cover of that release from the Cover Art Archive. A 1×1 pixel placeholder or a non-image link is refused with a note. **Save tags** writes it after the usual confirm.
+- **Album names: Amazon link…. ** Each item in the Album names dialog has **Amazon link…**: paste an album link or ASIN and FileCraft looks it up on MusicBrainz by ASIN (then by the link words), shows the item’s Amazon ASIN and link text, and the results with **Album cover…** as for a normal look up. Paste an Amazon image link instead and FileCraft opens the album cover picker for that one image; after the confirm it writes the image into every audio file of the folder, the same write and **Undo last** path as the Cover Art Archive picker.
+- `js/albums.js` has `parseAmazon` (album, track, product, search and image links, `amazon.*` and `music.amazon.*` hosts, `m.media-amazon.com` / `images-*.amazon.com` image links, bare ASINs, `?asin=`) and `musicbrainzQuery` accepts `asin:`.
 
 Build 85 adds MusicBrainz release fill, MusicBrainz IDs and sort names, a folder-wide AcoustID scan, WAV/AIFF/WMA tag writing, M4A label and record number, an album-level cover picker and functions in folder templates.
 - **Fill from MusicBrainz…** The tag editor bar has **Fill from MusicBrainz…**: search a release by artist and album (only the search text goes to MusicBrainz), pick a release, and FileCraft loads the release and its tracks (`/ws/2/release/<id>` with recordings, artist credits, labels, genres, release groups and media). Tracks match to the files by track and disc number; files with no track number take the other tracks in release order. A preview table shows each file, the matched track and the cells that change. **Fill cells** puts title, artist, album artist, album, track, disc, year, label, record number, genre, the six MusicBrainz IDs and the four sort names into the cells. Nothing is written to files until Save tags.

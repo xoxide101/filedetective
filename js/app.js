@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 85;
+  const BUILD = 86;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2506,9 +2506,11 @@
       if (en || canEn) out += albumEnInputsHTML(g, en, 'data-album-en="folder" data-index="' + i + '"');
       const openBtn = isFolder ? '<button class="btn sm" type="button" data-action="album-folder-open" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>Open folder</button>' : '';
       const lookBtn = (!isFolder || releaseLike) ? '<button class="btn sm" type="button" data-action="album-folder-lookup" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + '>' + (it.busy ? 'Looking up…' : (it.res ? 'Look up again' : 'Look up')) + '</button>' : '';
-      out += '<div class="fc-album-item-act">' + openBtn + lookBtn +
+      const amzBtn = '<button class="btn sm" type="button" data-action="album-amazon" data-index="' + i + '"' + (it.busy || it.enBusy ? ' disabled' : '') + ' title="Paste an Amazon link for this item: look it up by ASIN on MusicBrainz, or use an Amazon image link as the album cover">Amazon link…</button>';
+      out += '<div class="fc-album-item-act">' + openBtn + lookBtn + amzBtn +
         ' <button class="btn sm" type="button" data-action="album-folder-en" data-index="' + i + '"' + (it.busy || it.enBusy || !canEn ? ' disabled' : '') + ' title="' + (canEn ? 'Look up the English meaning with the name translator and add it in brackets to the original name. Only the name text is sent.' : 'The name is already in English letters.') + '">' + (it.enBusy ? 'Getting English…' : (enText ? 'English meaning ✓' : 'English meaning')) + '</button></div>';
       out += albumSearchLinksHTML(A.withEnglish(g, it.en));
+      if (it.amazon) out += '<div class="fc-album-meta"><span class="fc-dim">Amazon ASIN</span> <b>' + esc(it.amazon.asin) + '</b>' + (it.amazon.text ? ' <span class="fc-dim">· link text:</span> "' + esc(it.amazon.text) + '"' : '') + (it.amazon.productUrl ? ' · <a class="fc-mini fc-album-link" href="' + esc(it.amazon.productUrl) + '" target="_blank" rel="noopener">Open on Amazon</a>' : '') + '</div>';
       if (it.enErr) out += '<div class="fc-album-err">' + esc(it.enErr) + '</div>';
       if (it.error) out += '<div class="fc-album-err">' + esc(it.error) + '</div>';
       if (it.res) {
@@ -2615,6 +2617,72 @@
     const entry = state.entries.find((x) => x.id === ctx.entryId); if (!entry) return;
     await openAlbumFolderDialog(entry, ctx.node.parent);
   }
+  /* Amazon link dialog of one Album names item: an album link or ASIN looks the item up on MusicBrainz by ASIN
+     (then by the link words); an Amazon image link becomes the album cover of this folder. */
+  function openAlbumAmazonDialog(idx) {
+    const ctx = state.albumFolder;
+    if (!ctx || !ctx.items[idx]) return;
+    state.albumAmazon = { ctx: ctx, idx: idx, input: '', busy: false, error: '', cfg: null };
+    renderAlbumAmazon();
+  }
+  function renderAlbumAmazon() {
+    const am = state.albumAmazon, ctx = am && am.ctx, it = ctx && ctx.items[am.idx];
+    if (!am || !ctx || !it) return;
+    let html = '<p>Paste an Amazon link for <strong>' + esc(it.name) + '</strong>.</p>' +
+      '<div class="fc-album-srcbar"><label for="fc-amazon-item-q">Amazon link</label><input id="fc-amazon-item-q" value="' + esc(am.input) + '" placeholder="Paste an Amazon album link, ASIN or Amazon image link" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="album-amazon-go"' + (am.busy ? ' disabled' : '') + '>' + (am.busy ? 'Looking up…' : 'Use link') + '</button></div>' +
+      '<div class="fc-dim">A web page cannot read Amazon pages (they need a sign-in and block other sites). Open the album on Amazon, copy the link in the address bar and paste it here: FileCraft reads the ASIN and looks it up on MusicBrainz, then by the words in the link. To use an Amazon cover, right-click the cover image on the Amazon page and choose Copy image address, then paste that image link here: FileCraft writes it as the album cover of the audio files in this folder.</div>';
+    if (am.error) html += '<div class="fc-rename-err">' + esc(am.error) + '</div>';
+    const cfg = { title: 'Amazon link', sub: 'Item "' + it.name + '" · Folder "' + ctx.node.name + '"', html: html, msg: '', buttons: [{ label: 'Back to album names', act: albumAmazonBack }, { label: 'Use link', primary: true, act: runAlbumAmazon }], wide: true };
+    am.cfg = cfg; state.dialog = cfg; openDialog(cfg);
+  }
+  function albumAmazonBack() {
+    const am = state.albumAmazon, ctx = am && am.ctx;
+    state.albumAmazon = null;
+    if (!ctx || !ctx.cfg) { closeDialog(); return; }
+    state.albumFolder = ctx;
+    ctx.cfg.html = albumFolderHTML();
+    openDialog(ctx.cfg);
+  }
+  async function runAlbumAmazon() {
+    const A = window.FileCraftAlbums, am = state.albumAmazon, ctx = am && am.ctx;
+    if (!A || !am || !ctx || am.busy) return;
+    const it = ctx.items[am.idx];
+    if (!it) return;
+    const p = A.parseAmazon(am.input || '');
+    am.error = '';
+    if (!p) { am.error = 'That is not an Amazon link or ASIN. Open the album on Amazon, copy the link in the address bar and paste it here.'; renderAlbumAmazon(); return; }
+    if (p.kind === 'image') {
+      state.albumAmazon = null;
+      state.albumFolder = ctx;
+      openAlbumCoverFromImage(ctx, p.imageUrl);
+      return;
+    }
+    if (!p.asin) { am.error = 'The link has no Amazon ASIN. Open one album page on Amazon (the address has /dp/ or /albums/ and an ASIN) and copy that link, or paste an Amazon image link to use it as the cover.'; renderAlbumAmazon(); return; }
+    am.busy = true; am.error = '';
+    renderAlbumAmazon();
+    it.busy = true; it.error = '';
+    const okCand = (c) => c && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || ''));
+    let cands = [], note = '';
+    try {
+      const res = await A.lookup({ asin: p.asin }, { source: 'musicbrainz', limit: 8 });
+      cands = (res.candidates || []).filter(okCand);
+      if (!cands.length && p.text) {
+        const res2 = await A.lookup({ text: p.text }, { source: 'musicbrainz', limit: 8 });
+        const c2 = (res2.candidates || []).filter(okCand);
+        if (c2.length) { cands = c2; note = 'No MusicBrainz release has Amazon ASIN ' + p.asin + '. Results come from the link text "' + p.text + '".'; }
+        else note = res2.note || res.note || '';
+      } else if (!cands.length) note = res.note || '';
+    } catch (e) { note = (e && e.message) || String(e); }
+    if (state.albumAmazon !== am) return;
+    it.amazon = { asin: p.asin, text: p.text || '', productUrl: p.productUrl || p.url || '' };
+    it.res = { source: 'MusicBrainz', query: 'Amazon ASIN ' + p.asin, candidates: cands, note: cands.length ? note : ('No MusicBrainz release was found for Amazon ASIN ' + p.asin + (p.text ? ' or "' + p.text + '"' : '') + '.' + (note ? ' ' + note : '')) };
+    it.busy = false;
+    state.albumAmazon = null;
+    state.albumFolder = ctx;
+    ctx.cfg.html = albumFolderHTML();
+    openDialog(ctx.cfg);
+    toast(cands.length ? 'Amazon ASIN ' + p.asin + ': ' + cands.length + ' MusicBrainz result' + (cands.length === 1 ? '' : 's') + '.' : 'Amazon ASIN ' + p.asin + ': no MusicBrainz release was found.');
+  }
 
   /* ---------- album-level cover picker: Cover Art Archive images (front, back, booklet) at 250, 500 or 1200 pixels, written into every audio file of the folder ---------- */
   function albumCoverFiles(ctx) {
@@ -2635,7 +2703,7 @@
       const c = res.candidates.find((x) => x.id === mbid);
       if (c) label = [c.artist, c.title, c.year].filter(Boolean).join(' — ');
     }
-    const cov = { ctx: ctx, mbid: mbid, label: label, images: [], sel: 0, size: 500, step: 'busy', error: '', note: '', result: null, busy: false, cfg: null };
+    const cov = { ctx: ctx, mbid: mbid, label: label, images: [], sel: 0, size: 500, step: 'busy', error: '', note: '', result: null, busy: false, cfg: null, amazonUrl: '' };
     state.albumCover = cov;
     renderAlbumCoverPicker();
     (async () => {
@@ -2653,6 +2721,18 @@
       renderAlbumCoverPicker();
     })();
   }
+  /* Album cover from an Amazon image link (the user copies the image address on the Amazon page). Same write and
+     undo path as the Cover Art Archive picker, with one image and no size choice. */
+  function openAlbumCoverFromImage(ctx, url) {
+    if (!ctx || !url) return;
+    const cov = { ctx: ctx, mbid: '', label: 'Amazon image', images: [], sel: 0, size: 0, step: 'pick', error: '', note: '', result: null, busy: false, cfg: null, amazonUrl: url };
+    state.albumCover = cov;
+    renderAlbumCoverPicker();
+  }
+  function albumCoverTitle(cov) {
+    if (cov && cov.amazonUrl) return 'Amazon image';
+    return albumCoverLabel(cov);
+  }
   function renderAlbumCoverPicker() {
     const A = window.FileCraftAlbums, cov = state.albumCover, ctx = cov && cov.ctx;
     if (!A || !cov || !ctx) return;
@@ -2668,6 +2748,15 @@
     } else if (cov.step === 'none') {
       html = '<p>' + esc(cov.note || 'Cover Art Archive has no cover art for this release.') + '</p><p class="fc-dim">Look at the release on the Cover Art Archive: <a href="https://coverartarchive.org/release/' + esc(cov.mbid) + '" target="_blank" rel="noopener">coverartarchive.org</a>. Or set a cover from a file or the web in the tag editor.</p>';
       buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
+    } else if (cov.step === 'pick' && cov.amazonUrl) {
+      const url = cov.amazonUrl;
+      html = '<p>Write this Amazon image as the cover of all ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in this folder? Only the image link goes to Amazon to load the picture.</p>' +
+        '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Amazon cover preview"></div>' +
+        (cov.note ? '<div class="fc-dim">' + esc(cov.note) + '</div>' : '');
+      if (!n) html += '<div class="fc-rename-err">This folder has no audio files to write the cover into.</div>';
+      html += '<p class="fc-dim">FileCraft downloads the image and writes it into each audio file on your disk. The old cover image in each file is replaced; the tags stay as they are. There is no backup copy. You can undo this with <b>Undo last</b> in the tag editor of this folder (in this browser).</p>';
+      if (cov.error) html += '<div class="fc-rename-err">' + esc(cov.error) + '</div>';
+      buttons = n ? [{ label: 'Back to album names', act: albumCoverBack }, { label: 'Write cover to ' + n + ' file' + (n === 1 ? '' : 's') + '…', primary: true, act: albumCoverNext }] : [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
     } else if (cov.step === 'pick') {
       const im = cov.images[cov.sel] || cov.images[0];
       const url = A.caaImageUrl(im, cov.size);
@@ -2685,8 +2774,8 @@
       buttons = n ? [{ label: 'Back to album names', act: albumCoverBack }, { label: 'Write cover to ' + n + ' file' + (n === 1 ? '' : 's') + '…', primary: true, act: albumCoverNext }] : [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
     } else if (cov.step === 'confirm') {
       const im = cov.images[cov.sel];
-      const url = A.caaImageUrl(im, cov.size);
-      html = '<p><strong>Write the ' + esc(albumCoverLabel(cov)) + ' cover (' + cov.size + ' px) into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>';
+      const url = cov.amazonUrl || A.caaImageUrl(im, cov.size);
+      html = cov.amazonUrl ? '<p><strong>Write the Amazon image as the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>' : '<p><strong>Write the ' + esc(albumCoverLabel(cov)) + ' cover (' + cov.size + ' px) into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>';
       html += '<p class="fc-dim">FileCraft downloads the image and writes it into each file on your disk. The tags stay as they are. There is no backup copy. You can undo this with Undo last in the tag editor of this folder (in this browser).</p>';
       if (url) html += '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Cover preview"></div>';
       html += '<ul class="fc-rename-confirm">' + files.map((it) => '<li>' + esc(it.name) + '</li>').join('') + '</ul>';
@@ -2735,8 +2824,7 @@
         if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
       } catch (e) { perm = 'denied'; }
       if (perm !== 'granted') throw new Error('FileCraft does not have edit access to this folder. Allow edit access, then try again. Nothing changed.');
-      const im = cov.images[cov.sel];
-      const url = A.caaImageUrl(im, cov.size);
+      const url = cov.amazonUrl || A.caaImageUrl(cov.images[cov.sel], cov.size);
       let bytes = null, mime = '';
       try {
         const resp = await fetch(url, { headers: { Accept: 'image/*' } });
@@ -2747,6 +2835,7 @@
       if (!bytes || !bytes.length) throw new Error('The cover image download is empty.');
       const info = Tw.imageInfo(bytes, /^image\//i.test(mime) ? mime : '');
       if (!info.mime || !/^image\//.test(info.mime)) throw new Error('The downloaded file is not a JPEG or PNG image.');
+      if (info.width < 16 || info.height < 16) throw new Error('The image link gave a ' + info.width + '×' + info.height + ' pixel placeholder, not a cover. On the Amazon page, right-click the cover image, choose Copy image address, and paste that link instead.');
       const cover = { bytes: bytes, mime: info.mime };
       const undoItems = [];
       for (const it of files) {
@@ -3144,10 +3233,12 @@
     let out = '<div class="fc-te-cover" id="fc-te-coverpanel"><div class="fc-album-srcbar"><strong>Cover — ' + esc(it.name) + '</strong>' +
       '<button class="btn sm" type="button" data-action="te-cover-pick"' + dis + '>Choose image file…</button>' +
       '<button class="btn sm" type="button" data-action="te-cover-web"' + dis + '>Find cover on the web</button>' +
+      '<button class="btn sm" type="button" data-action="te-cover-amazon"' + dis + ' title="Paste an Amazon link, an ASIN or an Amazon image link to use its cover">Amazon link…</button>' +
       '<button class="btn sm" type="button" data-action="te-cover-remove"' + dis + '>Remove cover</button>' +
       (it.cover ? '<button class="btn sm" type="button" data-action="te-cover-revert"' + dis + '>Keep the old cover</button>' : '') +
       '<button class="btn sm" type="button" data-action="te-cover-close"' + dis + '>Close</button></div>';
     out += '<input type="file" id="fc-te-cover-file" accept="image/jpeg,image/png,image/gif,image/*" hidden>';
+    if (c.amazonOpen) out += '<div class="fc-album-srcbar"><label for="fc-te-amazon-cover">Amazon link</label><input id="fc-te-amazon-cover" value="' + esc(c.amazonQ || '') + '" placeholder="Paste an Amazon album link, ASIN or Amazon image link" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-cover-amazon-get"' + dis + '>Get cover</button><span class="fc-dim">Open the album on Amazon and copy its link, or right-click the cover image and choose Copy image address. FileCraft uses the ASIN to find a MusicBrainz release cover, or loads an Amazon image link directly.</span></div>';
     out += '<div class="fc-te-covrow"><div class="fc-te-covbox"><div class="fc-dim">Now on disk</div>' + (c.busy ? '<div class="fc-dim">Reading the cover…</div>' : (c.orig && c.origUrl ? '<img class="fc-te-preview" src="' + c.origUrl + '" alt="Cover in the file">' : '<div class="fc-dim">No cover in this file.</div>')) + '</div>';
     out += '<div class="fc-te-covbox"><div class="fc-dim">After Save tags</div>' + (c.pending ? (c.pending.mode === 'remove' ? '<div class="fc-dim">The cover will be removed.</div>' : (c.pendingUrl ? '<img class="fc-te-preview" src="' + c.pendingUrl + '" alt="New cover">' : '')) : '<div class="fc-dim">No change.</div>') + '</div></div>';
     if (c.orig && !c.busy) out += '<div class="fc-dim">On disk: ' + c.orig.width + '×' + c.orig.height + ' ' + esc(c.orig.mime || '') + ', ' + Math.max(1, Math.round(c.orig.bytes.length / 1024)) + ' KB.</div>';
@@ -3214,6 +3305,61 @@
       if (!/^image\/(?:jpeg|png|gif)$/.test(info.mime)) throw new Error('Pick a JPEG, PNG or GIF image.');
       teCoverSetPending(te, { mode: 'set', bytes: bytes, mime: info.mime, text: (file.name || 'image') + ' (' + info.width + '×' + info.height + ')' });
     } catch (e) { c.error = (e && e.message) || String(e); syncTagEditorDialog(); }
+  }
+  /* Download one cover image (Amazon image link or a cover URL) and check it with Tw.imageInfo. Amazon sends a
+     1×1 pixel GIF placeholder for missing images; that is refused with a note. */
+  async function amazonImageBytes(Tw, url) {
+    let resp = null;
+    try { resp = await fetch(url, { mode: 'cors', headers: { Accept: 'image/*' } }); }
+    catch (e) { return { ok: false, error: 'Could not download the image: ' + ((e && e.message) || String(e)) } }
+    if (!resp.ok) return { ok: false, error: 'The image link answered with HTTP ' + resp.status + '.' };
+    const ct = String((resp.headers && resp.headers.get && resp.headers.get('content-type')) || '').toLowerCase();
+    let buf = null;
+    try { buf = new Uint8Array(await resp.arrayBuffer()); } catch (e) { return { ok: false, error: 'Could not read the image download.' }; }
+    if (!buf || !buf.length) return { ok: false, error: 'The image link gave an empty file.' };
+    if (buf.length > 8 * 1024 * 1024) return { ok: false, error: 'The image is larger than 8 MB. Use a smaller cover image.' };
+    const info = Tw.imageInfo(buf, /^image\//.test(ct) ? ct.split(';')[0].trim() : '');
+    if (!/^image\/(?:jpeg|png|gif)$/.test(info.mime)) return { ok: false, error: 'The link did not give a JPEG, PNG or GIF image.' };
+    if (info.width < 16 || info.height < 16) return { ok: false, error: 'The link gave a ' + info.width + '×' + info.height + ' pixel placeholder, not a cover. On the Amazon page, right-click the cover image, choose Copy image address, and paste that link instead.' };
+    return { ok: true, bytes: buf, mime: info.mime, width: info.width, height: info.height, text: 'Amazon image (' + info.width + '×' + info.height + ')' };
+  }
+  async function tagCoverAmazon() {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite, te = state.tagEditor, c = te && te.cover;
+    if (!A || !Tw || !te || !c || c.busy) return;
+    const p = A.parseAmazon(c.amazonQ || '');
+    c.error = ''; c.note = '';
+    if (!p) { c.error = 'That is not an Amazon link or ASIN. Open the album on Amazon, copy the link in the address bar and paste it here.'; syncTagEditorDialog(); return; }
+    if (p.kind === 'image') {
+      c.busy = true; c.note = 'Loading the Amazon image…'; syncTagEditorDialog();
+      const r = await amazonImageBytes(Tw, p.imageUrl);
+      if (state.tagEditor !== te || te.cover !== c) return;
+      c.busy = false; c.note = '';
+      if (!r.ok) { c.error = r.error; syncTagEditorDialog(); return; }
+      teCoverSetPending(te, { mode: 'set', bytes: r.bytes, mime: r.mime, text: r.text });
+      return;
+    }
+    if (!p.asin) { c.error = 'The link has no Amazon ASIN. Open one album page on Amazon (the address has /dp/ or /albums/ and an ASIN) and copy that link.'; syncTagEditorDialog(); return; }
+    c.busy = true; c.note = 'Looking up Amazon ASIN ' + p.asin + ' on MusicBrainz…'; syncTagEditorDialog();
+    let res = null, lastNote = '';
+    try { res = await A.lookup({ asin: p.asin }, { limit: 3, source: 'musicbrainz' }); } catch (e) { lastNote = (e && e.message) || String(e); }
+    const cands = ((res && res.candidates) || []).filter((x) => x.source === 'MusicBrainz' && A.coverUrl(x, 500));
+    if (!cands.length && res && res.note) lastNote = lastNote || res.note;
+    if (!cands.length) {
+      if (state.tagEditor !== te || te.cover !== c) return;
+      c.busy = false; c.note = '';
+      c.error = 'No MusicBrainz release has Amazon ASIN ' + p.asin + (lastNote ? ' (' + lastNote + ')' : '') + '. On the Amazon page, right-click the cover image, choose Copy image address, and paste that image link here instead.';
+      syncTagEditorDialog(); return;
+    }
+    let found = null;
+    for (const cand of cands) {
+      const r = await amazonImageBytes(Tw, A.webCoverUrl(cand, 500));
+      if (r.ok) { found = { r: r, cand: cand }; break; }
+      lastNote = r.error;
+    }
+    if (state.tagEditor !== te || te.cover !== c) return;
+    c.busy = false; c.note = '';
+    if (!found) { c.error = 'MusicBrainz has a release for Amazon ASIN ' + p.asin + ', but the cover image did not load. ' + (lastNote || ''); syncTagEditorDialog(); return; }
+    teCoverSetPending(te, { mode: 'set', bytes: found.r.bytes, mime: found.r.mime, text: 'MusicBrainz cover for Amazon ASIN ' + p.asin + ' — ' + [found.cand.artist, found.cand.title, found.cand.year].filter(Boolean).join(' · ') + ' (' + found.r.width + '×' + found.r.height + ')' });
   }
   function tagCoverRemove() {
     const te = state.tagEditor, c = te && te.cover;
@@ -3743,7 +3889,7 @@
   function openTagRelease() {
     const te = state.tagEditor;
     if (!te || te.running) return;
-    const d = { step: 'query', q: tagReleaseDefaultQuery(te), res: null, picked: '', rel: null, rows: null, busy: false, error: '', cfg: null };
+    const d = { step: 'query', q: tagReleaseDefaultQuery(te), res: null, picked: '', rel: null, rows: null, busy: false, error: '', cfg: null, amazonQ: '', asin: '', linkText: '', productUrl: '' };
     te.release = d;
     renderTagRelease();
   }
@@ -3755,7 +3901,9 @@
     if (d.step === 'query') {
       html = '<p>Find the MusicBrainz release, then select it. FileCraft fills these cells for all rows: title, artist, album artist, album, track, disc, year, label, record number, genre, the MusicBrainz IDs and the sort names. Nothing is written to your files until you select <strong>Save tags</strong> in the tag editor.</p>' +
         '<div class="fc-album-srcbar"><label for="fc-te-release-q">Search MusicBrainz</label><input id="fc-te-release-q" value="' + esc(d.q) + '" placeholder="Artist - Album" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-release-search"' + (d.busy ? ' disabled' : '') + '>' + (d.busy ? 'Searching…' : 'Search') + '</button></div>' +
-        '<div class="fc-dim">Only the search text goes to MusicBrainz. Select Search. Tracks match by track and disc number; files with no track number take the other tracks in release order.</div>';
+        '<div class="fc-album-srcbar"><label for="fc-te-amazon-q">Amazon link</label><input id="fc-te-amazon-q" value="' + esc(d.amazonQ || '') + '" placeholder="Paste an Amazon album link or ASIN (optional)" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-release-amazon"' + (d.busy ? ' disabled' : '') + '>Use link</button></div>' +
+        (d.asin ? '<div class="fc-dim">Amazon ASIN ' + esc(d.asin) + (d.linkText ? ' · link text: "' + esc(d.linkText) + '"' : '') + (d.productUrl ? ' · <a href="' + esc(d.productUrl) + '" target="_blank" rel="noopener">Open on Amazon</a>' : '') + '. Search uses this ASIN on MusicBrainz' + (d.linkText ? ', then the link text' : '') + '.</div>' : '') +
+        '<div class="fc-dim">Only the search text (or the Amazon ASIN) goes to MusicBrainz. Tracks match by track and disc number; files with no track number take the other tracks in release order. A web page cannot read Amazon pages; paste the link from the Amazon page you have open and FileCraft uses its ASIN.</div>';
       if (d.error) html += '<div class="fc-rename-err">' + esc(d.error) + '</div>';
       if (d.res) {
         if (!d.res.candidates || !d.res.candidates.length) html += '<p class="fc-dim">' + esc(d.res.note || 'MusicBrainz has no release for this search.') + '</p>';
@@ -3790,18 +3938,42 @@
   async function runTagReleaseSearch() {
     const te = state.tagEditor, d = te && te.release, A = window.FileCraftAlbums;
     if (!te || !d || d.busy || !A) return;
-    const q = String(d.q || '').trim();
-    if (!q) { d.error = 'Type an artist and album name, then select Search.'; renderTagRelease(); return; }
+    const q = String(d.q || '').trim(), asin = String(d.asin || '').trim();
+    if (!q && !asin) { d.error = 'Type an artist and album name, or paste an Amazon link, then select Search.'; renderTagRelease(); return; }
     d.busy = true; d.error = ''; d.res = null; d.picked = '';
     renderTagRelease();
+    const okCand = (c) => c && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || ''));
     try {
-      const res = await A.lookup({ text: q }, { source: 'musicbrainz', limit: 8 });
-      if (state.tagEditor !== te || te.release !== d) return;
-      const cands = (res.candidates || []).filter((c) => c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')));
-      d.res = { source: 'MusicBrainz', candidates: cands, note: cands.length ? (res.note || '') : (res.note || 'MusicBrainz has no release for this search.') };
+      let cands = [], note = '';
+      if (asin) {
+        const res = await A.lookup({ asin: asin }, { source: 'musicbrainz', limit: 8 });
+        if (state.tagEditor !== te || te.release !== d) return;
+        cands = (res.candidates || []).filter(okCand);
+        if (!cands.length && res.note) note = res.note;
+      }
+      if (!cands.length && q && q !== asin) {
+        const res2 = await A.lookup({ text: q }, { source: 'musicbrainz', limit: 8 });
+        if (state.tagEditor !== te || te.release !== d) return;
+        const c2 = (res2.candidates || []).filter(okCand);
+        if (c2.length) { cands = c2; note = asin && d.linkText ? 'No MusicBrainz release has Amazon ASIN ' + asin + '. Results come from the link text "' + q + '".' : (res2.note || ''); }
+        else if (!note) note = res2.note || '';
+      }
+      d.res = { source: 'MusicBrainz', candidates: cands, note: cands.length ? note : (note || 'MusicBrainz has no release for this search.') };
     } catch (e) { d.error = (e && e.message) || String(e); }
     d.busy = false;
     renderTagRelease();
+  }
+  function tagReleaseAmazon() {
+    const te = state.tagEditor, d = te && te.release, A = window.FileCraftAlbums;
+    if (!te || !d || d.busy || !A) return;
+    const p = A.parseAmazon(d.amazonQ || '');
+    d.error = '';
+    if (!p) { d.error = 'That is not an Amazon link or ASIN. Open the album on Amazon, copy the link in the address bar and paste it here.'; renderTagRelease(); return; }
+    if (p.kind === 'image') { d.error = 'That is an Amazon image link. Use Amazon link… in the Cover panel (Tag editor → Cover) to set it as the cover.'; renderTagRelease(); return; }
+    if (!p.asin) { d.error = 'The link has no Amazon ASIN. Open one album page on Amazon (the address has /dp/ or /albums/ and an ASIN) and copy that link.'; renderTagRelease(); return; }
+    d.asin = p.asin; d.productUrl = p.productUrl || p.url; d.linkText = p.text || '';
+    if (p.text) d.q = p.text;
+    runTagReleaseSearch();
   }
   function releaseFills(rel, t) {
     const A = window.FileCraftAlbums;
@@ -6988,6 +7160,8 @@
     if (a === 'te-cover') { tagCoverOpen(Number(btn.dataset.index)); return; }
     if (a === 'te-cover-pick') { const fi = $('fc-te-cover-file'); if (fi) fi.click(); return; }
     if (a === 'te-cover-web') { tagCoverWeb(); return; }
+    if (a === 'te-cover-amazon') { const te = state.tagEditor; if (te && te.cover) { te.cover.amazonOpen = !te.cover.amazonOpen; syncTagEditorDialog(); } return; }
+    if (a === 'te-cover-amazon-get') { tagCoverAmazon(); return; }
     if (a === 'te-cover-remove') { tagCoverRemove(); return; }
     if (a === 'te-cover-revert') { tagCoverRevert(); return; }
     if (a === 'te-cover-close') { tagCoverClose(); return; }
@@ -6995,6 +7169,7 @@
     if (a === 'te-check') { openTagCheck(); return; }
     if (a === 'te-release') { openTagRelease(); return; }
     if (a === 'te-release-search') { runTagReleaseSearch(); return; }
+    if (a === 'te-release-amazon') { tagReleaseAmazon(); return; }
     if (a === 'te-release-pick') { runTagReleasePick(btn.dataset.id || ''); return; }
     if (a === 'te-release-apply') { runTagReleaseApply(); return; }
     if (a === 'te-release-close') { tagReleaseClose(); return; }
@@ -7002,6 +7177,9 @@
     if (a === 'te-scan-start') { runTagScan(); return; }
     if (a === 'te-scan-stop') { if (state.tagEditor && state.tagEditor.scan) state.tagEditor.scan.stop = true; return; }
     if (a === 'te-scan-close') { tagScanClose(); return; }
+    if (a === 'album-amazon') { openAlbumAmazonDialog(Number(btn.dataset.index)); return; }
+    if (a === 'album-amazon-go') { runAlbumAmazon(); return; }
+    if (a === 'album-amazon-back') { albumAmazonBack(); return; }
     if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || ''); return; }
     if (a === 'album-cover-next') { albumCoverNext(); return; }
     if (a === 'album-cover-write') { runAlbumCoverWrite(); return; }
@@ -7394,6 +7572,9 @@
       if (!t) return;
       if (t.id === 'fc-hist-q') histState().q = t.value;
       if (t.id === 'fc-te-release-q' && state.tagEditor && state.tagEditor.release) { state.tagEditor.release.q = t.value; return; }
+      if (t.id === 'fc-te-amazon-q' && state.tagEditor && state.tagEditor.release) { state.tagEditor.release.amazonQ = t.value; return; }
+      if (t.id === 'fc-amazon-item-q' && state.albumAmazon) { state.albumAmazon.input = t.value; return; }
+      if (t.id === 'fc-te-amazon-cover' && state.tagEditor && state.tagEditor.cover) { state.tagEditor.cover.amazonQ = t.value; return; }
       const te = state.tagEditor;
       if (!te) return;
       if (t.dataset && t.dataset.teF && t.dataset.teI !== undefined) {
