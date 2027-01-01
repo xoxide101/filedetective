@@ -4,7 +4,7 @@
    (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI,
    Hugging Face) or Transformers.js in this browser. Browser and Node.
    API: window.FileCraftNames = { MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanPath, needsClean, isClean,
-     planPaths, countChanges, scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser,
+     planPaths, countChanges, scriptOf, latinLangOf, langOf, langFlag, langName, canTranslate, engineLabel, engineIsBrowser,
      lastEngine, translateText, englishName, englishPath } */
 (function (root) {
   'use strict';
@@ -453,7 +453,7 @@
 
   /* ---------- language and English words (browser translator, on this device) ---------- */
   const LANG_NAMES = {
-    zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ru: 'Russian', uk: 'Ukrainian', el: 'Greek', he: 'Hebrew', ar: 'Arabic',
+    en: 'English', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ru: 'Russian', uk: 'Ukrainian', el: 'Greek', he: 'Hebrew', ar: 'Arabic',
     hi: 'Hindi', bn: 'Bengali', pa: 'Punjabi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam',
     th: 'Thai', hy: 'Armenian', ka: 'Georgian',
     fr: 'French', de: 'German', es: 'Spanish', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', sv: 'Swedish',
@@ -529,6 +529,13 @@
     return best;
   }
   function langOf(text) { return scriptOf(text) || latinLangOf(text); }
+  /* Boolean name-language flag: 'en' for English letters or words, the language code for a
+     foreign name, and '' when the name has no letter or digit. */
+  function langFlag(text) {
+    const s = String(text == null ? '' : text);
+    if (!/[0-9A-Za-z\u00c0-\u024f\u0370-\u1fff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(s)) return '';
+    return langOf(s) || 'en';
+  }
   function aiApi() {
     const AI = root.FileCraftAI;
     return AI && typeof AI.currentEngine === 'function' && typeof AI.translate === 'function' ? AI : null;
@@ -771,7 +778,7 @@
 
   const api = {
     MAX_LEN, SAVE_MAX_LEN, MARK, splitExtOf, withNumber, romanize, cleanName, cleanNameInfo, cleanPath, cleanPathInfo, needsClean, isClean, planPaths, planTree, countChanges,
-    scriptOf, latinLangOf, langOf, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishNameInfo, englishPath, englishPathInfo,
+    scriptOf, latinLangOf, langOf, langFlag, langName, canTranslate, engineLabel, engineIsBrowser, lastEngine, translateText, englishName, englishNameInfo, englishPath, englishPathInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftNames = api;

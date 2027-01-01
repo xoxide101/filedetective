@@ -1,0 +1,196 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ROOT = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const doc = read('docs/CHANGES.md');
+
+test('CHANGES.md has every FROM -> TO row and the key rules', () => {
+  const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
+    'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20', 'A21'];
+  for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
+  for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
+    assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
+  }
+});
+
+test('CHANGES.md lists every disk write function and file', () => {
+  const fns = ['cleanLibraryNames', 'writeDbFile', 'autoSaveFolderFiles', 'renameFolderFile', 'deleteFolderFile', 'clearData',
+    'renameEntriesInDir', 'renameOneEntry', 'moveFileInDir', 'editTags', 'setCover', 'runTagSave', 'runTagUndo',
+    'runAlbumCoverWrite', 'renameCaseEntry', 'undoPush', 'snapshot', 'walkHandle', 'scanInto', 'decodeAudioMono', 'tagBpmOne', 'runTagBpm', 'runTagBpmAll'];
+  for (const fn of fns) assert.ok(doc.includes('`' + fn + '`'), 'CHANGES.md names ' + fn);
+  const files = ['js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js', 'js/albums.js', 'js/names.js', 'js/zip.js'];
+  for (const f of files) assert.ok(doc.includes('`' + f + '`'), 'CHANGES.md names ' + f);
+  for (const label of ['Rename in Case files', 'Save clean copies (ZIP)', 'Clean names…', 'Rename preview…', 'Undo last', 'Move copies to Duplicates']) {
+    assert.ok(doc.includes(label), 'CHANGES.md names "' + label + '"');
+  }
+});
+
+test('only the four listed files write to a folder handle', () => {
+  const dir = path.join(ROOT, 'js');
+  const writers = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.js$/.test(e.name)) continue;
+      const src = fs.readFileSync(p, 'utf8');
+      if (/createWritable|removeEntry\(/.test(src)) writers.push(path.relative(ROOT, p).replace(/\\/g, '/'));
+    }
+  };
+  walk(dir);
+  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js']);
+  for (const w of writers) assert.ok(doc.includes('`' + w + '`'), 'CHANGES.md names writer ' + w);
+});
+
+test('limits in CHANGES.md match the code', () => {
+  const app = read('js/app.js');
+  const cb = read('js/catalog-browser.js');
+  const zip = read('js/zip.js');
+  const names = read('js/names.js');
+  const albums = read('js/albums.js');
+  /* clean names: 5000 pairs per run */
+  assert.ok(cb.includes('list.length > 5000'), 'code limit 5000 pairs');
+  assert.ok(doc.includes('**5000**'), 'doc limit 5000 pairs');
+  /* tag editor: 300 files */
+  assert.ok(app.includes('list.slice(0, 300)'), 'code limit 300 tag editor files');
+  assert.ok(doc.includes('**300**'), 'doc limit 300 tag editor files');
+  /* undo: 30 steps */
+  assert.ok(app.includes('list.slice(-30)'), 'code limit 30 undo steps');
+  assert.ok(doc.includes('**30**'), 'doc limit 30 undo steps');
+  assert.ok(app.includes("filecraft-undo") && doc.includes('filecraft-undo'), 'undo store name');
+  /* zip: 200 MB per entry, 512 MB total */
+  assert.ok(/MAX_ENTRY\s*=\s*200\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_ENTRY 200 MB');
+  assert.ok(/MAX_TOTAL\s*=\s*512\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_TOTAL 512 MB');
+  assert.ok(doc.includes('**200 MB**') && doc.includes('**512 MB**'), 'doc zip limits');
+  /* names: 255 max, 120 short */
+  assert.ok(/SAVE_MAX_LEN\s*=\s*255/.test(names) && doc.includes('**255**'), 'max name length 255');
+  assert.ok(/MAX_LEN\s*=\s*120/.test(names) && doc.includes('**120**'), 'short name length 120');
+  /* album rename temp prefix */
+  assert.ok(albums.includes("'.fc-rename-'") && doc.includes('.fc-rename-'), 'album rename temp name');
+  /* duplicates folder */
+  assert.ok(app.includes("'Duplicates/'") && doc.includes('Duplicates/'), 'duplicates folder');
+  /* database auto-save during clean: every 4 items, 1.5 s */
+  assert.ok(cb.includes('done.length % 4 !== 0'), 'code save every 4 items');
+  assert.ok(cb.includes('> 1500'), 'code save at most each 1.5 s');
+  assert.ok(doc.includes('**4**') && doc.includes('**1.5 s**'), 'doc auto-save cadence');
+  /* folder database file name and walk skip */
+  assert.ok(cb.includes("'FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json'"), 'code db file name');
+  assert.ok(doc.includes('.filedb.json'), 'doc db file name');
+  /* tag formats */
+  for (const fmt of ['MP3', 'FLAC', 'M4A/MP4', 'Ogg Vorbis/Opus', 'WAV', 'AIFF', 'WMA']) assert.ok(doc.includes(fmt), 'doc tag format ' + fmt);
+  /* Build 94: track 01..99 / 001..999, disc number/total, own BPM analyzer */
+  const bpm = read('js/bpm.js');
+  assert.ok(doc.includes('**01 to 99**') && doc.includes('**001 to 999**') && doc.includes('`1/1`, `1/2`, `2/2`'), 'doc track and disc format');
+  assert.ok(bpm.includes('MIN_BPM = 60, MAX_BPM = 200') && doc.includes('60–200 BPM'), 'doc BPM range');
+  assert.ok(bpm.includes('FPS = 200') && bpm.includes('HARMONICS'), 'BPM analyzer is the own js/bpm.js');
+  const idx = read('index.html');
+  assert.ok(idx.includes('./js/bpm.js?v='), 'index loads js/bpm.js');
+});
+
+test('CHANGES.md and code cover the boolean type and name-language flags (Build 95)', () => {
+  const flags = read('js/flags.js');
+  const app = read('js/app.js');
+  const names = read('js/names.js');
+  const idx = read('index.html');
+  assert.ok(doc.includes('| **A9** |') && doc.includes('**Inside**') && doc.includes('**Name**'), 'doc has the A9 flags row');
+  assert.ok(doc.includes('`js/flags.js`') && doc.includes('`langFlag`') && doc.includes('`collectTreeMatches`'), 'doc code map names the flag helpers');
+  assert.ok(flags.includes("id: 'music'") && flags.includes('matchesKind') && flags.includes('matchesLang'), 'flags.js has kind groups and boolean match');
+  assert.ok(names.includes('function langFlag') && names.includes("en: 'English'"), 'names.js has the name language flag');
+  assert.ok(app.includes('treeKinds') && app.includes('treeLangs') && app.includes('buildTreeFlagControls') && app.includes('fc-tree-kinds'), 'app.js wires the tick boxes');
+  assert.ok(idx.includes('./js/flags.js?v=') && idx.includes('id="fc-tree-kinds"') && idx.includes('id="fc-tree-langs"'), 'index has the flag script and rows');
+});
+
+test('CHANGES.md and code cover folder views, album edit actions, real-file test and WAV tag read (Build 96)', () => {
+  const flags = read('js/flags.js');
+  const app = read('js/app.js');
+  const albums = read('js/albums.js');
+  const idx = read('index.html');
+  assert.ok(doc.includes('| **A10** |') && doc.includes('**Views**') && doc.includes('**Music folders**'), 'doc has the A10 folder views row');
+  assert.ok(doc.includes('| **A11** |') && doc.includes('**Album edit actions**') && doc.includes('**Set all rows**'), 'doc has the A11 album edit actions row');
+  assert.ok(doc.includes('| **A12** |') && doc.includes('LIST INFO') && doc.includes('`ID3 ` chunk'), 'doc has the A12 WAV/AIFF read row');
+  assert.ok(flags.includes('const VIEWS') && flags.includes('viewById') && flags.includes('viewFor'), 'flags.js has folder views');
+  assert.ok(app.includes('applyTreeView') && app.includes('syncTreeFlagBoxes') && app.includes('fc-tree-views'), 'app.js wires folder views');
+  assert.ok(app.includes('teAlbumSetAll') && app.includes('teAlbumNumberTracks') && app.includes('teAlbumFillFromFirst') && app.includes('te-all-set'), 'app.js has album edit actions');
+  assert.ok(albums.includes('put(k, v, true)') && albums.includes('The ID3 chunk wins over an old LIST INFO chunk'), 'albums.js lets the ID3 chunk win over LIST INFO');
+  assert.ok(idx.includes('id="fc-tree-views"') && idx.includes('./js/flags.js?v='), 'index has the folder views row');
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'real-files.test.js')) && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-id3.mp3')), 'real-file test and fixtures exist');
+});
+
+test('CHANGES.md and code cover ID3v2.3 year, local Chromaprint, Opus, audio columns and Album names tags (Build 97)', () => {
+  const tw = read('js/tagwrite.js'), app = read('js/app.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **D9** |') && doc.includes('`TYER`') && doc.includes('`TDRC`'), 'doc has the D9 TYER row');
+  assert.ok(tw.includes("id3TextFrame('TYER'") && tw.includes("year: 'TDRC'"), 'tagwrite writes TYER in v2.3 and TDRC in v2.4');
+  assert.ok(doc.includes('| **A13** |') && doc.includes('js/vendor/chromaprint/'), 'doc has the A13 Chromaprint row');
+  assert.ok(app.includes('./js/vendor/chromaprint/index.js') && !app.includes('cdn.jsdelivr.net/npm/@unimusic'), 'Chromaprint loads from local vendor files');
+  for (const f of ['index.js', 'chromaprint.js', 'chromaprint.wasm', 'LICENSE.md']) assert.ok(fs.existsSync(path.join(ROOT, 'js', 'vendor', 'chromaprint', f)), 'vendored ' + f);
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real.opus')), 'real Opus fixture exists');
+  assert.ok(doc.includes('| **A14** |') && app.includes('musicbrainzAlbumArtistId') && app.includes('folderTagCols'), 'doc A14 and the audio columns');
+  assert.ok(doc.includes('| **A15** |') && app.includes('albumRowTagsHTML') && app.includes('fc-album-tags'), 'doc A15 and tags in Album names rows');
+  assert.ok(doc.includes('| **A16** |') && read('js/albums.js').includes('function readFileTags') && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-tail.m4a')), 'doc A16 and the full-file tag read fallback');
+  assert.ok(doc.includes('| D9 |') && doc.includes('| A13 |') && doc.includes('| A14 |') && doc.includes('| A15 |') && doc.includes('| A16 |'), 'doc code map rows');
+  assert.ok(idx.includes('./js/app.js?v='), 'index loads app.js with a version query');
+});
+
+test('CHANGES.md and code cover the LAN example and PDF eval fixes (Build 98)', () => {
+  const app = read('js/app.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **A17** |') && doc.includes('| **A18** |'), 'doc has the Build 98 rows');
+  assert.ok(!/(?:192\.168\.\d|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.)/.test(app), 'no private LAN address in app.js');
+  assert.ok(app.includes('fileserver') && read('README.md').includes('fileserver'), 'generic example server name');
+  assert.ok(/getDocument\(\{[^}]*isEvalSupported: false/.test(app), 'browser PDF calls turn eval off');
+  assert.ok(idx.includes('./js/app.js?v='), 'index loads app.js with a version query');
+  assert.ok(doc.includes('| A17 |') && doc.includes('| A18 |'), 'doc code map rows');
+});
+
+test('CHANGES.md and code cover the MIDI player (Build 99)', () => {
+  const app = read('js/app.js'), idx = read('index.html'), types = read('js/types.js');
+  const Midi = require('../js/midi.js');
+  assert.ok(doc.includes('| **A19** |') && doc.includes('MIDI player'), 'doc has the A19 MIDI player row');
+  assert.ok(doc.includes('| A19 |') && doc.includes('js/midi.js'), 'doc code map names the MIDI player');
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'midi.js')) && fs.existsSync(path.join(ROOT, 'test', 'midi.test.js')), 'midi.js and its test exist');
+  assert.ok(app.includes('function mountMidi(') && app.includes('function midiStop(') && app.includes('function isMidiEntry('), 'app has the MIDI player');
+  assert.ok(idx.includes('./js/midi.js?v=') && idx.includes('id="fc-build">Build '), 'index loads midi.js for the current build');
+  assert.ok(types.includes("ext: 'mid', name: 'MIDI music', mime: 'audio/midi', kind: 'audio', group: 'Sound', how: 'bytes', pv: 'MIDI player'"), 'types.js shows MIDI player as the preview');
+  assert.ok(read('docs/EXTENSIONS.md').includes('| `.mid` | MIDI music | Bytes | MIDI player |'), 'EXTENSIONS.md lists the MIDI player');
+  const r = Midi.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'sample.mid')));
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.bpm, 120);
+});
+
+test('CHANGES.md and code cover the real-music MIDI fixture and the Discogs cover source (Build 100)', () => {
+  const app = read('js/app.js'), alb = read('js/albums.js'), idx = read('index.html');
+  const Midi = require('../js/midi.js');
+  assert.ok(doc.includes('| **A20** |') && doc.includes('Discogs cover'), 'doc A20 Discogs cover');
+  assert.ok(doc.includes('| A20 |') && doc.includes('js/albums.js'), 'doc code map A20');
+  assert.ok(alb.includes('async function discogsRelease(') && alb.includes('discogsRelease,') && alb.includes('artwork: str(r.cover_image || r.thumb)'), 'albums.js has the Discogs cover source');
+  assert.ok(alb.includes('return art.replace(/^http:\\/\\//i, \'https://\');'), 'webCoverUrl accepts a Discogs artwork link');
+  assert.ok(app.includes('data-source="discogs"') && app.includes('Discogs cover…') && app.includes('A.discogsRelease(cov.releaseId'), 'app.js has the Discogs cover picker');
+  assert.ok(idx.includes('id="fc-build">Build '), 'index has a build badge');
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')) && fs.existsSync(path.join(ROOT, 'tools', 'make-midi-fixtures.py')), 'real-music MIDI fixture and builder');
+  const r = Midi.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')));
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.format, 1);
+  assert.equal(r.notes.length, 342);
+  assert.equal(r.drums, true);
+  assert.deepEqual(r.programs, [0, 32, 48]);
+  assert.equal(r.tempos.length, 2);
+});
+
+test('CHANGES.md and code cover Discogs release details, retry countdown and cover thumbnails (Build 101)', () => {
+  const app = read('js/app.js'), alb = read('js/albums.js'), css = read('app.css'), idx = read('index.html');
+  assert.ok(doc.includes('| **A21** |') && doc.includes('Discogs result **Details…**'), 'doc A21');
+  assert.ok(doc.includes('| A21 |') && doc.includes('coverSlotHTML'), 'doc code map A21');
+  assert.ok(alb.includes('async function waitRetry(') && alb.includes('function retryNote(') && alb.includes('function discogsDetails('), 'albums.js retry and Discogs details helpers');
+  assert.ok(alb.includes("waitRetry(res, attempt, 'Cover Art Archive', o.onRetry)"), 'Cover Art Archive retries with countdown');
+  assert.ok(alb.includes("waitRetry(res, attempt, 'MusicBrainz', onRetry)") && alb.includes("waitRetry(res, attempt, 'Discogs', o.onRetry)"), 'MusicBrainz and Discogs retry with countdown');
+  assert.ok(alb.includes('details: discogsDetails(data)'), 'discogsRelease returns release details');
+  assert.ok(app.includes('album-discogs-details') && app.includes('function openDiscogsDetails(') && app.includes('Discogs release details'), 'Discogs details dialog');
+  assert.ok(app.includes('function coverSlotHTML(') && app.includes('function hydrateCovers(') && app.includes('function folderCoverUrl(') && app.includes('function coverUrlForFile('), 'cover thumbnail helpers');
+  assert.ok(app.includes("coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero')") && app.includes("coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-row')"), 'covers on folder header and track rows');
+  assert.ok(app.includes('function retryText(') && app.includes('onRetry: onRetryCover'), 'UI passes the retry countdown callback');
+  assert.ok(css.includes('.fc-covs.fc-cov-hero') && css.includes('.fc-covthumb'), 'cover thumbnail CSS');
+  assert.ok(idx.includes('id="fc-build">Build 101<'), 'index is Build 101');
+});

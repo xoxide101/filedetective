@@ -12,8 +12,10 @@ No account, no upload. The file detective stays in the browser on this
 computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
+Every change FileCraft can make, as FROM → TO tables and limits before a run on
+millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 89** · 172 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 101** · 212 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,6 +851,12 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 92 adds Music library folder presets to the tag editor Folder templates list. The tree is `Music/<Lossless or Lossy>/<Category>/<Album Artist>/(<Year>) <Album>/<01> - <Title>.<ext>`. The categories under Lossless and Lossy are Discographies, Albums, Compilations, Soundtracks, Various Artists and Record Labels. **Various Artists** has no artist folder: `Music/<Lossless or Lossy>/Various Artists/(<Year>) <Album>/<01> - <Title>`. **Record Labels** uses the label: `Music/<Lossless or Lossy>/Record Labels/<Label>/(<Year>) <Album>/<01> - <Title>`. Under `Other` there are Live Recordings, Demos, Bootlegs, Radio Shows and Unsorted: `Music/Other/<Category>/<Album Artist>/(<Year>) <Album>/<01> - <Title>`. Track names are two digits, a dash, a space and the title (`01 - Track Title`). The old presets stay in the list. The `Music` folder is made inside the folder opened in the tag editor, so open the folder above `Music` (for example `/mnt/media/audio`), or change the mask to start with the folder you open.
+
+Build 91 adds a Music folder layout preset to the tag editor Folder templates list: **Music / Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title** (mask `Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%`). Files go to `Music/<Lossy or Lossless>/<Album Artist>/(<Year>) - <Album>/<Disc-Track#> <Title>`, for example `Music/Lossless/Sangatsu no Phantasia/(2020) - 四角運命/1-01 Koi wa Kirai.flac` or `Music/Lossy/The Weeknd/(2015) - Beauty Behind the Madness/1-07 Often.mp3`. The older preset without the `Music` folder stays for folders that are already inside Music.
+
+Build 90 makes the album lookup search every source and ask which result to use. In the Overview card **Look up album** and in the Album names dialog **Look up** now use the new default source **All sources (MusicBrainz, iTunes, Discogs)**: FileCraft searches MusicBrainz, iTunes and Discogs together, merges the results (each one tagged with its source) and opens the dialog **What do you want to use?**. The dialog lists every result with its source pill and a **Use this result** button; a picked result sets the album name, the album artist, the label, the record number, the year and the release type, while the local track title and track number stay. **Keep the names I have** closes the dialog with no change. Discogs needs the user's free personal token: without a token Discogs is skipped and a note says so. A source that fails (for example MusicBrainz busy or unreachable) adds its own note and does not stop the other sources. Results from all sources stay in the card with **Use this result** and an **In use** pill for the result in use, and the Overview card Album name and Track name rows show the picked result. The other source choices (MusicBrainz, iTunes, Discogs, MusicBrainz then iTunes, Auto) stay in the Source list. **Look up all** in the Album names dialog searches all sources for each item without opening the picker for every item.
+
 Build 89 raises the MusicBrainz busy retry from 4 to 6 tries with growing waits, because the live MusicBrainz search answered HTTP 503 four times in a row from this VM. After each 503 FileCraft waits the larger of the Retry-After time and 0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s (at most 6 s). The rest stays as in Build 88: a clear busy message after the last 503, no retry for a 500 error, and a 404 still says there is no release.
 
 Build 88 and 89 make MusicBrainz lookups handle “busy” answers. MusicBrainz answers HTTP 503 with a Retry-After header when its search servers are under load (the JSON says “The MusicBrainz web server is currently busy”). FileCraft waits for the larger of the Retry-After time and a growing wait (0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s; at most 6 s) and tries again, up to 6 tries, for the release search, release details and Amazon ASIN lookups. Build 89 raised the count from 4 tries with about 1 s between them, because the live MusicBrainz search answered 503 four times in a row from this VM. If all tries get 503, the message says **MusicBrainz is busy right now (HTTP 503). It usually works again after a short wait. Try again.** instead of the bare HTTP error. In the Album names dialog and the tag editor Cover panel, an Amazon ASIN lookup that stays busy shows the busy text and suggests pasting the Amazon cover image link instead. Other errors (for example HTTP 500) are not retried, and HTTP 404 still says there is no release.
@@ -873,7 +881,7 @@ Build 85 adds MusicBrainz release fill, MusicBrainz IDs and sort names, a folder
 
 Build 84 adds cover art (from a file and from the web), Ogg Vorbis/Opus tag writing, folder templates for sorting files into folders, duplicate finding, a library check and an undo log for tag saves and moves.
 - **Undo last.** Every tag save and every file move (rename, folder template, duplicates) adds a step to an undo log in this browser (`IndexedDB filecraft-undo`, last 30 steps, with the folder handle). The tag editor bar has **Undo last (N)**. It asks first, then writes the old tags and cover back (or moves the files back to their old names and folders). The log stays after a page reload; undo needs edit access to the folder. Empty folders from a move can stay.
-- **Sort into folders with a template.** A `/` in the **Names from tags** mask makes folders: each part is a folder name and the last part is the file name. The new **Folder templates…** list has ready-made orders: `Album artist / Album / Track - Title`, `Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title`, `Artist / (Year) - Album / Track - Title`, `Label / Album / Track - Title`, `Discography / Artist / (Year) - Album / Track Title` and `Artist - Album / Track - Title`. New tokens: `%quality%` (Lossless for FLAC, WAV, AIFF, APE and other lossless types; Lossy for MP3, M4A, Ogg, Opus and others), `%format%` (file type in capitals), `%label%`, `%catno%`. Empty tokens leave no empty brackets. The confirm list shows every old → new path with folders; after Yes FileCraft makes the folders and moves the files. It does not overwrite a file that is already there.
+- **Sort into folders with a template.** A `/` in the **Names from tags** mask makes folders: each part is a folder name and the last part is the file name. The new **Folder templates…** list has ready-made orders: `Album artist / Album / Track - Title`, `Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title`, `Music / Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title` (added in Build 91), `Artist / (Year) - Album / Track - Title`, `Label / Album / Track - Title`, `Discography / Artist / (Year) - Album / Track Title` and `Artist - Album / Track - Title`. New tokens: `%quality%` (Lossless for FLAC, WAV, AIFF, APE and other lossless types; Lossy for MP3, M4A, Ogg, Opus and others), `%format%` (file type in capitals), `%label%`, `%catno%`. Empty tokens leave no empty brackets. The confirm list shows every old → new path with folders; after Yes FileCraft makes the folders and moves the files. It does not overwrite a file that is already there.
 - **Find duplicates.** **Find duplicates…** hashes the audio bytes (MP3 ID3v2 and FLAC metadata are left out; MP4 and Ogg use the whole file) with SHA-256 and groups files with the same audio. Pick the copy to keep in each group (the default is a lossless file, then the largest); the others move into the folder `Duplicates` in that folder after you confirm. The move can be undone with Undo last.
 - **Cover art.** Each row in the tag editor has a **Cover…** button that opens a cover panel: it shows the cover in the file, with **Choose image file…** (JPEG, PNG or GIF, up to 8 MB), **Find cover on the web**, **Remove cover**, **Keep the old cover** and **Close**. **Find cover on the web** searches with the album artist and album of the row (or artist and title) on MusicBrainz (Cover Art Archive front cover at 500 px) and falls back to the iTunes Search API (artwork at 500 x 500). Only the search text goes to those services; the image link goes from the browser to the image server. The new cover shows next to the cover on disk and is written into the file only when you select Save tags and confirm: MP3 (ID3v2 APIC), FLAC (PICTURE block), MP4/M4A (`covr`), Ogg Vorbis/Opus (`METADATA_BLOCK_PICTURE`). A new cover replaces the old one; saving tags keeps an existing cover.
 - **Ogg Vorbis and Opus tags.** The tag editor writes tags into Ogg Vorbis and Opus files: it keeps the identification header (and the Vorbis setup header), rebuilds the comment header (Vorbis comments or `OpusTags`) with the old vendor text and comments that are not in the table, renumbers the audio pages and recomputes every Ogg CRC. The message shows `Ogg (Vorbis comments)`.
@@ -1287,10 +1295,10 @@ Build 62 shows the English (converted) name and the full folder path in the repo
 - **Full path.** The **Full path** row (Overview and the Preview footer, with
   **Location** = its folder) shows the full path of the file. Files opened from the
   File library carry their real path: the library folder path plus the file path
-  inside it, for example `\\192.168.43.8\folder\folder\sub\file.mkv` (backslashes
+  inside it, for example `\\fileserver\folder\folder\sub\file.mkv` (backslashes
   for Windows paths, slashes for others). Browsers do not tell FileCraft the folder
   of files added by name (Add file…, Add folder…, drag and drop), so the row has
-  **Set folder…**: type the folder once, for example `\\192.168.43.8\folder\folder`
+  **Set folder…**: type the folder once, for example `\\fileserver\folder\folder`
   or `C:\Users\You\Downloads`, and FileCraft shows `<folder>\<file name>`. The
   setting is saved in this browser (localStorage `fc-base-path`), applies to every
   case file added by name, and a picked folder name is not repeated when it equals
@@ -1720,6 +1728,7 @@ tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata freque
 docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
 docs/extensions.csv        the same list as a spreadsheet (made by the checker)
 docs/CATALOG.md            file library design, research notes, API, limits and migration plan
+docs/CHANGES.md            FROM → TO table of every change, limits, check list before a live run
 ```
 
 The bundled readers are copies from `apps/syncraft/js/vendor/` in the craft
@@ -3063,8 +3072,9 @@ thousands of files were not tried.
   Generated by `tools/build-zip-legacy.py`.
 - `js/vendor/craftworks-import.js` — CraftWorks Standalone File Readers v1.9
   (MIT), by the author of this workspace. Unchanged copy.
-- Chromaprint fingerprint (AcoustID lookup; loaded from the jsDelivr CDN only
-  when you select **AcoustID** on a row, not bundled): `@unimusic/chromaprint`
+- Chromaprint fingerprint (AcoustID lookup; vendored in `js/vendor/chromaprint/`
+  as `index.js`, `chromaprint.js`, `chromaprint.wasm` and `LICENSE.md`, loaded
+  only when you select **AcoustID** on a row): `@unimusic/chromaprint`
   0.1.4 (MIT), by UniMusic-app,
   https://github.com/UniMusic-app/unimusic-chromaprint, which wraps AcoustID
   Chromaprint. The AcoustID web API is at https://acoustid.org.

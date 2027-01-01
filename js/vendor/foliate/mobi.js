@@ -262,7 +262,7 @@ const read32Bits = (byteArray, from) => {
     return (bits >> (8n - BigInt(end & 7))) & 0xffffffffn
 }
 
-const huffcdic = async (mobi, loadRecord) => {
+export const huffcdic = async (mobi, loadRecord) => {
     const huffRecord = await loadRecord(mobi.huffcdic)
     const { magic, offset1, offset2 } = getStruct(HUFF_HEADER, huffRecord)
     if (magic !== 'HUFF') throw new Error('Invalid HUFF record')
@@ -285,8 +285,9 @@ const huffcdic = async (mobi, loadRecord) => {
         if (cdic.magic !== 'CDIC') throw new Error('Invalid CDIC record')
         // `numEntries` is the total number of dictionary data across CDIC records
         // so `n` here is the number of entries in *this* record
-        const n = Math.min(1 << cdic.codeLength, cdic.numEntries - dictionary.length)
         const buffer = record.slice(cdic.length)
+        // FileCraft: each entry needs a 2-byte offset, so a record cannot hold more than this
+        const n = Math.min(1 << cdic.codeLength, cdic.numEntries - dictionary.length, buffer.byteLength >> 1)
         for (let i = 0; i < n; i++) {
             const offset = getUint(buffer.slice(i * 2, i * 2 + 2))
             const x = getUint(buffer.slice(offset, offset + 2))
@@ -298,27 +299,34 @@ const huffcdic = async (mobi, loadRecord) => {
         }
     }
 
-    const decompress = byteArray => {
+    // FileCraft: limits so a malformed book cannot loop for ever or fill memory
+    let expanded = 0
+    const decompress = (byteArray, depth = 0) => {
+        if (depth > 32) throw new Error('Damaged HUFF/CDIC data')
         let output = new Uint8Array()
         const bitLength = byteArray.byteLength * 8
         for (let i = 0; i < bitLength;) {
             const bits = Number(read32Bits(byteArray, i))
             let [found, codeLength, value] = table1[bits >>> 24]
             if (!found) {
-                while (bits >>> (32 - codeLength) < table2[codeLength][0])
+                while (codeLength < 32 && bits >>> (32 - codeLength) < table2[codeLength][0])
                     codeLength += 1
                 value = table2[codeLength][1]
             }
+            if (!codeLength) throw new Error('Damaged HUFF/CDIC data')
             if ((i += codeLength) > bitLength) break
 
             const code = value - (bits >>> (32 - codeLength))
             let [result, decompressed] = dictionary[code]
             if (!decompressed) {
                 // the result is itself compressed
-                result = decompress(result)
+                result = decompress(result, depth + 1)
                 // cache the result for next time
+                if ((expanded += result.byteLength) > 32 << 20) throw new Error('Damaged HUFF/CDIC data')
                 dictionary[code] = [result, true]
             }
+            // records are about 4 KB of text
+            if (output.byteLength + result.byteLength > 1 << 16) throw new Error('Damaged HUFF/CDIC data')
             output = concatTypedArray(output, result)
         }
         return output

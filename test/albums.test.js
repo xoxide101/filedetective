@@ -100,14 +100,14 @@ function flacBytes(fields) {
 
 test('read tags from ID3v2, FLAC and ID3v1', () => {
   const tags = Albums.parseTags(id3v23([['TIT2', 'Koi wa Kirai'], ['TPE1', 'Sangatsu no Phantasia'], ['TALB', '四角運命'], ['TDRC', '2020'], ['TRCK', '3/12']]));
-  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '3' });
+  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '03/12' });
   const f = Albums.parseTags(flacBytes(['TITLE=Koi wa Kirai', 'ARTIST=Sangatsu no Phantasia', 'ALBUM=Four-corner fate', 'DATE=2020-01-01', 'TRACKNUMBER=3', 'DISCNUMBER=1']));
   assert.equal(f.title, 'Koi wa Kirai');
   assert.equal(f.artist, 'Sangatsu no Phantasia');
   assert.equal(f.album, 'Four-corner fate');
   assert.equal(f.year, '2020');
-  assert.equal(f.track, '3');
-  assert.equal(f.disc, '1');
+  assert.equal(f.track, '03');
+  assert.equal(f.disc, '1/1');
   /* ID3v1 at the end of the file. */
   const v1 = Buffer.alloc(128);
   v1.write('TAG', 0, 'ascii');
@@ -931,4 +931,197 @@ test('Build 88: MusicBrainz 503 busy answers are tried again and show a clear bu
   assert.equal(nf.ok, false);
   assert.match(nf.error, /no release/);
   } finally { global.setTimeout = realST; }
+});
+
+test('Build 90: all sources searches MusicBrainz, iTunes and Discogs, keeps results from each and asks which one to use', async () => {
+  const id = '11111111-2222-3333-4444-555555555555';
+  const seen = [];
+  const fetchMock = async (url) => {
+    seen.push(url);
+    if (url.indexOf('musicbrainz.org') >= 0) return { ok: true, status: 200, headers: { get: () => '' }, json: async () => ({ releases: [{ id: id, title: 'Hanabira', score: 100, date: '2021-03-24', country: 'JP', 'artist-credit': [{ name: 'Sangatsu no Phantasia' }], 'release-group': { 'primary-type': 'Album' }, 'label-info': [{ label: { name: 'Sacra Music' }, 'catalog-number': 'VVCL-1234' }], media: [{ format: 'CD' }], 'track-count': 12 }] }) };
+    if (url.indexOf('itunes.apple.com') >= 0) return { ok: true, status: 200, json: async () => ({ results: [{ collectionId: 42, collectionName: 'Hanabira', artistName: 'Sangatsu no Phantasia', releaseDate: '2021-03-24', trackCount: 12, collectionType: 'Album', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/100x100bb.jpg' }] }) };
+    if (url.indexOf('api.discogs.com') >= 0) return { ok: true, status: 200, json: async () => ({ results: [{ id: 99, type: 'release', title: 'Sangatsu no Phantasia - Hanabira', year: 2021, country: 'Japan', format: ['CD', 'Album'], label: ['Sacra Music'], catno: 'VVCL-1234' }] }) };
+    throw new Error('unexpected url ' + url);
+  };
+  const res = await Albums.lookup({ artist: 'Sangatsu no Phantasia', album: 'Hanabira' }, { source: 'all', discogsToken: 'tok', fetch: fetchMock });
+  assert.equal(res.source, 'MusicBrainz, iTunes, Discogs');
+  assert.deepEqual(res.sources, ['MusicBrainz', 'iTunes', 'Discogs']);
+  assert.equal(res.candidates.length, 3);
+  assert.deepEqual(res.candidates.map((c) => c.source), ['MusicBrainz', 'iTunes', 'Discogs']);
+  assert.equal(res.note, '');
+  assert.equal(seen.filter((u) => u.indexOf('musicbrainz.org') >= 0).length, 1);
+  assert.equal(seen.filter((u) => u.indexOf('itunes.apple.com') >= 0).length, 1);
+  assert.equal(seen.filter((u) => u.indexOf('api.discogs.com') >= 0).length, 1);
+  assert.ok(seen.filter((u) => u.indexOf('api.discogs.com') >= 0)[0].indexOf('token=tok') > 0);
+  /* No token: Discogs is skipped and a note says why; the other sources still answer. */
+  const noTok = await Albums.lookup({ artist: 'A', album: 'B' }, { source: 'all', fetch: async (url) => {
+    if (url.indexOf('musicbrainz.org') >= 0) return { ok: true, status: 200, headers: { get: () => '' }, json: async () => ({ releases: [{ id: id, title: 'B', score: 100, 'artist-credit': [{ name: 'A' }] }] }) };
+    if (url.indexOf('itunes.apple.com') >= 0) return { ok: true, status: 200, json: async () => ({ results: [{ collectionId: 7, collectionName: 'B', artistName: 'A' }] }) };
+    throw new Error('Discogs must not be fetched without a token');
+  } });
+  assert.equal(noTok.source, 'MusicBrainz, iTunes');
+  assert.equal(noTok.candidates.length, 2);
+  assert.ok(/Discogs.*token/i.test(noTok.note));
+  /* One source busy or down does not stop the others: MusicBrainz 503 and Discogs 500, iTunes answers. */
+  const realST = global.setTimeout;
+  global.setTimeout = (fn, ms, ...a) => realST(fn, 0, ...a);
+  try {
+    const part = await Albums.lookup({ artist: 'A', album: 'B' }, { source: 'all', discogsToken: 'x', fetch: async (url) => {
+      if (url.indexOf('musicbrainz.org') >= 0) return { ok: false, status: 503, headers: { get: () => '0' }, json: async () => ({}) };
+      if (url.indexOf('itunes.apple.com') >= 0) return { ok: true, status: 200, json: async () => ({ results: [{ collectionId: 7, collectionName: 'B', artistName: 'A' }] }) };
+      return { ok: false, status: 500, headers: { get: () => '' }, json: async () => ({}) };
+    } });
+    assert.equal(part.source, 'iTunes');
+    assert.equal(part.candidates.length, 1);
+    assert.ok(/MusicBrainz:.*busy/i.test(part.note));
+    assert.ok(/Discogs:.*HTTP 500/.test(part.note));
+  } finally { global.setTimeout = realST; }
+});
+
+test('parseTags: track and disc totals from ID3 TRCK/TPOS, Vorbis TRACKTOTAL/DISCTOTAL and MP4 trkn/disk', () => {
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '3/12'], ['TPOS', '2/3']])), { track: '03/12', disc: '2/3' });
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '7'], ['TPOS', '1']])), { track: '07', disc: '1/1' });
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '3/120']])), { track: '003/120' });
+  const fl = Albums.parseTags(flacBytes(['TRACKNUMBER=3', 'TRACKTOTAL=12', 'DISCNUMBER=1', 'DISCTOTAL=2']));
+  assert.equal(fl.track, '03/12');
+  assert.equal(fl.disc, '1/2');
+  const fl2 = Albums.parseTags(flacBytes(['TRACKNUMBER=3', 'TOTALTRACKS=9', 'DISCNUMBER=2', 'TOTALDISCS=2']));
+  assert.equal(fl2.track, '03/9');
+  assert.equal(fl2.disc, '2/2');
+  /* DISCNUMBER=1/2 in a Vorbis comment also reads as disc 1 of 2. */
+  assert.equal(Albums.parseTags(flacBytes(['DISCNUMBER=1/2'])).disc, '1/2');
+  assert.equal(Albums.formatTrack('100'), '100');
+  assert.equal(Albums.formatTrack('3/100'), '003/100');
+  assert.equal(Albums.formatDisc('1'), '1/1');
+});
+
+test('Discogs cover source: candidate artwork, webCoverUrl and discogsRelease images (Build 100)', async () => {
+  const c = Albums.discogsCandidate({ id: 123, title: 'Artist - Album', year: 2020, cover_image: 'https://i.discogs.com/a.jpg', thumb: 'https://i.discogs.com/t.jpg' });
+  assert.equal(c.id, 'discogs-123');
+  assert.equal(c.artwork, 'https://i.discogs.com/a.jpg');
+  assert.equal(c.thumb, 'https://i.discogs.com/t.jpg');
+  assert.equal(Albums.webCoverUrl(c, 500), 'https://i.discogs.com/a.jpg');
+  assert.equal(Albums.webCoverUrl({ source: 'Discogs', artwork: 'http://i.discogs.com/x.jpg' }), 'https://i.discogs.com/x.jpg');
+  assert.equal(Albums.webCoverUrl({ source: 'Discogs', id: 'discogs-1' }), '');
+  let seen = '';
+  const json = { id: 123, images: [
+    { type: 'primary', uri: 'https://i.discogs.com/full-front.jpg', uri150: 'https://i.discogs.com/150-front.jpg', description: 'Front Cover', width: 600, height: 600 },
+    { type: 'secondary', uri: 'https://i.discogs.com/full-back.jpg', uri150: 'https://i.discogs.com/150-back.jpg', description: 'Back Cover' },
+    { type: 'secondary', uri: 'https://i.discogs.com/full-media.jpg', uri150: 'https://i.discogs.com/150-media.jpg', description: '' }
+  ] };
+  const r = await Albums.discogsRelease('discogs-123', { token: 'tok', fetch: async (url) => { seen = url; return { ok: true, status: 200, json: async () => json }; } });
+  assert.ok(seen.indexOf('https://api.discogs.com/releases/123?token=tok') === 0, seen);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.images.length, 3);
+  assert.equal(r.images[0].front, true);
+  assert.equal(r.images[1].back, true);
+  assert.equal(r.images[2].front, false);
+  assert.equal(Albums.caaTypeLabel(r.images[0]), 'Front Cover');
+  assert.equal(Albums.caaTypeLabel(r.images[1]), 'Back Cover');
+  assert.equal(Albums.caaTypeLabel(r.images[2]), 'Secondary');
+  assert.equal(Albums.caaImageUrl(r.images[0], 500), 'https://i.discogs.com/full-front.jpg');
+  assert.equal(Albums.caaImageUrl(r.images[0], 1200), 'https://i.discogs.com/full-front.jpg');
+  assert.equal(Albums.caaImageUrl(r.images[0], 250), 'https://i.discogs.com/150-front.jpg');
+  let fetched = false;
+  const noTok = await Albums.discogsRelease('123', { fetch: async () => { fetched = true; throw new Error('must not fetch'); } });
+  assert.equal(noTok.ok, false);
+  assert.match(noTok.error, /token/i);
+  assert.equal(fetched, false);
+  const bad = await Albums.discogsRelease('123', { token: 'x', fetch: async () => ({ ok: false, status: 401 }) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /401/);
+  assert.equal((await Albums.discogsRelease('abc', { token: 'x', fetch: async () => { throw new Error('no'); } })).ok, false);
+});
+
+test('Discogs release details, Cover Art retry and the retry countdown text (Build 101)', async () => {
+  const json = {
+    id: 555, title: 'Test Artist - Test Album', year: 2021, released: '2021-06-04', country: 'Japan',
+    artists: [{ name: 'Test Artist' }], labels: [{ name: 'Test Label', catno: 'TL-001' }, { name: 'Test Label', catno: 'TL-002' }],
+    formats: [{ name: 'CD', descriptions: ['Album', 'Remastered'] }, { name: 'Vinyl', descriptions: ['LP'] }],
+    genres: ['Pop'], styles: ['J-Pop', 'Synth-pop'], notes: 'Line one\r\nLine two', data_quality: 'Correct', status: 'Accepted',
+    images: [{ type: 'primary', uri: 'https://i.discogs.com/f.jpg', uri150: 'https://i.discogs.com/t.jpg', description: 'Front' }],
+    tracklist: [
+      { position: 'A1', type_: 'heading', title: 'Side A' },
+      { position: '1', title: 'First Song', duration: '3:21', artists: [{ name: 'Test Artist' }] },
+      { position: '2', title: 'Second Song', duration: '4:05' },
+    ],
+  };
+  let calls = 0, seenRetry = [];
+  const fetchFn = async (url) => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 503, headers: { get: () => '' } };
+    if (calls === 2) return { ok: false, status: 429, headers: { get: () => '0' } };
+    return { ok: true, status: 200, json: async () => json };
+  };
+  const realST = global.setTimeout;
+  global.setTimeout = (fn) => realST(fn, 0);
+  try {
+    const r = await Albums.discogsRelease('555', { token: 't', fetch: fetchFn, onRetry: (x) => { seenRetry.push(x); } });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(calls, 3);
+    assert.ok(seenRetry.some((x) => x.source === 'Discogs' && x.retry === 1 && x.status === 503 && x.seconds >= 1), 'first retry countdown');
+    assert.ok(seenRetry.some((x) => x.retry === 2 && x.status === 429), 'second retry');
+    assert.ok(seenRetry.some((x) => x.done === true && x.seconds === 0), 'retry done tick');
+    const d = r.details;
+    assert.equal(d.title, 'Test Album');
+    assert.equal(d.titleFull, 'Test Artist - Test Album');
+    assert.equal(d.artist, 'Test Artist');
+    assert.equal(d.label, 'Test Label');
+    assert.equal(d.catno, 'TL-001 / TL-002');
+    assert.equal(d.format, 'CD, Album, Remastered · Vinyl, LP');
+    assert.equal(d.country, 'Japan');
+    assert.equal(d.year, 2021);
+    assert.equal(d.released, '2021-06-04');
+    assert.equal(d.genres, 'Pop');
+    assert.equal(d.styles, 'J-Pop; Synth-pop');
+    assert.equal(d.notes, 'Line one\r\nLine two');
+    assert.equal(d.url, 'https://www.discogs.com/release/555');
+    assert.equal(d.tracks.length, 3);
+    assert.equal(d.tracks[0].heading, true);
+    assert.equal(d.tracks[1].position, '1');
+    assert.equal(d.tracks[1].title, 'First Song');
+    assert.equal(d.tracks[1].duration, '3:21');
+    assert.deepEqual(d.tracks[1].artists, ['Test Artist']);
+  } finally { global.setTimeout = realST; }
+
+  /* Cover Art Archive retry: 503 then 200, with a countdown to the UI. */
+  const mbid = '00000000-0000-0000-0000-000000000001';
+  let caaCalls = 0, caaRetry = [];
+  const caaJson = { images: [{ id: 1, front: true, types: ['Front'], image: 'https://coverartarchive.org/release/x/1.jpg', thumbnails: { 250: 'https://coverartarchive.org/release/x/1-250.jpg' } }] };
+  global.setTimeout = (fn) => realST(fn, 0);
+  try {
+    const caa = await Albums.caaRelease(mbid, { onRetry: (x) => { caaRetry.push(x); }, fetch: async () => {
+      caaCalls++;
+      if (caaCalls === 1) return { ok: false, status: 503, headers: { get: () => '2' } };
+      return { ok: true, status: 200, json: async () => caaJson };
+    } });
+    assert.equal(caa.ok, true, caa.error);
+    assert.equal(caa.images.length, 1);
+    assert.equal(caaCalls, 2);
+    const first = caaRetry.find((x) => !x.done);
+    assert.equal(first.source, 'Cover Art Archive');
+    assert.equal(first.status, 503);
+    assert.equal(first.retry, 1);
+    assert.equal(first.of, 6);
+    assert.ok(first.seconds >= 2, 'Retry-After 2 s shown in the countdown');
+    assert.ok(caaRetry.some((x) => x.done === true));
+
+    let n = 0, finalRetry = [];
+    const busy = await Albums.caaRelease(mbid, { onRetry: (x) => { finalRetry.push(x); }, fetch: async () => { n++; return { ok: false, status: 503, headers: { get: () => '' } }; } });
+    assert.equal(busy.ok, false);
+    assert.match(busy.error, /Cover Art Archive is busy right now \(HTTP 503\)/);
+    assert.equal(n, 6);
+    assert.deepEqual(Array.from(new Set(finalRetry.filter((x) => !x.done).map((x) => x.retry))), [1, 2, 3, 4, 5]);
+  } finally { global.setTimeout = realST; }
+
+  /* Final 500 is not retried. */
+  let n500 = 0;
+  const e500 = await Albums.caaRelease(mbid, { fetch: async () => { n500++; return { ok: false, status: 500 }; } });
+  assert.equal(e500.ok, false);
+  assert.equal(e500.error, 'Cover Art Archive answered with HTTP 500.');
+  assert.equal(n500, 1);
+
+  assert.equal(Albums.retryNote({ source: 'MusicBrainz', status: 503, retry: 2, of: 6, seconds: 3 }), 'MusicBrainz is busy (HTTP 503). Retry 2 of 6 in 3 s…');
+  assert.equal(Albums.retryNote({ source: 'Cover Art Archive', status: 429, retry: 1, of: 6, seconds: 1 }), 'Cover Art Archive is rate limited (HTTP 429). Retry 1 of 6 in 1 s…');
+  assert.match(Albums.retryNote({ source: 'Discogs', status: 502, retry: 1, of: 6, done: true }), /trying again now/);
 });

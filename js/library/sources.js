@@ -35,7 +35,7 @@
       const path = prefix + handle.name;
       if (handle.kind === 'directory') {
         try { await walkHandle(handle, path + '/', out, onProgress); } catch (e) { /* unreadable folder */ }
-      } else if (Core.shelfFor(handle.name, path) || IMAGE.test(handle.name) || /\.(opf|nfo|xml)$/i.test(handle.name)) {
+      } else if (Core.shelfFor(handle.name, path) || IMAGE.test(handle.name) || /\.(opf|nfo|xml)$/i.test(handle.name) || handle.name.toLowerCase() === 'metadata.db') {
         try { out.push(fileEntry(path, await handle.getFile())); } catch (e) { continue; }
         if (out.length % 200 === 0) onProgress('Found ' + out.length + ' files…');
       }
@@ -431,6 +431,8 @@
     }
     const A = root.FileCraftArchive;
     if (['cbz', 'cbr', 'cb7', 'epub'].includes(item.ext)) {
+      // Too large to unpack: do not download it from a server just to find that out.
+      if ((item.ext === 'cbr' || item.ext === 'cb7') && item.size > MAX_UNPACK) return null;
       const file = await blobFor(item, false);
       const arc = item.ext === 'epub' ? await A.zip(file) : await openComic(file);
       if (!arc) return null;

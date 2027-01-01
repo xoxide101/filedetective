@@ -50,7 +50,11 @@
     const { bulk = false, connect = openWorker } = options || {};
     if (blob.size > MAX_ARCHIVE) throw new Error('This archive is over 1 GB, which is too large to unpack in the browser.');
     const w = await connect(blob);
-    const call = (p) => Promise.race([p, w.failed]);
+    /* A terminated worker never answers, so closing has to reject whatever is still waiting. */
+    let stop;
+    const closed = new Promise((resolve, reject) => { stop = reject; });
+    closed.catch(() => {});
+    const call = (p) => Promise.race([p, w.failed, closed]);
     const protectedError = () => new Error('This archive is password protected. FileCraft does not open protected files.');
     let list, all;
     try {
@@ -71,6 +75,8 @@
         if (entry.size > MAX_ENTRY) throw new Error('An entry is over the safety size limit.');
         if (!bulk) return (await call(w.client.extractSingleFile(entry.name)).catch(damaged)).fileData;
         if (!all) {
+          // Unpacking everything expands every member, not only the one asked for.
+          if (list.some((e) => e.size > MAX_ENTRY)) throw new Error('This archive has an entry over the safety size limit.');
           all = call(w.client.extractFiles())
             .then((files) => new Map(files.map((f) => [f.path, f.fileData])), damaged)
             .finally(() => w.close());
@@ -79,7 +85,7 @@
         if (!data) throw new Error('This page is missing from the archive.');
         return data;
       },
-      close: () => w.close(),
+      close: () => { stop(new Error('This archive was closed.')); w.close(); },
     };
   }
 

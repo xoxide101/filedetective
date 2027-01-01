@@ -12,6 +12,7 @@ const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
 const LibArchive = require('../js/reader/libarch');
+const Kindle = require('../js/reader/kindle');
 const Sqlite = require('../js/library/sqlite');
 
 let DatabaseSync = null;
@@ -68,6 +69,50 @@ test('libarch: bulk reading unpacks once and matches by full path; protected and
   assert.equal(locked.log.closed, 1);
   const bomb = fake({ listFiles: async () => [{ type: 'FILE', path: 'x', size: 2 ** 32 }] });
   await assert.rejects(LibArchive.open({ size: 10 }, bomb.options), /safety size limit/);
+
+  // One huge member must stop a bulk unpack even when a small page is asked for.
+  const big = fake({ listFiles: async () => [{ type: 'FILE', path: 'a/1.png', size: 1 }, { type: 'FILE', path: 'x', size: 200 * 1024 * 1024 }] });
+  const mixed = await LibArchive.open({ size: 10 }, big.options);
+  await assert.rejects(mixed.read(mixed.entries[0]), /safety size limit/);
+  assert.equal(big.log.unpacked, 0);
+
+  // Closing while unpacking ends the pending read.
+  const slow = fake({ extractFiles: () => new Promise(() => {}) });
+  const closing = await LibArchive.open({ size: 10 }, slow.options);
+  const pending = assert.rejects(closing.read(closing.entries[0]), /closed|could not be unpacked/);
+  closing.close();
+  await pending;
+});
+
+test('kindle: contents targets keep their attribute and undo CSS escaping', () => {
+  assert.deepEqual(Kindle.target('[aid="\\31 A"]'), { attr: 'aid', anchor: '1A' });
+  assert.deepEqual(Kindle.target('[id="ch\\.2"]'), { attr: 'id', anchor: 'ch.2' });
+  assert.deepEqual(Kindle.target(undefined), { attr: '', anchor: '' });
+});
+
+test('kindle: malformed HUFF/CDIC data is refused instead of looping', async () => {
+  const { huffcdic } = await import('../js/vendor/foliate/mobi.js');
+  const load = (codeLength) => {
+    const huff = Buffer.alloc(16 + 1024 + 256);
+    huff.write('HUFF');
+    huff.writeUInt32BE(16, 8);
+    huff.writeUInt32BE(1040, 12);
+    for (let i = 0; i < 256; i++) huff.writeUInt32BE(0x80 | codeLength, 16 + i * 4);
+    // One dictionary entry that expands to itself.
+    const cdic = Buffer.alloc(16 + 5);
+    cdic.write('CDIC');
+    cdic.writeUInt32BE(16, 4);
+    cdic.writeUInt32BE(1, 8);
+    cdic.writeUInt32BE(1, 12);
+    cdic.writeUInt16BE(2, 16);
+    cdic.writeUInt16BE(1, 18);
+    const records = [huff, cdic].map((b) => Uint8Array.from(b).buffer);
+    return huffcdic({ huffcdic: 0, numHuffcdic: 2 }, async (i) => records[i]);
+  };
+  for (const codeLength of [0, 8]) {
+    const decompress = await load(codeLength);
+    assert.throws(() => decompress(new Uint8Array([0])), /Damaged HUFF/);
+  }
 });
 
 test('art: sidecar front, spine and back are found, and folder-wide names only when the folder holds one title', () => {
@@ -93,6 +138,17 @@ test('art: online answers keep only usable pictures and their credit', () => {
 const { startServer } = require('../server/server');
 
 const item = (name, dir, extra) => Core.makeItem(Object.assign({ id: dir + name, name, path: dir + name }, extra));
+
+test('index.html loads the Library: its button and every library and reader file', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /id="fc-libmode-btn"/);
+  for (const dir of ['js/library', 'js/reader']) {
+    for (const f of fs.readdirSync(path.join(root, dir)).filter((n) => /\.(js|css)$/.test(n) && !n.endsWith('-worker.js'))) {
+      assert.ok(html.includes('./' + dir + '/' + f + '?v='), dir + '/' + f + ' is not loaded');
+    }
+  }
+});
 
 test('shelves follow the file type, and folders decide for PDF and text', () => {
   assert.equal(Core.shelfFor('a.flac', 'x/a.flac'), 'music');

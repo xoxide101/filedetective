@@ -526,14 +526,15 @@
       }
       layoutFrame();
       if (at && at.anchor) {
-        const t = frame.contentDocument.getElementById(at.anchor);
+        const d = frame.contentDocument;
+        const t = at.attr && at.attr !== 'id' ? d.querySelector('[' + at.attr + '="' + CSS.escape(at.anchor) + '"]') : d.getElementById(at.anchor);
         page = t ? Math.floor((t.getBoundingClientRect().left - frame.contentDocument.body.getBoundingClientRect().left) / c.step) : 0;
       } else page = Math.round(pos.frac * (pages - 1));
       showColumn();
     }
 
     const show = (at) => (isPaged() ? showPages() : showSection(at));
-    const go = (section, frac, anchor) => queue(() => { pos.section = section; pos.frac = frac || 0; return show({ anchor }); });
+    const go = (section, frac, anchor, attr) => queue(() => { pos.section = section; pos.frac = frac || 0; return show({ anchor, attr }); });
     function turn(dir) {
       if (!source) return;
       queue(() => {
@@ -565,7 +566,7 @@
       openPanel = which;
       const jump = (label, fn, depth) => { const b = el('button', { type: 'button', class: 'rd-item', text: label, onclick: fn }); b.style.paddingLeft = (8 + (depth || 0) * 14) + 'px'; return b; };
       if (which === 'toc') {
-        panel('Contents', source.toc.map((t) => jump(t.title, () => go(t.section, 0, t.anchor), t.depth)), 'This file has no table of contents.');
+        panel('Contents', source.toc.map((t) => jump(t.title, () => go(t.section, 0, t.anchor, t.attr), t.depth)), 'This file has no table of contents.');
       } else {
         const rows = bookmarks.map((m, i) => el('div', { class: 'rd-mark' }, jump(m.label, () => go(m.section, m.frac)),
           btn('✕', 'Delete bookmark', () => { bookmarks.splice(i, 1); c.save(); openPanel = ''; togglePanel('marks'); })));

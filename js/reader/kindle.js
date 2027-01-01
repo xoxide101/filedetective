@@ -7,6 +7,14 @@
 
   const unzlib = async (data) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
 
+  /* foliate points at a KF8 place with a CSS selector on id, name or aid, escaped by CSS.escape. */
+  function target(selector) {
+    const m = /^\[(id|name|aid)="(.*)"\]$/i.exec(selector || '');
+    if (!m) return { attr: '', anchor: '' };
+    const value = m[2].replace(/\\(?:([0-9a-f]{1,6})[ \t\n]?|(.))/gi, (all, hex, ch) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : ch));
+    return { attr: m[1].toLowerCase(), anchor: value };
+  }
+
   async function open(blob) {
     if (blob.size > 150 * 1024 * 1024) throw new Error('This Kindle book is too large to open.');
     const { MOBI } = await import('../vendor/foliate/mobi.js');
@@ -28,17 +36,16 @@
       for (const t of items || []) {
         if (toc.length > 1000) return;
         try {
-          let index, anchor = '';
+          let index, anchor = '', attr = '';
           if (kf8) {
-            const target = await book.resolveHref(t.href);
-            if (target) {
-              index = target.index;
-              const m = /^\[(?:id|name)="(.*)"\]$/.exec(target.anchor({ querySelector: (s) => s }) || '');
-              if (m) anchor = m[1].replace(/\\(.)/g, '$1');
+            const found = await book.resolveHref(t.href);
+            if (found) {
+              index = found.index;
+              ({ attr, anchor } = target(found.anchor({ querySelector: (s) => s })));
             }
           } else [index, anchor] = book.splitTOCHref(t.href);
           const title = String(t.label || '').trim().replace(/\s+/g, ' ');
-          if (title && indexOf.has(index)) toc.push({ title, section: indexOf.get(index), anchor, depth });
+          if (title && indexOf.has(index)) toc.push({ title, section: indexOf.get(index), anchor, attr, depth });
         } catch (e) { /* broken table of contents entry */ }
         await walk(t.subitems, depth + 1);
       }
@@ -78,5 +85,6 @@
     };
   }
 
-  root.FileCraftKindle = { open };
+  root.FileCraftKindle = { open, target };
+  if (typeof module !== 'undefined') module.exports = root.FileCraftKindle;
 })(typeof window !== 'undefined' ? window : globalThis);
