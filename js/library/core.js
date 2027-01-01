@@ -281,6 +281,7 @@
       return item.shelf === 'music' || item.shelf === 'video' ? sortName(item.artist || item.author) : lastFirst(item.author || item.artist);
     }
     if (sort === 'series') return sortName(item.series || item.album);
+    if (sort === 'dewey') return item.dewey || '';
     return sortName(item.title);
   }
 
@@ -302,6 +303,8 @@
       if (sort === 'added') return dir * (b.key - a.key || cmp(a.title, b.title));
       if (!a.key !== !b.key) return a.key ? -1 : 1;
       if (sort === 'year') return dir * (cmp(b.key, a.key) || cmp(a.title, b.title));
+      // Same number: shelved by author surname, as a library would.
+      if (sort === 'dewey') return dir * ((a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || cmp(lastFirst(a.item.author), lastFirst(b.item.author)) || cmp(a.title, b.title));
       return dir * (cmp(a.key, b.key) || (sort === 'series' || sort === 'author' ? cmp(a.item.series, b.item.series) || seriesOrder(a.item, b.item) : 0) || cmp(a.title, b.title));
     });
     return rows.map((r) => r.item);
@@ -325,6 +328,7 @@
       const head = g.items[0];
       g.author = head.author;
       g.series = g.title;
+      g.dewey = (g.items.find((x) => x.dewey) || {}).dewey || '';
       g.artist = head.albumArtist || head.artist;
       g.year = head.year;
       g.date = g.items[g.items.length - 1].date;

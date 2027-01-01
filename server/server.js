@@ -373,7 +373,7 @@ async function startServer(opts = {}) {
     const p = u.pathname;
 
     if (p === '/api/library-proxy' && method === 'POST') return relay(req, res, await readJson(req));
-    if ((p === '/api/art-page' || p === '/api/art-image' || p === '/api/art-deezer') && method === 'POST') return artPages.handle(req, res, p.slice(9), await readJson(req));
+    if ((p === '/api/art-page' || p === '/api/art-image' || p === '/api/art-deezer' || p === '/api/art-ddc') && method === 'POST') return artPages.handle(req, res, p.slice(9), await readJson(req));
 
     if (p === '/api/downloads') {
       if (method === 'GET') return sendJson(res, 200, downloads.list());

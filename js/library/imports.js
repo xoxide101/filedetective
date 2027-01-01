@@ -55,11 +55,35 @@
     const meta = {};
     for (const m of all(d, 'meta')) if (m.attrs.name) meta[m.attrs.name] = m.attrs.content || '';
     const creators = all(d, 'creator').filter((c) => !c.attrs['opf:role'] || c.attrs['opf:role'] === 'aut').map((c) => c.text.trim()).filter(Boolean);
-    return {
+    return Object.assign({
       title: textOf(d, 'title'), author: creators.join(', '),
       series: meta['calibre:series'] || '', index: numOf(meta['calibre:series_index']),
       year: yearOf(textOf(d, 'date')),
-    };
+    }, opfNumbers(d, meta));
+  }
+
+  /* The ISBN and Dewey number an OPF names, if any. */
+  function opfNumbers(d, meta) {
+    let isbn = '', ddc = '';
+    for (const n of all(d, 'identifier')) {
+      const scheme = String(n.attrs['opf:scheme'] || n.attrs.scheme || '').toLowerCase();
+      const text = n.text.trim();
+      if (!ddc && (/^(ddc|dewey)$/.test(scheme) || /^(urn:)?(ddc|dewey):/i.test(text))) ddc = text.replace(/^(urn:)?(ddc|dewey):/i, '');
+      else if (!isbn && (scheme === 'isbn' || /^(urn:)?isbn:/i.test(text) || /^97[89][- \d]{10,14}$/.test(text))) isbn = text.replace(/^(urn:)?isbn:/i, '');
+    }
+    // EPUB 3 marks a subject's scheme with a separate <meta property="authority">.
+    const dewey = new Set(all(d, 'meta').filter((m) => m.attrs.property === 'authority' && /^(ddc|dewey)$/i.test(m.text.trim())).map((m) => String(m.attrs.refines || '').replace('#', '')));
+    const terms = new Map(all(d, 'meta').filter((m) => m.attrs.property === 'term').map((m) => [String(m.attrs.refines || '').replace('#', ''), m.text.trim()]));
+    for (const s of all(d, 'subject')) {
+      if (ddc) break;
+      if (/^(ddc|dewey)$/i.test(s.attrs['opf:authority'] || s.attrs['opf:scheme'] || '') || dewey.has(s.attrs.id)) ddc = terms.get(s.attrs.id) || s.attrs['opf:term'] || s.text.trim();
+    }
+    // A calibre custom column called #ddc or #dewey is saved as JSON.
+    for (const name of Object.keys(meta)) {
+      if (ddc || !/^calibre:user_metadata:#(ddc|dewey)/i.test(name)) continue;
+      try { ddc = String(JSON.parse(meta[name])['#value#'] || ''); } catch (e) { /* damaged */ }
+    }
+    return Object.assign({}, isbn && { isbn }, ddc && { ddc });
   }
 
   /* Calibre's metadata.db, read through FileCraftSqlite: book folder (lower case) -> details. */
@@ -77,13 +101,24 @@
     };
     const writers = links('books_authors_link', 'author', authors);
     const inSeries = links('books_series_link', 'series', series);
+    // ISBNs, and a custom column called ddc or dewey, are optional tables.
+    const optional = (name) => { try { return db.table(name); } catch (e) { return []; } };
+    const isbns = new Map(optional('identifiers').filter((r) => r.type === 'isbn').map((r) => [r.book, String(r.val)]));
+    const numbers = new Map();
+    const column = optional('custom_columns').find((c) => /^(ddc|dewey)/i.test(c.label || ''));
+    if (column) {
+      const values = byId(optional('custom_column_' + Number(column.id)));
+      const linked = optional('books_custom_column_' + Number(column.id) + '_link');
+      if (linked.length) for (const l of linked) numbers.set(l.book, String((values.get(l.value) || {}).value || ''));
+      else for (const v of values.values()) numbers.set(v.book, String(v.value || ''));
+    }
     const out = new Map();
     for (const b of db.table('books')) {
       const name = (inSeries.get(b.id) || [])[0] || '';
-      out.set(String(b.path || '').toLowerCase(), {
+      out.set(String(b.path || '').toLowerCase(), Object.assign({
         title: b.title || '', author: (writers.get(b.id) || []).join(', '),
         series: name, index: name ? numOf(b.series_index) : null, year: yearOf(b.pubdate),
-      });
+      }, isbns.has(b.id) && { isbn: isbns.get(b.id) }, numbers.get(b.id) && { ddc: numbers.get(b.id) }));
     }
     return out;
   }
@@ -104,10 +139,11 @@
     const d = parseXml(head[0]);
     const seq = first(d, 'sequence');
     const authors = all(d, 'author').map((a) => ['first-name', 'middle-name', 'last-name'].map((n) => textOf(a, n)).filter(Boolean).join(' ') || textOf(a, 'nickname'));
-    return {
+    const isbn = (/<publish-info[\s>][\s\S]*?<isbn>([^<]+)<\/isbn>/.exec(xml) || [])[1];
+    return Object.assign({
       title: textOf(d, 'book-title'), author: authors.filter(Boolean).join(', '),
       series: (seq && seq.attrs.name) || '', index: numOf(seq && seq.attrs.number),
-    };
+    }, isbn && { isbn });
   }
 
   function nfo(xml) {

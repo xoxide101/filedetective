@@ -6,6 +6,7 @@
   const Store = window.FileCraftLibStore;
   const Sources = window.FileCraftLibSources;
   const Counts = window.FileCraftCounts || null;
+  const Catalogue = window.FileCraftCatalogue || null;
 
   const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
@@ -103,6 +104,7 @@
     /* Of identical files, show the one being read, then one added here, then one that stays readable after a reload. */
     const passing = new Set(srcs.filter((s) => s.type === 'files' || s.type === 'cases').map((s) => s.id));
     items = Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1));
+    if (Catalogue) for (const i of items) Catalogue.apply(i, await Catalogue.read(i));
     index(all);
     render();
   }
@@ -316,6 +318,12 @@
     },
   });
 
+  if (Catalogue) Core.registerAction({
+    id: 'dewey', label: 'Dewey number…', order: 40,
+    test: (i) => i.shelf !== 'music' && i.shelf !== 'video' && !Core.AUDIO.test(i.name) && !Core.VIDEO.test(i.name),
+    run: async (item) => { say(''); await Catalogue.edit(item, render); },
+  });
+
   const asFile = async (item) => new File([await Sources.blobFor(item, true)], item.name, { lastModified: item.mtime || Date.now() });
 
   Core.registerAction({
@@ -508,6 +516,7 @@
     const head = isGroup ? entry.items[0] : entry;
     const sub = isGroup ? entry.items.length + (entry.shelf === 'music' ? ' tracks' : ' in series') + (entry.artist || entry.author ? ' · ' + (entry.artist || entry.author) : '')
       : [entry.artist || entry.author, entry.date || entry.year].filter(Boolean).join(' · ') || entry.ext.toUpperCase();
+    const number = view.sort === 'dewey' && entry.dewey ? entry.dewey + (entry.deweySource === 'guessed' ? ' (guessed)' : '') + ' · ' : '';
     const cover = el('span', { class: 'lib-cover' + (coverUrls.has(head.id) ? ' has-art' : '') }, el('span', { text: entry.title }));
     if (!isGroup && entry.copies) cover.append(el('em', { class: 'lib-copies', text: '+' + entry.copies.length, title: 'Identical copies: ' + entry.copies.join(', ') }));
     const state = !isGroup && progress[entry.id];
@@ -520,7 +529,7 @@
     const open = el('button', {
       type: 'button', class: 'lib-open',
       onclick: () => { if (isGroup) { view.group = entry.key; view.limit = PAGE; render(); } else primary(entry); },
-    }, cover, el('b', { text: entry.title }), el('small', { text: sub }));
+    }, cover, el('b', { text: entry.title }), el('small', { text: number + sub }));
     const where = !isGroup && storage(entry);
     if (where) open.append(el('span', { class: 'fc-tsave ' + where.cls, text: where.text, title: 'Found in: ' + places(entry) }));
     return el('div', {
@@ -789,7 +798,17 @@
         render();
       })));
     }
-    body.append(grid(entries.slice(view.from, view.from + view.limit)));
+    const shown = entries.slice(view.from, view.from + view.limit);
+    if (view.sort !== 'dewey') body.append(grid(shown));
+    else {
+      if (window.FileCraftCatalogue) body.append(el('div', { class: 'lib-actions' }, btn('Find Dewey numbers…', () => Catalogue.batch(found, render))));
+      /* One heading and shelf for each class on show. */
+      for (let i = 0, end; i < shown.length; i = end) {
+        const cls = Catalogue.classOf(shown[i].dewey);
+        for (end = i + 1; end < shown.length && Catalogue.classOf(shown[end].dewey) === cls; end++);
+        body.append(el('h2', { text: Catalogue.className(cls) }), grid(shown.slice(i, end)));
+      }
+    }
     const more = entries.length - view.from - view.limit;
     if (more > 0) body.append(btn('Show more (' + more + ')', () => { view.limit += PAGE; render(); }));
   }
@@ -797,6 +816,7 @@
   /* A–Z, 0–9 and # buttons for the sorts that file by a name. */
   const LETTERS = ['#', '0–9', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   function jumpBar(entries) {
+    if (view.sort === 'dewey' && entries.length) return classBar(entries);
     if (!['title', 'author', 'series'].includes(view.sort) || !entries.length) return null;
     const firstAt = new Map();
     entries.forEach((e, i) => {
@@ -811,6 +831,17 @@
         onclick: () => { view.from = firstAt.get(letter); view.limit = PAGE; render(); body.scrollTop = 0; },
       })),
       el('button', { type: 'button', class: 'lib-jump-words', text: 'Ignored words…', onclick: ignoredWords }));
+  }
+
+  /* 000–900 and unclassified, for the Dewey sort. */
+  function classBar(entries) {
+    const firstAt = new Map();
+    entries.forEach((e, i) => { const cls = Catalogue.classOf(e.dewey); if (!firstAt.has(cls)) firstAt.set(cls, i); });
+    return el('div', { class: 'lib-jump', role: 'toolbar', 'aria-label': 'Jump to a Dewey class' },
+      ...[...Catalogue.CLASSES.map((c) => c[0]), ''].map((cls) => el('button', {
+        type: 'button', text: cls || 'Unclassified', title: Catalogue.className(cls), disabled: !firstAt.has(cls),
+        onclick: () => { view.from = firstAt.get(cls); view.limit = PAGE; render(); body.scrollTop = 0; },
+      })));
   }
 
   function ignoredWords() {
@@ -852,7 +883,7 @@
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
     const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; writePref(SORT_STORE, { sort: view.sort, reverse: view.reverse }); render(); } },
-      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['dewey', 'Dewey number'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
     sort.value = view.sort;
     const reverse = el('button', {
       type: 'button', class: 'btn sm lib-reverse', text: '⇅', title: 'Reverse order', 'aria-label': 'Reverse order', 'aria-pressed': String(view.reverse),

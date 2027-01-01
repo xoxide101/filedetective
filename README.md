@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 117** · 304 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 118** · 306 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 118 adds Dewey Decimal numbers. Choose **Dewey number** in the Library's sort list to browse by class (000–900). A number comes from the file's own details, from an ISBN lookup you start (only the ISBN is sent, to openlibrary.org, and to the Library of Congress through the local server), from your typing (⋯ → Dewey number…), or from a guess that is labelled as one. No file is renamed or moved.
 
 Build 117 sorts the Library the way a catalogue does: The, A and An are skipped (the word list is yours to edit), authors go surname first, ⇅ reverses, and a #, 0–9, A–Z bar jumps to a letter.
 
