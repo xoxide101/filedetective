@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 98;
+  const BUILD = 99;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -5193,11 +5193,21 @@
   const IMG_DECODABLE = ['png', 'jpg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif'];
   const BROWSER_IMAGE = ['png', 'jpg', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'jxl'];
 
+  const MIDI_EXT = /^(mid|midi|rmi|rmid)$/i;
+  function isMidiEntry(entry) {
+    if (!entry || !entry.bytes) return false;
+    const v = entry.verdict || {};
+    if (MIDI_EXT.test(v.ext || '')) return true;
+    const b = entry.bytes;
+    return (b.length >= 4 && b[0] === 0x4d && b[1] === 0x54 && b[2] === 0x68 && b[3] === 0x64) ||
+      (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x52 && b[9] === 0x4d && b[10] === 0x49 && b[11] === 0x44);
+  }
   function viewerKind(entry) {
     const v = entry.verdict;
-    if (entry.big) return (v.kind === 'audio' || v.kind === 'video') && (entry.file || entry.remoteUrl) ? 'media' : 'none';
+    if (entry.big) return ((v.kind === 'audio' && !MIDI_EXT.test(v.ext || '')) || v.kind === 'video') && (entry.file || entry.remoteUrl) ? 'media' : 'none';
     if (v.kind === 'image' && !((v.ext === 'kra' || v.ext === 'ora') && entry.zip)) return 'image';
     if (v.ext === 'pdf') return 'pdf';
+    if (isMidiEntry(entry)) return 'midi';
     if (v.kind === 'audio' || v.kind === 'video') return 'media';
     if (v.kind === 'font') return 'font';
     if (READER_KIND[v.ext]) return 'reader';
@@ -5344,6 +5354,13 @@
       const fam = (entry.verdict && entry.verdict.family) || 'archive';
       return '<div class="fc-archive-hero" id="fc-archive-hero">' + archiveKindHTML(entry, 'FileCraft can name this ' + fam + ', but cannot unpack it in the browser.') + '</div>';
     }
+    if (kind === 'midi') {
+      return '<div class="fc-pv-bar"><button class="btn sm" type="button" data-action="midi-play" id="fc-midi-play">▶ Play</button>' +
+        '<button class="btn sm" type="button" data-action="midi-stop" id="fc-midi-stop" disabled>■ Stop</button>' +
+        '<input class="fc-midi-seek" id="fc-midi-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="MIDI position">' +
+        '<span class="fc-dim fc-midi-time" id="fc-midi-time">0:00 / 0:00</span><span class="fc-dim" id="fc-pv-note">Reading MIDI…</span></div>' +
+        '<div class="fc-midi" id="fc-midi-body"></div>';
+    }
     if (kind === 'media') {
       const isVideo = entry.verdict.kind === 'video';
       const tag = isVideo ? 'video' : 'audio';
@@ -5476,6 +5493,7 @@
     if (kind === 'image') return mountImage(entry, token);
     if (kind === 'pdf') return mountPdf(entry, token);
     if (kind === 'zip') return mountArchivePreview(entry, token);
+    if (kind === 'midi') return mountMidi(entry, token);
     if (kind === 'media') return mountMedia(entry, token);
     if (kind === 'font') return mountFont(entry, token);
     if (kind === 'reader') return mountReader(entry, token);
@@ -5737,6 +5755,135 @@
     }
   }
 
+  /* ---------- MIDI player (Build 99) ---------- */
+  function midiStop() {
+    const fn = state.midiStop;
+    state.midiStop = null;
+    if (typeof fn === 'function') { try { fn(); } catch (e) { /* page is closing the player */ } }
+  }
+  function mountMidi(entry, token) {
+    const M = window.FileCraftMidi, body = $('fc-midi-body'), note = $('fc-pv-note');
+    const playB = $('fc-midi-play'), stopB = $('fc-midi-stop'), seek = $('fc-midi-seek'), timeL = $('fc-midi-time');
+    if (!body) return;
+    const info = (M && typeof M.parse === 'function') ? M.parse(entry.bytes) : { ok: false, error: 'The MIDI player code did not load.' };
+    if (!info.ok) {
+      if (note) note.textContent = 'MIDI';
+      body.innerHTML = '<div class="fc-card fc-msg bad">This MIDI file could not be read: ' + esc(info.error || 'unknown error') + '. The <em>Hex &amp; text</em> tab shows the bytes.</div>';
+      if (playB) playB.disabled = true;
+      if (seek) seek.disabled = true;
+      return;
+    }
+    const fmtTime = (s) => { s = Math.max(0, Math.floor(Number(s) || 0)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); };
+    const insts = (info.programs || []).map((p) => M.instrumentName(p));
+    if (info.drums) insts.push('Drums (channel 10)');
+    const tracks = (info.tracks || []).filter(Boolean);
+    body.innerHTML = '<div class="fc-midi-info"><div class="fc-midi-badge">MIDI</div><div>' +
+      '<div class="fc-midi-line"><b>Format ' + esc(String(info.format)) + '</b> · ' + esc(String(info.trackCount)) + ' track' + (info.trackCount === 1 ? '' : 's') + ' · ' + esc(fmtTime(info.duration)) + ' · ' + esc(info.notes.length.toLocaleString()) + ' notes' + (info.truncated ? ' (first ' + esc(M.MAX_NOTES.toLocaleString()) + ' played)' : '') + '</div>' +
+      '<div class="fc-dim">' + esc(String(info.bpm)) + ' BPM' + (info.timeSignature ? ' · ' + esc(info.timeSignature.num + '/' + info.timeSignature.den) : '') + (info.smpte ? ' · SMPTE timing' : '') + ((info.tempos || []).length > 1 ? ' · ' + esc(String(info.tempos.length)) + ' tempo changes' : '') + '</div>' +
+      '<div class="fc-dim fc-midi-tracks">Tracks: ' + esc(tracks.join(' · ') || 'none') + '</div>' +
+      '<div class="fc-dim fc-midi-insts">Instruments: ' + esc(insts.length ? insts.join(' · ') : 'none found') + '</div>' +
+      '<div class="fc-dim">Plays with a small built-in synth in this browser. The file is not changed and nothing is uploaded.</div>' +
+      '</div></div>';
+    if (note) note.textContent = 'MIDI · ' + info.notes.length + ' notes · ' + fmtTime(info.duration);
+    const total = Math.max(0.1, info.duration);
+    const notes = info.notes;
+    let ctx = null, master = null, timer = null, playing = false, pausedAt = 0, startAt = 0, idx = 0, sources = [];
+    const updateTime = (pos) => {
+      if (timeL) timeL.textContent = fmtTime(pos) + ' / ' + fmtTime(info.duration);
+      if (seek) seek.value = String(Math.round(Math.max(0, Math.min(1, pos / total)) * 1000));
+    };
+    const stopSources = () => {
+      for (const s of sources) { try { s.stop(); } catch (e) { /* already stopped */ } }
+      sources = [];
+    };
+    const hardStop = () => {
+      if (timer) { clearInterval(timer); timer = null; }
+      stopSources();
+      if (ctx) { try { ctx.close(); } catch (e) { /* already closed */ } ctx = null; master = null; }
+      playing = false; pausedAt = 0; startAt = 0; idx = 0;
+      if (playB) playB.textContent = '▶ Play';
+      if (stopB) stopB.disabled = true;
+      updateTime(0);
+    };
+    state.midiStop = hardStop;
+    const pause = () => {
+      if (!playing || !ctx) return;
+      const pos = Math.min(info.duration, pausedAt + Math.max(0, ctx.currentTime - startAt));
+      if (timer) { clearInterval(timer); timer = null; }
+      stopSources();
+      try { ctx.close(); } catch (e) { /* already closed */ }
+      ctx = null; master = null; playing = false; pausedAt = pos;
+      if (playB) playB.textContent = '▶ Play';
+      updateTime(pos);
+    };
+    const scheduleNote = (n, from, t0) => {
+      const when = t0 + Math.max(0, n.time - from);
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      const drums = n.channel === 9;
+      osc.type = drums ? 'square' : (M.waveForProgram ? M.waveForProgram(n.program) : 'triangle');
+      const freq = 440 * Math.pow(2, (n.midi - 69) / 12);
+      osc.frequency.value = drums ? Math.min(1600, freq * 2) : freq;
+      const peak = Math.max(0.02, (n.velocity / 127) * (drums ? 0.2 : 0.16));
+      const dur = drums ? Math.min(0.1, n.dur) : Math.max(0.04, n.dur);
+      const a = 0.006, r = drums ? 0.04 : 0.09;
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.linearRampToValueAtTime(peak, when + a);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * 0.55), when + Math.min(dur, Math.max(a + 0.01, dur * 0.4)));
+      g.gain.setValueAtTime(Math.max(0.0001, peak * 0.55), when + dur);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + dur + r);
+      osc.connect(g); g.connect(master);
+      osc.start(when); osc.stop(when + dur + r + 0.02);
+      const src = { stop: () => { try { osc.stop(); } catch (e) { /* not started yet */ } } };
+      sources.push(src);
+      osc.onended = () => { const i = sources.indexOf(src); if (i >= 0) sources.splice(i, 1); try { osc.disconnect(); g.disconnect(); } catch (e) { /* already gone */ } };
+    };
+    const begin = (fromSec) => {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) { if (note) note.textContent = 'This browser cannot play MIDI audio.'; return; }
+      try { ctx = new AC(); } catch (e) { if (note) note.textContent = 'This browser cannot play MIDI audio: ' + (e.message || String(e)); return; }
+      if (ctx.state === 'suspended' && ctx.resume) { try { ctx.resume(); } catch (e) { /* resume refused */ } }
+      master = ctx.createGain(); master.gain.value = 0.9;
+      if (ctx.createDynamicsCompressor) {
+        const comp = ctx.createDynamicsCompressor();
+        master.connect(comp); comp.connect(ctx.destination);
+      } else master.connect(ctx.destination);
+      pausedAt = Math.max(0, Math.min(Number(fromSec) || 0, Math.max(0, info.duration - 0.05)));
+      startAt = ctx.currentTime + 0.06;
+      idx = notes.findIndex((n) => n.time + n.dur >= pausedAt);
+      if (idx < 0) idx = notes.length;
+      playing = true;
+      if (playB) playB.textContent = '⏸ Pause';
+      if (stopB) stopB.disabled = false;
+      const run = () => {
+        if (!ctx || !playing) return;
+        const pos = pausedAt + Math.max(0, ctx.currentTime - startAt);
+        while (idx < notes.length && notes[idx].time < pos + 0.4) {
+          const n = notes[idx++];
+          if (n.time + n.dur < pos) continue;
+          scheduleNote(n, pausedAt, startAt);
+        }
+        if (ctx.currentTime >= startAt && pos >= info.duration + 0.15) {
+          hardStop();
+          if (note) note.textContent = 'Playback finished · ' + notes.length + ' notes.';
+          return;
+        }
+        updateTime(Math.min(pos, info.duration));
+      };
+      run();
+      timer = setInterval(run, 50);
+    };
+    if (playB) playB.addEventListener('click', () => { if (playing) pause(); else begin(pausedAt); });
+    if (stopB) stopB.addEventListener('click', () => { hardStop(); });
+    if (seek) seek.addEventListener('input', () => {
+      const pos = (Number(seek.value) / 1000) * total;
+      const wasPlaying = playing;
+      if (wasPlaying) hardStop();
+      pausedAt = Math.max(0, Math.min(pos, Math.max(0, info.duration - 0.05)));
+      updateTime(pausedAt);
+      if (wasPlaying) begin(pausedAt);
+    });
+    updateTime(0);
+  }
   /* ---------- media + font ---------- */
   function mountMedia(entry, token) {
     const m = $('fc-media');
@@ -7306,6 +7453,7 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     const panel = $('fc-panel');
+    midiStop();
     panel.innerHTML = '';
     if (state.tab === 'overview') panel.innerHTML = overviewHTML(entry);
     else if (state.tab === 'convert') panel.innerHTML = convertHTML(entry);

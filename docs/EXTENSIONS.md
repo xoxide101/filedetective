@@ -613,14 +613,14 @@ These extensions have no byte test yet. FileCraft knows the name only and marks 
 | `.caf` | Core Audio file | Bytes | Sound | — | — | ✓ |
 | `.aiff` | AIFF audio | Bytes | Sound | — | — | ✓ |
 | `.amr` | AMR audio | Bytes | Sound | — | — | ✓ |
-| `.mid` | MIDI music | Bytes | Hex only | — | — | ✓ |
-| `.rmi` | RIFF MIDI music | Bytes | Hex only | — | — | ✓ |
+| `.mid` | MIDI music | Bytes | MIDI player | — | — | ✓ |
+| `.rmi` | RIFF MIDI music | Bytes | MIDI player | — | — | ✓ |
 | `.m4a` | M4A audio | Bytes | Sound | — | Apple Music, QuickTime | ✓ |
 | `.oga` | Ogg audio | Alias (.ogg) | Sound | — | VLC, Audacity | ✓ |
 | `.spx` | Speex audio (Ogg) | Alias (.ogg) | Sound | — | VLC, Audacity | ✓ |
 | `.aif` | AIFF audio | Alias (.aiff) | Sound | — | — | ✓ |
 | `.aifc` | AIFF-C audio | Alias (.aiff) | Sound | — | — | ✓ |
-| `.midi` | MIDI music | Alias (.mid) | Hex only | — | — | ✓ |
+| `.midi` | MIDI music | Alias (.mid) | MIDI player | — | — | ✓ |
 | `.m4b` | M4B audiobook | Alias (.m4a) | Sound | — | Apple Music, QuickTime | ✓ |
 | `.m4r` | M4R ringtone | Alias (.m4a) | Sound | — | Apple Music, QuickTime | ✓ |
 | `.mka` | Matroska audio | Bytes | Hex only | — | — | ✓ |
@@ -638,7 +638,7 @@ These extensions have no byte test yet. FileCraft knows the name only and marks 
 | `.awb` | AMR-WB audio | Bytes | Hex only | — | VLC, ffmpeg, Audacity | ✓ |
 | `.eac3` | Dolby Digital Plus audio (E-AC-3) | Bytes | Hex only | — | VLC, ffmpeg, Kodi | ✓ |
 | `.8svx` | Amiga 8SVX audio | Bytes | Hex only | — | VLC, SoX, ffmpeg | ✓ |
-| `.rmid` | RIFF MIDI (RMID) | Bytes | Hex only | — | VLC, Windows Media Player, timidity | ✓ |
+| `.rmid` | RIFF MIDI (RMID) | Bytes | MIDI player | — | VLC, Windows Media Player, timidity | ✓ |
 | `.dff` | DSDIFF DSD audio (DFF) | Bytes | Hex only | — | foobar2000, VLC, JRiver Media Center | ✓ |
 | `.shn` | Shorten audio (SHN) | Bytes | Hex only | — | ffmpeg, Shorten, xACT | ✓ |
 | `.musicxml` | MusicXML score | Text | Text | Text | MuseScore, Finale, Sibelius | ✓ |
