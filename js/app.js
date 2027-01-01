@@ -9,7 +9,8 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 107;
+  const Counts = window.FileCraftCounts || null;
+  const BUILD = 108;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -528,6 +529,7 @@
           if (ch.isDirectory) {
             const child = makeFolderNode(ch.name, rel, childPath, ch, node, node.depth + 1);
             child.handle = ch.handle || null;
+            if (ch.fcCounts) child.fcCounts = ch.fcCounts;
             dirs.push(child);
           } else if (ch.isFile) {
             try {
@@ -577,14 +579,28 @@
     return node.loaded && bytes > 0 && !/empty|could not/.test(base) ? base + ' · ' + Hash.size(bytes) : base;
   }
   function folderMetaText(node) {
-    if (!node || !node.loaded) return 'Folder';
+    if (!node) return 'Folder';
     if (node.error) return 'Folder · could not read';
+    const c = Counts && Counts.nodeCounts(node);
+    if (c) return 'Folder · ' + Counts.describe(c);
+    if (!node.loaded) return 'Folder';
     const dirs = node.dirs.length, files = node.files.length;
     if (!dirs && !files) return 'Folder · empty';
     const bits = [];
     if (dirs) bits.push(dirs + ' folder' + (dirs === 1 ? '' : 's'));
     if (files) bits.push(files + ' file' + (files === 1 ? '' : 's'));
     return 'Folder · ' + bits.join(' · ');
+  }
+  /* Known files, folders and tree counts for a folder tree built from a file list. */
+  function countFolderTree(d) {
+    if (!d || !d.isDirectory || !d.children) return null;
+    let files = 0, folders = 0, treeFiles = 0, treeFolders = 0;
+    for (const ch of d.children.values()) {
+      if (ch.isDirectory) { folders++; const c = countFolderTree(ch); treeFiles += c.treeFiles; treeFolders += 1 + c.treeFolders; }
+      else { files++; treeFiles++; }
+    }
+    d.fcCounts = { files, folders, treeFiles, treeFolders, complete: true };
+    return d.fcCounts;
   }
   /* Build a folder entry tree from files with paths relative to the root folder. */
   function folderEntryFromData(rootName, items) {
@@ -620,6 +636,7 @@
       };
       for (const ch of d.children.values()) wrap(ch, fullPath + '/' + ch.name);
     };
+    countFolderTree(root);
     wrap(root, '/' + rootName);
     return root;
   }
@@ -668,6 +685,7 @@
         const node = makeFolderNode(name, '', name, root, null, 0);
         node.handle = root.handle || null;
         node.dropFiles = root.dropFiles || [];
+        if (root.fcCounts) node.fcCounts = root.fcCounts;
         const entry = {
           id: ++state.seq, type: 'folder', name, node, openPath: '',
           file: null, size: 0, mtime: Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null,
@@ -910,6 +928,7 @@
       };
       for (const ch of d.children.values()) wrap(ch, fullPath + '/' + ch.name);
     };
+    countFolderTree(root);
     wrap(root, '/' + rootName);
     return root;
   }
@@ -1657,12 +1676,13 @@
     const rel = dir.relPath;
     const key = keyFolder(folderEntry.id, rel);
     const sel = state.sel.has(key);
+    const dc = Counts && Counts.nodeCounts(dir);
     return '<div class="fc-fold-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '">' +
       coverSlotHTML(() => folderCoverUrl(folderEntry, dir), 'fc-cov-row') +
       '<span class="fc-chip sm" style="--k:#8a6d1f" aria-hidden="true">DIR</span>' +
       '<div class="fc-fold-info">' +
         '<div class="fc-fold-name"><button type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '">' + esc(dir.name) + '</button></div>' +
-        '<div class="fc-fold-meta"><span>Folder</span><span>' + esc(dir.path) + '</span></div>' +
+        '<div class="fc-fold-meta"><span>Folder</span><span>' + esc(dir.path) + '</span>' + (dc ? '<span class="fc-fold-cnt">' + esc(Counts.short(dc)) + '</span>' : '') + '</div>' +
       '</div>' +
       '<div class="fc-fold-acts">' + folderLevelChipHTML(folderEntry, dir) + '<button class="btn sm" type="button" data-action="folder-open" data-id="' + folderEntry.id + '" data-path="' + esc(rel) + '">Open folder</button></div>' +
     '</div>';
@@ -1700,6 +1720,7 @@
   }
   function folderVerdictHTML(entry, node) {
     const moreCover = folderCoverCanScanMore(node) ? '<button class="btn sm fc-cov-more" type="button" data-action="folder-cover-more" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Check the next 20 audio files for an embedded cover">Scan more cover files</button>' : '';
+    const audioN = node && node.loaded ? (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name)).length : 0;
     return coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero') + moreCover +
       '<span class="fc-chip" style="--k:#8a6d1f">DIR</span>' +
       '<div class="fc-vtext">' +
@@ -1707,7 +1728,7 @@
       '<p class="fc-vline"><strong>Folder</strong> · ' + esc(node.path) + '</p>' +
       '<p class="fc-say">Press a folder below to go into it, or press a file to inspect it.</p>' +
       '</div>' +
-      '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + folderLevelChipHTML(entry, node) +
+      '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + (audioN ? '<span class="fc-pill dim" title="Audio files in this folder">' + audioN + ' audio</span>' : '') + folderLevelChipHTML(entry, node) +
       '<button class="btn sm" type="button" data-action="album-folder" data-id="' + entry.id + '" title="Guess the album name and artist of each folder and audio file here, look them up on MusicBrainz, iTunes or Discogs, and compare the names and years.">Album names…</button>' +
       '<button class="btn sm" type="button" data-action="tag-edit" data-id="' + entry.id + '" title="Edit the audio tags in this folder in a table, save them into the audio files, use masks and functions, and look up tracks on AcoustID.">Tag editor…</button>' +
       dbAddCaseBtnHTML(entry, node) + LIB_ADD_BTN + '</div>';
@@ -2155,6 +2176,7 @@
     syncTreeFlagBoxes();
   }
   function renderSidebar() {
+    if (Counts) Counts.bump();
     const list = $('fc-list');
     if (!list) return;
     const keepScroll = list.scrollTop;
@@ -3025,7 +3047,12 @@
       '<button class="btn sm" type="button" data-action="layout-names-open" data-name="' + esc(ctx.node.name) + '" title="Manage your own layout folder names (for example Collection or CD Rips). Folders with one of these exact names are guessed Layout folder (keep) in this browser.">Layout folder names…</button></div>';
     if (aboveBits.length) out += '<div class="fc-album-above"><span class="fc-dim">Above:</span> ' + aboveBits.join(' <span class="fc-dim">›</span> ') + '</div>';
     out += albumSourceBarHTML();
-    out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
+    const ctxCounts = Counts && Counts.nodeCounts(ctx.node);
+    const ctxAudio = ctx.items.filter((it) => it.kind === 'file').length;
+    let folderLine = ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder';
+    if (ctxAudio) folderLine += ' · ' + ctxAudio + ' audio';
+    if (ctxCounts && ctxCounts.folders) folderLine += ' · ' + (ctxCounts.complete ? Counts.count(ctxCounts.treeItems, 'item') : ctxCounts.treeItems + '+ items') + ' in tree';
+    out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + folderLine + '.</span><span class="fc-album-item-act">' + upBtn +
       '<button class="btn sm" type="button" data-action="album-folder-copyall" title="Copy every combined album and track name in this folder, one name on each line">Copy all names</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-renames" title="Show the new folder and file names. Pick the names to change, confirm, and only then FileCraft renames them on disk.">Rename preview…</button>' +
       (ctx.items.some((it) => it.kind === 'file') ? '<button class="btn sm" type="button" data-action="album-folder-move" title="Move the audio files in this folder into a saved layout tree (for example Music / Lossless / Artist / (Year) Album). You see the old and new path first, then confirm.">Move into layout…</button>' : '') +
@@ -3043,8 +3070,10 @@
       const chip = isFolder ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
       const extra = isFolder ? '' : [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ');
       const dirNode = isFolder ? ((ctx.node.dirs || []).find((x) => x.name === it.name) || null) : null;
+      const dirCounts = dirNode && Counts ? Counts.nodeCounts(dirNode) : null;
+      const dirCountText = isFolder ? (dirCounts ? Counts.short(dirCounts) : 'open to count') : '';
       const coverThumb = isFolder ? (dirNode ? coverSlotHTML(() => folderCoverUrl(ctx, dirNode), 'fc-cov-row') : '') : (it.file ? coverSlotHTML(() => coverUrlForFile(it.file), 'fc-cov-row') : '');
-      out += '<div class="fc-album-item"><div class="fc-album-item-head">' + coverThumb + '<span class="fc-chip sm" style="--k:' + (isFolder ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + '</div>';
+      out += '<div class="fc-album-item"><div class="fc-album-item-head">' + coverThumb + '<span class="fc-chip sm" style="--k:' + (isFolder ? '#8a6d1f' : '#57534e') + '">' + esc(chip) + '</span><b>' + esc(it.name) + '</b>' + (extra ? ' <span class="fc-dim">' + esc(extra) + '</span>' : '') + (dirCountText ? ' <span class="fc-dim fc-album-count">· ' + esc(dirCountText) + '</span>' : '') + '</div>';
       if (isFolder) out += '<div class="fc-album-rowlevel"><label>Inside <select data-album-level="' + i + '" title="' + esc(lvInfo.hint) + '">' + albumLevelOptionsHTML(A, it.stored || 'auto', it.guessed || 'auto') + '</select></label> <span class="fc-dim">— <b>' + esc(lvInfo.label) + '</b>: ' + esc(lvInfo.under) + '</span></div>';
       out += '<div class="fc-album-item-guess">' + (albumName ? nameLab + ': <strong>' + esc(albumName) + '</strong>' + copyBtn(albumName) : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
         (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' + copyBtn(trackName) : '') + '</div>';
@@ -8171,6 +8200,7 @@
     refreshDbBar();
   }
   function render() {
+    if (Counts) Counts.bump();
     const has = state.entries.length > 0;
     const home = Boolean(state.home);
     const libOpen = document.body.classList.contains('lib-mode');

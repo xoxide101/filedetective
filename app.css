@@ -1197,3 +1197,8 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-layout-name-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .fc-layout-name { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
 .fc-layout-name-msg { margin-top: 8px; color: var(--amber-2); }
+
+/* Build 108: item counts per folder, tree and album */
+.fc-fold-meta .fc-fold-cnt { font-weight: 600; }
+.fc-album-count { white-space: nowrap; }
+.lib-crumb .lib-counts { white-space: nowrap; }
