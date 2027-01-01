@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 80** · 125 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 81** · 130 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,6 +849,13 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
+Build 81 keeps folder levels after a rename, shows levels in the Explorer tree, makes lookup level-aware, and raises name accuracy.
+- **Keep levels after rename.** Folder levels are saved from the top folder of the Case files entry down (the same key in the Explorer tree and the Album names dialog), so a level set in one place shows in the other. When **Rename files on disk** renames a folder, its saved level and the levels of the folders below it move to the new name, also when two names swap.
+- **Levels in the Explorer tree.** A folder with a set or guessed level shows a small chip in the Case files tree, search results, the folder panel and the folder header (solid = set, dashed = guessed). Press the chip for the **Folder level** dialog: set the level of that folder, see the levels above and the folder name it gives, and open **Album names…** for that folder. The **Close** button of the Album names and Folder level dialogs now closes the dialog.
+- **Level-aware lookup.** **Look up** and **Look up all** add the release type of the folder level (EP, Single, Compilation) to the MusicBrainz query (`type:"EP"`). A candidate from MusicBrainz shows its release type in the name (`花 (EP) - A - (2021)`), and the comparison says **Type differs** when the level type does not match the MusicBrainz type (iTunes is not checked).
+- **Accuracy.** Fullwidth punctuation (`？ ！ ： ／ ＊ ＜ ＞ ｜ ＂ ＼`) stays as written, so `TVアニメ「なぜ僕の世界を誰も覚えていないのか？」` keeps its `？` (before, it became `?` and was dropped). A TV tie-in name takes the song title from the last quotes: `TVアニメ「…」エンディングテーマ「途切れないで」` → `途切れないで` (also English Ending/Opening theme names). Japanese folder words set the level: シングル, エンディングテーマ, オープニングテーマ, 挿入歌, 主題歌 (Single), ミニアルバム (EP), コンピレーション, オムニバス, ベストアルバム, ベスト盤 (Compilation), ディスコグラフィ, ディスクN, アナログ, カセット, 8トラック. Japanese type words (シングル, ミニアルバム, コンピレーション) are stripped from names.
+- **Notes.** `js/albums.js` adds `normalizeName`, `releaseTypeOf`, `renameLevels`; `musicbrainzQuery` takes `type`; `compare` adds a type check; `LEVELS` has short chip labels. `test/albums.test.js` has 22 tests. 682 extensions are listed and 610 are supported. Tests: 130 pass.
+
 Build 80 adds **folder levels** (stages) to the Album names dialog, so you can tell FileCraft what a folder is and what is under it, and the names below use it.
 - **Set the level of a folder.** In the **Album names…** dialog, **This folder is** sets the level of the folder in view, and **Inside** on each folder row sets the level of that subfolder. Levels: **Record label**, **Discography (artist)**, **Album**, **Album and tracks**, **Compilation**, **EP**, **Single**, **Tracks**, **Record (vinyl)**, **CD**, **8-track**, **Cassette** and **Other media**; **Auto (guess)** reads Discography, Compilation, EP, Single, CD, vinyl (`vinyl`, `LP`, `Record 1`), 8-track and Cassette from the folder name. The list is grouped: Above the releases (Record label, Discography), Releases (Album, Album and tracks, Compilation, EP, Single, Tracks) and Media (Record, CD, 8-track, Cassette, Other media). The bar says what the level means and what is inside; **Above** shows the levels of the folders above. Levels are saved in this browser per folder path (`localStorage` key `fc.albumLevels.v1`).
 - **Names from the level above.** A **Record label** folder keeps its name and fills **Label** in the names below; a **Discography (artist)** folder is named `Artist - Discography` and fills **Artist**. An **Album**, **Album and tracks**, **Compilation**, **EP** or **Single** folder uses the record format `Label - Album - Artist - (Record Number) - (Year)` with the parts from above, and the release type in brackets after the album name for an EP, Single or Compilation (`Music - 花 (EP) - Sangatsu no Phantasia - (2021)`, `Music - 80s Hits (Compilation) - Various Artists`). A compilation keeps each track's own artist; the album name uses **Various Artists**. A folder whose name has an album and a year or record number (`四角運命 (2020)`) counts as a release even on Auto.
@@ -1657,7 +1664,7 @@ server/extract.js          text extraction by type, PDF.js in Node
 server/ocr.js              OCR engine detection (Tesseract CLI or tesseract.js), PDF pages
 js/vendor/craftworks-import.js   CraftWorks file readers v1.9 (MIT), for documents
 js/vendor/pdf.min.js, pdf.worker.min.js   pdf.js 3.x (Apache-2.0), for PDF
-test/*.test.js             125 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
+test/*.test.js             130 node:test tests (identify, hash, zip, tables, types, catalog, names, ai, albums, history)
 tools/check-types.js       makes a test file for each type, runs the detector, writes the ticks and docs
 tools/build-names-han.py   makes js/names-han.js from the Unicode Unihan zip (python3, not needed at run time)
 tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata frequency lists (python3, not needed at run time)

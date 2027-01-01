@@ -5,7 +5,10 @@
 (function (root) {
   'use strict';
 
-  const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|compilation|compilations|various artists|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download)$/i;
+  const JUNK = /^(?:flac|mp3|wav|m4a|aac|ogg|opus|wma|aiff?|alac|ape|wv|320|256|192|160|128|v0|v2|vbr|cbr|web|web-dl|webrip|web-rip|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|rip|x264|x265|h264|h265|hevc|10bit|8bit|discography|album|albums|single|singles|ep|ost|compilation|compilations|various artists|deluxe|edition|remaster|remastered|bonus|tracks?|cd\d*|disc\s*\d+|vinyl|lp|jpg|jpeg|png|scan|scans|cue|log|m3u|playlist|download|シングル|ミニアルバム|コンピレーション|ベストアルバム)$/i;
+  /* TV tie-in names: TVアニメ「…」エンディングテーマ「途切れないで」 → the song is 途切れないで. */
+  const THEME_RE = /(?:エンディングテーマ|オープニングテーマ|挿入歌|主題歌|イメージソング|エンディング|オープニング)\s*[「『]([^」』]{1,80})[」』]\s*$/;
+  const THEME_EN_RE = /(?:ending|opening|insert)\s+theme(?:\s+[^"“]{0,60})?\s*["“]([^"”]{1,80})["”]\s*$/i;
   const FIELD_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'track', 'disc', 'genre', 'label', 'catno', 'copyright'];
   const AUDIO_EXT = /\.(mp3|flac|m4a|m4b|m4p|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv|mpc|dsf|dff|mid|midi|mka|tak|tta|ofr|spx)$/i;
 
@@ -14,6 +17,16 @@
     const t = str(s);
     const z = t.indexOf('\u0000');
     return (z >= 0 ? t.slice(0, z) : t).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  /* NFKC for fullwidth letters and digits (ＣＤ１ → CD1) while fullwidth punctuation stays as written
+     (？ ！ ： ／ ＊ ＜ ＞ ｜ ＂ ＼): a fullwidth ？ is legal in a name and must not turn into ? and disappear. */
+  const FW_KEEP = /[？！：／＊＜＞｜＂＼]/g;
+  function normalizeName(s) {
+    const t = str(s);
+    if (!t.normalize) return t;
+    const keep = [];
+    const p = t.replace(FW_KEEP, (c) => { keep.push(c); return '\uE000' + (keep.length - 1) + '\uE001'; });
+    return p.normalize('NFKC').replace(/\uE000(\d+)\uE001/g, (m, i) => (keep[Number(i)] !== undefined ? keep[Number(i)] : m));
   }
   function tidyTag(v) { const s = collapse(v); return s.length > 300 ? s.slice(0, 300).trim() : s; }
   function bytesOf(input) {
@@ -311,7 +324,7 @@
     const o = opts || {};
     let raw = baseOf(name);
     if (!o.folder && !o.keepExt) raw = stripExt(raw);
-    let s = raw.normalize ? raw.normalize('NFKC') : raw;
+    let s = normalizeName(raw);
     s = s.replace(/[–—−]/g, '-').replace(/\u3000/g, ' ');
     const out = { artist: '', albumArtist: '', album: '', label: '', catno: '', title: '', version: '', year: yearOf(s), track: '', disc: '', raw: raw, discography: false, altArtist: '' };
     const isDisc = /\bdiscography\b/i.test(s);
@@ -329,6 +342,9 @@
     m = s.match(/^\s*[(\[]\s*([^)\]]{1,80})\s*[)\]]\s*(.+)$/);
     if (m) { parArtist = cleanPart(m[1]); s = m[2]; }
     s = cleanPart(s);
+    /* TV tie-in folder or file name: use the song title in the last quotes. */
+    const theme = s.match(THEME_RE) || s.match(THEME_EN_RE);
+    if (theme) { out.theme = theme[1].trim(); s = out.theme; }
     if (out.discography && o.folder) {
       if (parArtist && s) { out.artist = s; out.altArtist = parArtist; }
       else out.artist = s || parArtist;
@@ -340,7 +356,7 @@
       if (un.length === 2 && un[0].length > 1 && un[1].length > 1) parts = un;
     }
     /* A release type after a dash ("Song - Single", "Hana - EP") is a type, not the artist or the album name. */
-    if (parts.length >= 2 && /^(?:single|ep|compilation|mini[- ]?album|maxi[- ]?single|ost|soundtrack)$/i.test(parts[parts.length - 1])) parts = parts.slice(0, -1);
+    if (parts.length >= 2 && /^(?:single|ep|compilation|mini[- ]?album|maxi[- ]?single|ost|soundtrack|シングル|ミニアルバム|コンピレーション)$/i.test(parts[parts.length - 1])) parts = parts.slice(0, -1);
     /* Record format: pull out parenthesised "(Record Number)" and "(Year)" parts, also combined "(CatNo) (Year)". */
     let metaPulled = false;
     const keep = [];
@@ -537,6 +553,14 @@
     add('year', 'Year');
     add('label', 'Label');
     add('catno', 'Record number');
+    /* Release type (EP, Single, Compilation) against a MusicBrainz type. The iTunes type is always Album, so it is not checked. */
+    const lt = collapse(L.type || ''), rt = collapse(R.type || '');
+    let typeCheck = null;
+    if (lt && rt && R.source !== 'iTunes') {
+      const words = rt.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+      typeCheck = { key: 'type', label: 'Type', local: lt, remote: rt, same: words.indexOf(lt.toLowerCase()) >= 0 };
+    }
+    if (typeCheck) fields.push(typeCheck);
     const fa = fields[0], fl = fields[1], fy = fields[2], flb = fields[3], fc = fields[4];
     let st = 'new', label = 'Not in this file';
     if (fl.local || fa.local) {
@@ -545,6 +569,7 @@
       else if (fl.same === true && fy.same === false) { st = 'differ'; label = 'Year differs'; }
       else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && flb.same === false) { st = 'differ'; label = 'Label differs'; }
       else if (fl.same === true && fy.same !== false && (fa.same === true || fa.same === null) && fc.same === false) { st = 'differ'; label = 'Record number differs'; }
+      else if ((fl.same === true || fa.same === true) && typeCheck && typeCheck.same === false) { st = 'differ'; label = 'Type differs'; }
       else if (fl.same === true && fa.same === true) { st = 'match'; label = 'Matches'; }
       else if (fl.same === true && fa.same === null) { st = 'match'; label = 'Album name matches'; }
       else if (fl.same === null && fa.same === true) { st = 'match'; label = 'Artist name matches'; }
@@ -565,6 +590,8 @@
     else if (!artist && title) bits.push('release:"' + title + '"');
     if (artist) bits.push('artist:"' + artist + '"');
     if (!bits.length && x.text) bits.push(cleanQuery(x.text));
+    /* Level-aware lookup: the release type of the folder level (EP, Single, Compilation) limits MusicBrainz results. */
+    if (x.type) bits.push('type:"' + cleanQuery(x.type) + '"');
     return bits.join(' AND ');
   }
   function mbCandidate(r) {
@@ -640,7 +667,7 @@
 
   /* ---------- rename preview and renaming on disk (File System Access handles) ---------- */
   function safeDiskName(name) {
-    let s = collapse(String(name == null ? '' : name).normalize ? String(name).normalize('NFKC') : String(name == null ? '' : name));
+    let s = collapse(normalizeName(name == null ? '' : name));
     s = s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[. ]+/, '').replace(/[. ]+$/g, '').trim();
     if (!s || s === '.' || s === '..') return '';
     const ext = (s.match(/\.[A-Za-z0-9]{1,8}$/) || [''])[0];
@@ -658,20 +685,20 @@
      browser. The level names the folder and gives the folders and track files below it the names from above (label,
      artist, album, record number, year) and the release type (EP, Single, Compilation). */
   const LEVELS = [
-    { id: 'auto', label: 'Auto (guess)', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
-    { id: 'label', label: 'Record label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
-    { id: 'discography', label: 'Discography (artist)', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
-    { id: 'album', label: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
-    { id: 'album-tracks', label: 'Album and tracks', group: 'Releases', under: 'the tracks of this album', hint: 'One album with its track files directly inside.' },
-    { id: 'compilation', label: 'Compilation', group: 'Releases', under: 'tracks by different artists', tag: 'Compilation', hint: 'A compilation: one release with tracks by different artists. Each track keeps its own artist; the album artist is Various Artists.' },
-    { id: 'ep', label: 'EP', group: 'Releases', under: 'the tracks of this EP', tag: 'EP', hint: 'An EP: one release with a few tracks, named after its main song.' },
-    { id: 'single', label: 'Single', group: 'Releases', under: 'the song and its versions (remix, edit)', tag: 'Single', hint: 'A single: one song released with its versions and remixes.' },
-    { id: 'tracks', label: 'Tracks', group: 'Releases', under: 'individual tracks, no album', hint: 'A folder of individual tracks that do not belong to one album.' },
-    { id: 'record', label: 'Record (vinyl)', group: 'Media', under: 'the sides and tracks on a record', media: 'Record', hint: 'A record (vinyl or LP). Sides and tracks are inside; they use the album above.' },
-    { id: 'cd', label: 'CD', group: 'Media', under: 'the tracks on a CD', media: 'CD', hint: 'A CD. Its tracks are inside and use the album above.' },
-    { id: '8track', label: '8-track', group: 'Media', under: 'the programs and tracks on an 8-track cartridge', media: '8-track', hint: 'An 8-track cartridge. Its programs and tracks are inside and use the album above.' },
-    { id: 'cassette', label: 'Cassette', group: 'Media', under: 'the sides and tracks on a cassette', media: 'Cassette', hint: 'A cassette. Its sides and tracks are inside and use the album above.' },
-    { id: 'media', label: 'Other media', group: 'Media', under: 'the tracks on another media format', media: 'Media', hint: 'Another media format (for example MiniDisc or reel tape). Its tracks are inside and use the album above.' },
+    { id: 'auto', label: 'Auto (guess)', short: 'Auto', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
+    { id: 'label', label: 'Record label', short: 'Label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
+    { id: 'discography', label: 'Discography (artist)', short: 'Discography', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
+    { id: 'album', label: 'Album', short: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
+    { id: 'album-tracks', label: 'Album and tracks', short: 'Album + tracks', group: 'Releases', under: 'the tracks of this album', hint: 'One album with its track files directly inside.' },
+    { id: 'compilation', label: 'Compilation', short: 'Compilation', group: 'Releases', under: 'tracks by different artists', tag: 'Compilation', hint: 'A compilation: one release with tracks by different artists. Each track keeps its own artist; the album artist is Various Artists.' },
+    { id: 'ep', label: 'EP', short: 'EP', group: 'Releases', under: 'the tracks of this EP', tag: 'EP', hint: 'An EP: one release with a few tracks, named after its main song.' },
+    { id: 'single', label: 'Single', short: 'Single', group: 'Releases', under: 'the song and its versions (remix, edit)', tag: 'Single', hint: 'A single: one song released with its versions and remixes.' },
+    { id: 'tracks', label: 'Tracks', short: 'Tracks', group: 'Releases', under: 'individual tracks, no album', hint: 'A folder of individual tracks that do not belong to one album.' },
+    { id: 'record', label: 'Record (vinyl)', short: 'Record', group: 'Media', under: 'the sides and tracks on a record', media: 'Record', hint: 'A record (vinyl or LP). Sides and tracks are inside; they use the album above.' },
+    { id: 'cd', label: 'CD', short: 'CD', group: 'Media', under: 'the tracks on a CD', media: 'CD', hint: 'A CD. Its tracks are inside and use the album above.' },
+    { id: '8track', label: '8-track', short: '8-track', group: 'Media', under: 'the programs and tracks on an 8-track cartridge', media: '8-track', hint: 'An 8-track cartridge. Its programs and tracks are inside and use the album above.' },
+    { id: 'cassette', label: 'Cassette', short: 'Cassette', group: 'Media', under: 'the sides and tracks on a cassette', media: 'Cassette', hint: 'A cassette. Its sides and tracks are inside and use the album above.' },
+    { id: 'media', label: 'Other media', short: 'Media', group: 'Media', under: 'the tracks on another media format', media: 'Media', hint: 'Another media format (for example MiniDisc or reel tape). Its tracks are inside and use the album above.' },
   ];
   const LEVEL_IDS = LEVELS.map((l) => l.id);
   const MEDIA_WORD = /\b(?:cd\s*\d*|disc\s*\d*|disk\s*\d*|record\s*\d*|vinyl|lp|side\s*[a-d]|8[-\s]?track\s*\d*|tape\s*\d*|cassette\s*\d*|program\s*\d*|part\s*\d*|volume\s*\d*|vol\.?\s*\d*|media\s*\d*)\b/i;
@@ -681,19 +708,29 @@
   function isMediaLevel(id) { return id === 'record' || id === 'cd' || id === '8track' || id === 'cassette' || id === 'media'; }
   function levelHasRelease(id) { return id === 'auto' || isReleaseLevel(id); }
   function mediaLabel(id) { return levelInfo(id).media || ''; }
-  /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette). */
+  /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette).
+     Also Japanese words: シングル, ミニアルバム, コンピレーション, ベストアルバム, エンディングテーマ and 主題歌 (single), ディスク, アナログ, カセット. */
   function guessLevel(name) {
     const s = collapse(name || '');
     if (!s) return 'auto';
-    if (/\bdiscography\b/i.test(s)) return 'discography';
-    if (/\b(?:compilation|compilations|various artists)\b/i.test(s) || /(?:^|[\s._\-(\[])v\.?\s?a\.?(?=$|[\s._\-)\]])/i.test(s)) return 'compilation';
-    if (/\b8[-\s]?track\b/i.test(s)) return '8track';
-    if (/\bcd\s*\d*\b/i.test(s) || /\b(?:disc|disk)\s*\d+\b/i.test(s)) return 'cd';
-    if (/\b(?:vinyl|lp)\b/i.test(s) || /\brecord\s*\d+\b/i.test(s)) return 'record';
-    if (/\b(?:cassette|tape)\b/i.test(s)) return 'cassette';
-    if (/\bep\b/i.test(s)) return 'ep';
-    if (/\bsingle\b(?!s)/i.test(s)) return 'single';
+    if (/\bdiscography\b|ディスコグラフィ/i.test(s)) return 'discography';
+    if (/\b(?:compilation|compilations|various artists)\b|コンピレーション|オムニバス|ベストアルバム|ベスト盤/i.test(s) || /(?:^|[\s._\-(\[])v\.?\s?a\.?(?=$|[\s._\-)\]])/i.test(s)) return 'compilation';
+    if (/\b8[-\s]?track\b|8トラック/i.test(s)) return '8track';
+    if (/\bcd\s*\d*\b|ディスク\s*\d+/i.test(s) || /\b(?:disc|disk)\s*\d+\b/i.test(s)) return 'cd';
+    if (/\b(?:vinyl|lp)\b|アナログ/i.test(s) || /\brecord\s*\d+\b/i.test(s)) return 'record';
+    if (/\b(?:cassette|tape)\b|カセット/i.test(s)) return 'cassette';
+    if (/\bep\b|\bmini[- ]?album\b|ミニアルバム/i.test(s)) return 'ep';
+    if (/\bsingle\b(?!s)|シングル|エンディングテーマ|オープニングテーマ|挿入歌|主題歌|タイアップ/i.test(s)) return 'single';
     return 'auto';
+  }
+  /* Release type tag of an online release (MusicBrainz type): EP, Single, Compilation or '' (Album). */
+  function releaseTypeOf(rel) {
+    const t = collapse((rel && rel.type) || '').toLowerCase();
+    if (!t) return '';
+    if (/\bcompilation\b/.test(t)) return 'Compilation';
+    if (/\bep\b/.test(t)) return 'EP';
+    if (/\bsingle\b/.test(t)) return 'Single';
+    return '';
   }
   function blankContext(level) { return { level: level || 'auto', label: '', artist: '', album: '', catno: '', year: '', type: '', media: '', disc: '' }; }
   /* Disc number of a media folder: CD1, Disc 2, Record 2, Side B, 8-track 1. */
@@ -936,10 +973,38 @@
     return { done: done, errors: errors };
   }
 
+  /* Keep saved folder levels after a rename on disk: keys under baseKey move from oldName to newName for each renamed
+     folder (with all keys below that folder). rows = the renamed rows ({ oldName, newName, kind }). */
+  function renameLevels(stored, baseKey, rows) {
+    const s = stored && typeof stored === 'object' ? stored : {};
+    const map = new Map();
+    (Array.isArray(rows) ? rows : []).forEach((r) => {
+      if (!r || (r.kind && r.kind !== 'folder')) return;
+      const a = collapse(r.oldName || ''), b = collapse(r.newName || '');
+      if (a && b && a !== b) map.set(a, b);
+    });
+    if (!map.size) return Object.assign({}, s);
+    const base = collapse(baseKey || '');
+    const prefix = base ? base + ' / ' : '';
+    const out = {};
+    Object.keys(s).forEach((k) => {
+      let nk = k;
+      if (prefix && k.indexOf(prefix) === 0) {
+        const seg = k.slice(prefix.length).split(' / ');
+        if (seg[0] && map.has(seg[0])) { seg[0] = map.get(seg[0]); nk = prefix + seg.join(' / '); }
+      } else if (!prefix) {
+        const seg = k.split(' / ');
+        if (seg[0] && map.has(seg[0])) { seg[0] = map.get(seg[0]); nk = seg.join(' / '); }
+      }
+      out[nk] = s[k];
+    });
+    return out;
+  }
+
   const api = {
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
-    safeDiskName, renameNameFor, renameEntriesInDir,
+    safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };

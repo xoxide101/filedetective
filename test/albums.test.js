@@ -466,3 +466,87 @@ test('folder levels name folders and tracks: label, discography, album, EP, sing
   const cdFolder = { kind: 'folder', name: 'CD1', guess: {}, level: 'cd', context: { artist: 'Sangatsu no Phantasia', album: '四角運命', disc: '1' }, en: null };
   assert.equal(Albums.renameNameFor(cdFolder), 'CD1');
 });
+
+test('Build 81: fullwidth ？ stays in names and TV tie-in folders use the song title', () => {
+  const n = 'TVアニメ「なぜ僕の世界を誰も覚えていないのか？」エンディングテーマ「途切れないで」';
+  assert.equal(Albums.parseName(n, { folder: true }).album, '途切れないで');
+  assert.equal(Albums.parseName(n, { folder: false }).title, '途切れないで');
+  assert.equal(Albums.guessLevel(n), 'single');
+  assert.equal(Albums.parseName('なぜ僕の世界を誰も覚えていないのか？', { folder: true }).album, 'なぜ僕の世界を誰も覚えていないのか？');
+  assert.equal(Albums.parseName('TVアニメ「X」オープニングテーマ「花」', { folder: true }).album, '花');
+  assert.equal(Albums.safeDiskName('なぜ？ ／ テスト'), 'なぜ？ ／ テスト');
+  assert.equal(Albums.safeDiskName('SD?'), 'SD-');
+  assert.equal(Albums.normalizeName('ＣＤ１：？'), 'CD1：？');
+});
+
+test('Build 81: Japanese folder words set the level', () => {
+  assert.equal(Albums.guessLevel('四角運命 シングル'), 'single');
+  assert.equal(Albums.guessLevel('花 ミニアルバム'), 'ep');
+  assert.equal(Albums.guessLevel('80s コンピレーション'), 'compilation');
+  assert.equal(Albums.guessLevel('ベストアルバム'), 'compilation');
+  assert.equal(Albums.guessLevel('ディスク1'), 'cd');
+  assert.equal(Albums.guessLevel('カセット'), 'cassette');
+  assert.equal(Albums.guessLevel('8トラック'), '8track');
+  assert.equal(Albums.guessLevel('アナログ'), 'record');
+  assert.equal(Albums.guessLevel('ディスコグラフィ'), 'discography');
+  assert.equal(Albums.guessLevel('震えてる 主題歌'), 'single');
+  assert.equal(Albums.parseName('花 - シングル', { folder: true }).album, '花');
+  assert.equal(Albums.parseName('花 (ミニアルバム)', { folder: true }).album, '花');
+});
+
+test('Build 81: release type from MusicBrainz is a type tag and takes part in compare', () => {
+  assert.equal(Albums.releaseTypeOf({ type: 'EP' }), 'EP');
+  assert.equal(Albums.releaseTypeOf({ type: 'Single' }), 'Single');
+  assert.equal(Albums.releaseTypeOf({ type: 'Compilation' }), 'Compilation');
+  assert.equal(Albums.releaseTypeOf({ type: 'Album' }), '');
+  assert.equal(Albums.releaseTypeOf({}), '');
+  const local = { artist: 'A', album: 'B', year: '2020', type: 'Single', track: '01', title: 'T' };
+  const rel = { artist: 'A', title: 'B', year: '2020', type: 'EP', source: 'MusicBrainz' };
+  const c = Albums.compare(local, rel);
+  assert.equal(c.state, 'differ');
+  assert.equal(c.label, 'Type differs');
+  assert.equal(c.fields[5].key, 'type');
+  assert.equal(Albums.compare(local, { artist: 'A', title: 'B', year: '2020', type: 'Single', source: 'MusicBrainz' }).state, 'match');
+  assert.equal(Albums.compare(local, { artist: 'A', title: 'B', year: '2020', type: 'Album', source: 'iTunes' }).state, 'match');
+  assert.equal(Albums.compare({ artist: 'A', album: 'B', year: '2021' }, rel).label, 'Year differs');
+  /* Candidate names include the MusicBrainz type tag. */
+  const name = Albums.formatAlbumName({ label: 'L', album: '花', artist: 'A', year: '2021', type: Albums.releaseTypeOf(rel) });
+  assert.equal(name, 'L - 花 (EP) - A - (2021)');
+});
+
+test('Build 81: level-aware lookup adds the release type to the MusicBrainz query', () => {
+  assert.equal(Albums.musicbrainzQuery({ artist: 'Sangatsu no Phantasia', album: '花', type: 'EP' }), 'release:"花" AND artist:"Sangatsu no Phantasia" AND type:"EP"');
+  assert.equal(Albums.musicbrainzQuery({ title: 'T' }), 'release:"T"');
+  assert.equal(Albums.musicbrainzQuery({ artist: 'A', title: 'T' }), 'artist:"A"');
+  assert.equal(Albums.musicbrainzQuery({ text: 'abc', type: 'Single' }), 'abc AND type:"Single"');
+  assert.equal(Albums.musicbrainzQuery({ artist: 'A', type: 'Compilation' }), 'artist:"A" AND type:"Compilation"');
+});
+
+test('Build 81: folder levels follow a renamed folder', () => {
+  const stored = {
+    'Music': 'label',
+    'Music / 好弼': 'discography',
+    'Music / 好弼 / 大遅刻': 'single',
+    'Music / 好弼 / 大遅刻 / CD1': 'cd',
+    'Music / 好弼 / 衝動買い': 'album',
+    'Music / Other': 'album',
+  };
+  const rows = [
+    { oldName: '大遅刻', newName: 'Music - 大遅刻 - 好弼 - (2020)', kind: 'folder' },
+    { oldName: '衝動買い', newName: 'アルバム', kind: 'folder' },
+    { oldName: 'a.mp3', newName: 'b.mp3', kind: 'file' },
+  ];
+  const out = Albums.renameLevels(stored, 'Music / 好弼', rows);
+  assert.equal(out['Music / 好弼 / Music - 大遅刻 - 好弼 - (2020)'], 'single');
+  assert.equal(out['Music / 好弼 / Music - 大遅刻 - 好弼 - (2020) / CD1'], 'cd');
+  assert.equal(out['Music / 好弼 / アルバム'], 'album');
+  assert.equal(out['Music / 好弼 / 大遅刻'], undefined);
+  assert.equal(out['Music / Other'], 'album');
+  assert.equal(out['Music / 好弼'], 'discography');
+  /* A swap of two names keeps both levels. */
+  const swap = Albums.renameLevels({ 'B / A': 'single', 'B / B': 'ep' }, 'B', [{ oldName: 'A', newName: 'B' }, { oldName: 'B', newName: 'A' }]);
+  assert.equal(swap['B / B'], 'single');
+  assert.equal(swap['B / A'], 'ep');
+  /* No rows: the stored levels stay as they are. */
+  assert.deepEqual(Albums.renameLevels(stored, 'Music', []), stored);
+});
