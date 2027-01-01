@@ -224,17 +224,22 @@
   }
 
   /* ---------- analysis ---------- */
-  async function addFiles(fileList) {
+  async function addFiles(fileList, opts) {
+    const byNameOnly = !!(opts && opts.byNameOnly);
     const items = Array.from(fileList || []).map((f) => (f && f.file ? f : { file: f, name: f.name || 'untitled' }));
-    if (!items.length) return;
+    if (!items.length) return 0;
     state.home = false;
     let firstId = null;
+    let added = 0;
     const already = [];
     for (const it of items) {
       const entry = await analyzeFile(it.file, it.name);
-      const twin = await findTwinFile(entry);
+      /* Made test files of alias types share bytes with their target type, so the test-file maker compares names only. */
+      const twin = byNameOnly
+        ? state.entries.find((e) => e && !e.hidden && e.type !== 'folder' && e.name === entry.name)
+        : await findTwinFile(entry);
       if (twin) already.push(twin.name);
-      else { state.entries.push(entry); persistEntry(entry); }
+      else { state.entries.push(entry); persistEntry(entry); added++; }
       if (firstId === null) firstId = (twin || entry).id;
     }
     toastAlready(already);
@@ -244,6 +249,7 @@
     render();
     const a = activeEntry();
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
+    return added;
   }
 
   async function dupeInfo(entry) {
@@ -8495,8 +8501,11 @@
       if (!files.length) { toast('No test file could be made.'); return; }
       closeTypes();
       leaveLibrary();
-      await addFiles(files);
-      toast(one ? 'Made ' + files[0].name + ' and added it to Case files.' : 'Made ' + files.length + ' test files and added them to Case files.');
+      const added = await addFiles(files, { byNameOnly: true });
+      const nAdded = typeof added === 'number' ? added : files.length;
+      if (!nAdded) return; /* addFiles already said the names are in Case files */
+      const skipped = files.length - nAdded;
+      toast(one ? 'Made ' + files[0].name + ' and added it to Case files.' : 'Made ' + nAdded + ' test files and added them to Case files.' + (skipped ? ' ' + skipped + ' already in Case files.' : ''));
     } catch (e) {
       toast('Could not make the test file' + (one ? '' : 's') + ': ' + (e.message || e));
     } finally {

@@ -257,6 +257,7 @@ test('CHANGES.md and code cover test files for all extensions (Build 105)', () =
   assert.ok(doc.includes('| **A25** |') && doc.includes('| A25 |') && doc.includes('js/testfiles.js'), 'doc A25 and code map');
   assert.ok(tf.includes('FileCraftTestFiles') && tf.includes('async function makeAll') && tf.includes('function bmpPicture(') && tf.includes('async function buildZip('), 'testfiles.js module');
   assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
+  assert.ok(app.includes('addFiles(files, { byNameOnly: true })') && app.includes('opts.byNameOnly') && doc.includes('`byNameOnly`'), 'test files add by name only');
   assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
   assert.ok(idx.includes('id="fc-types-make-all"') && idx.includes('./js/testfiles.js?v=105') &&   /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
   assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
