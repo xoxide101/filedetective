@@ -1,4 +1,6 @@
 html.lib-open-page { overflow: hidden; }
+.fc-ctx-shelves { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 7px 4px; }
+.fc-lib-ctx .fc-ctx-shelves button { width: auto; border: 1px solid var(--line-2); padding: 4px 9px; }
 .lib { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font-family: var(--sans); }
 .lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--card); }
 .lib-bar b { font-family: var(--serif); font-size: 20px; }

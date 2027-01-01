@@ -126,6 +126,21 @@
   }
 
   /* what: { picks: [{file, handle}], dirs: [handle], folderFiles: [File], similar: [File] } */
+  function addNow(what, shelf, extra) {
+    const picks = (what.picks || []).concat(extra || []), dirs = what.dirs || [], folderFiles = what.folderFiles || [];
+    task(async (p) => {
+      const notes = [];
+      for (const dir of dirs) { const s = await Sources.addHandle(dir, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
+      if (folderFiles.length) { const s = await Sources.addFiles(folderFiles, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
+      if (picks.length) {
+        const r = await Sources.addPicked(picks, p, shelf);
+        notes.push(r.added + ' added' + (r.duplicates ? ', ' + r.duplicates + ' already in the library' : '') + (r.skipped ? ', ' + r.skipped + ' not a supported type' : '') + (r.session ? ' (' + r.session + ' will need adding again after a reload)' : ''));
+      }
+      if (shelf) { view.shelf = shelf; view.group = null; }
+      return { message: 'Library: ' + notes.join('; ') + '.' };
+    });
+  }
+
   function addDialog(what, preferred) {
     const picks = what.picks || [], dirs = what.dirs || [], folderFiles = what.folderFiles || [], similar = what.similar || [];
     const names = [...picks.map((p) => p.file.name), ...folderFiles.map((f) => f.name)];
@@ -143,18 +158,7 @@
     const add = (extra) => {
       const shelf = select.value || undefined;
       d.close();
-      task(async (p) => {
-        const notes = [];
-        for (const dir of dirs) { const s = await Sources.addHandle(dir, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
-        if (folderFiles.length) { const s = await Sources.addFiles(folderFiles, p, shelf); notes.push(s.name + ': ' + s.count + ' items'); }
-        const all = picks.concat(extra || [], also && also.checked ? similar.map((file) => ({ file })) : []);
-        if (all.length) {
-          const r = await Sources.addPicked(all, p, shelf);
-          notes.push(r.added + ' added' + (r.duplicates ? ', ' + r.duplicates + ' already in the library' : '') + (r.skipped ? ', ' + r.skipped + ' not a supported type' : '') + (r.session ? ' (' + r.session + ' will need adding again after a reload)' : ''));
-        }
-        if (shelf) { view.shelf = shelf; view.group = null; }
-        return { message: 'Library: ' + notes.join('; ') + '.' };
-      });
+      addNow(what, shelf, (extra || []).concat(also && also.checked ? similar.map((file) => ({ file })) : []));
     };
     const one = picks.length === 1 && !dirs.length && !folderFiles.length ? picks[0] : null;
     const d = dialog('Add to Library',
@@ -543,7 +547,7 @@
 
   /* The file inspector hands over what is open or ticked there. items: app.js tree items
      ({ kind: 'root', entry } | { kind: 'folder', node } | { kind: 'file', node, fileRec }). */
-  async function assign(items, load, entries) {
+  async function assign(items, load, entries, shelf) {
     await show();
     say('Reading…');
     const what = { picks: [], dirs: [], folderFiles: [], similar: [] };
@@ -580,8 +584,20 @@
       }
     } catch (e) { return say('Those files could not be read: ' + e.message); }
     say('');
-    addDialog(what, '');
+    if (shelf) addNow(what, shelf);
+    else addDialog(what, '');
   }
 
-  window.FileCraftLibrary = { show, hide, assign };
+  /* The shelves a selection can go on: any for a folder, by file type otherwise. */
+  function shelvesFor(items) {
+    const names = [];
+    for (const it of items) {
+      if (it.kind === 'folder' || (it.kind === 'root' && it.entry.type === 'folder')) return Core.SHELVES;
+      const name = it.kind === 'file' ? it.fileRec.name : it.entry.file && it.entry.file.name;
+      if (name) names.push(name);
+    }
+    return Core.SHELVES.filter((s) => names.some((n) => Core.canShelve(n, s.id)));
+  }
+
+  window.FileCraftLibrary = { show, hide, assign, shelvesFor };
 })();

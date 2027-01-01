@@ -20,7 +20,7 @@ PDF and text files are shelved by folder name (put magazines under a `Magazines`
 
 ### Drag and drop, and files already open
 
-Drop files or folders onto Library mode and choose a shelf, or leave it on **Automatic**. Dropping onto a shelf tab preselects that shelf. In the normal view, use **Add to Library…** above the file (or **Add to Library as…** in the file list's right-click menu).
+Drop files or folders onto Library mode and choose a shelf, or leave it on **Automatic**. Dropping onto a shelf tab preselects that shelf. In the normal view, use **Add to Library…** above the file, or right-click it in the file list and press a shelf name (Books, Comics, Magazines, Newspapers and so on) to add it in one click.
 
 **Move to shelf…** in an item's menu (or **Move all to shelf…** for a series) corrects a wrong shelf; the choice is kept when the folder is rescanned.
 

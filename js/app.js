@@ -1152,7 +1152,9 @@
     }
     html += '<button type="button" role="menuitem" data-action="ctx-new-put">New database and put here…</button>';
     html += '<div class="fc-lib-ctx-sub">Library</div>';
-    html += '<button type="button" role="menuitem" data-action="ctx-library">Add to Library as…</button>';
+    const shelves = window.FileCraftLibrary.shelvesFor(items);
+    html += '<div class="fc-ctx-shelves" role="group" aria-label="Add to Library as">' + shelves.map((s) => '<button type="button" role="menuitem" data-action="ctx-library" data-shelf="' + s.id + '">' + esc(s.label) + '</button>').join('') + '</div>';
+    html += '<button type="button" role="menuitem" data-action="ctx-library">' + (shelves.length ? 'Add with options…' : 'Add to Library…') + '</button>';
     html += '<div class="fc-lib-ctx-sub">Archive</div>';
     html += '<button type="button" role="menuitem" data-action="ctx-archive">Add checked items to an archive (ZIP)</button>';
     if (inDbs.length) {
@@ -7862,7 +7864,7 @@
     if (a === 'ctx-archive') { hideTreeCtx(); addSelectionToArchive(); return; }
     if (a === 'ctx-library') {
       hideTreeCtx();
-      if (info && info.kind === 'tree') window.FileCraftLibrary.assign(info.items, loadFolderNode, state.entries);
+      if (info && info.kind === 'tree') window.FileCraftLibrary.assign(info.items, loadFolderNode, state.entries, btn.dataset.shelf);
       return;
     }
     if (a === 'ctx-remove') {
