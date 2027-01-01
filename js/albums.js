@@ -932,60 +932,108 @@
       score: 0, source: 'Discogs', url: r.id ? 'https://www.discogs.com/release/' + r.id : '',
     };
   }
+  /* One MusicBrainz search, one iTunes search and one Discogs search. Each returns a list plus its query and its
+     error or note, and never throws, so "all sources" can collect what every source gives. */
+  async function mbSearch(x, limit, fetchFn) {
+    const mq = musicbrainzQuery(x);
+    if (!mq) return { list: [], query: '', error: '' };
+    try {
+      const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
+      const data = await mbFetchJson(fetchFn, url);
+      return { list: (data.releases || []).map(mbCandidate).filter((c) => c.title), query: mq, error: '' };
+    } catch (e) { return { list: [], query: mq, error: (e && e.message) || String(e) }; }
+  }
+  function itunesTerm(x) {
+    return collapse(x.artist && (x.album || x.title) ? x.artist + ' ' + (x.album || x.title) : (x.album || x.title || x.text || x.artist || ''));
+  }
+  async function itunesSearch(x, limit, fetchFn) {
+    const term = itunesTerm(x);
+    if (!term) return { list: [], term: '', error: '' };
+    try {
+      const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(term) + '&media=music&entity=album&limit=' + limit;
+      const res = await fetchFn(url);
+      if (!res.ok) throw new Error('iTunes answered with HTTP ' + res.status + '.');
+      const data = await res.json();
+      return { list: (data.results || []).filter((r) => r && (r.wrapperType === 'collection' || r.collectionName)).map(itCandidate).filter((c) => c.title), term: term, error: '' };
+    } catch (e) { return { list: [], term: term, error: (e && e.message) || String(e) }; }
+  }
+  async function discogsSearch(x, limit, fetchFn, token) {
+    const dq = discogsQuery(x);
+    const text = dq.q || [dq.artist, dq.release_title].filter(Boolean).join(' ');
+    if (!Object.keys(dq).length) return { list: [], text: '', note: '', error: 'No album or artist text to look up on Discogs.' };
+    if (!collapse(token || '')) return { list: [], text: text, note: 'Discogs needs your free personal token.', error: '' };
+    const params = Object.assign({ type: 'release', per_page: String(limit) }, dq, { token: collapse(token) });
+    const url = DISCOGS_API + '/database/search?' + Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&');
+    try {
+      const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
+      if (res.status === 401) return { list: [], text: text, note: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.', error: '' };
+      if (!res.ok) throw new Error('Discogs answered with HTTP ' + res.status + '.');
+      const data = await res.json();
+      const list = ((data && data.results) || []).filter((r) => r && (!r.type || r.type === 'release')).map(discogsCandidate).filter((c) => c.title);
+      return { list: list, text: text, note: list.length ? '' : 'Discogs has no release for this search.', error: '' };
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      /* A bad token answer from Discogs has no browser-access header, so the browser reports a network error. */
+      const note = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
+      return { list: [], text: text, note: note, error: '' };
+    }
+  }
+  /* Source "all": search MusicBrainz, iTunes and Discogs together and return what each one found, so the user can pick
+     the result to use. A source that fails does not stop the others; its note is added. Discogs needs a free personal
+     token: without a token Discogs is not searched and a note says so. */
+  async function lookupAll(x, limit, fetchFn, token) {
+    const per = Math.max(3, Math.min(8, limit));
+    const mb = await Promise.all([mbSearch(x, per, fetchFn), itunesSearch(x, per, fetchFn)]);
+    const mbr = mb[0], it = mb[1];
+    const dg = await discogsSearch(x, per, fetchFn, token);
+    const sources = [], notes = [], cands = [];
+    const add = (name, list, noteOrError) => {
+      if (list.length) { sources.push(name); for (const c of list) cands.push(c); }
+      else if (noteOrError) notes.push(name + ': ' + noteOrError);
+    };
+    add('MusicBrainz', mbr.list, mbr.error);
+    add('iTunes', it.list, it.error);
+    add('Discogs', dg.list, dg.error || (dg.list.length ? '' : dg.note));
+    const query = mbr.query || it.term || dg.text || '';
+    if (!cands.length) return { source: '', query: query, candidates: [], note: notes.length ? notes.join(' ') : 'No album was found on MusicBrainz, iTunes or Discogs.' };
+    return { source: sources.join(', '), sources: sources, query: query, candidates: cands, note: notes.join(' ') };
+  }
   async function lookup(q, opts) {
     const o = opts || {};
     const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
     if (!fetchFn) throw new Error('This browser cannot look up albums.');
     const x = typeof q === 'string' ? { text: q } : (q || {});
     const limit = Math.max(1, Math.min(12, Number(o.limit) || 6));
+    if (o.source === 'all') return lookupAll(x, limit, fetchFn, o.discogsToken || '');
     if (o.source === 'discogs') {
-      const token = collapse(o.discogsToken || '');
-      const dq = discogsQuery(x);
-      const text = dq.q || [dq.artist, dq.release_title].filter(Boolean).join(' ');
-      if (!Object.keys(dq).length) return { source: '', query: '', candidates: [], note: 'No album or artist text to look up on Discogs.' };
-      if (!token) return { source: '', query: text, candidates: [], note: 'Discogs needs your free personal token. Set Source to Discogs, paste the token and look up again.' };
-      const params = Object.assign({ type: 'release', per_page: String(limit) }, dq, { token: token });
-      const url = DISCOGS_API + '/database/search?' + Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&');
-      try {
-        const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
-        if (res.status === 401) return { source: '', query: text, candidates: [], note: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.' };
-        if (!res.ok) throw new Error('Discogs answered with HTTP ' + res.status + '.');
-        const data = await res.json();
-        const list = ((data && data.results) || []).filter((r) => r && (!r.type || r.type === 'release')).map(discogsCandidate).filter((c) => c.title);
-        if (list.length) return { source: 'Discogs', query: text, candidates: list, note: '' };
-        return { source: 'Discogs', query: text, candidates: [], note: 'Discogs has no release for this search.' };
-      } catch (e) {
-        const msg = (e && e.message) || String(e);
-        /* A bad token answer from Discogs has no browser-access header, so the browser reports a network error. */
-        const note = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
-        return { source: '', query: text, candidates: [], note: note };
-      }
+      const dg = await discogsSearch(x, limit, fetchFn, o.discogsToken || '');
+      if (!dg.text) return { source: '', query: '', candidates: [], note: dg.error || 'No album or artist text to look up on Discogs.' };
+      if (dg.list.length) return { source: 'Discogs', query: dg.text, candidates: dg.list, note: '' };
+      const needTok = dg.note === 'Discogs needs your free personal token.';
+      const note = needTok ? 'Discogs needs your free personal token. Set Source to Discogs, paste the token and look up again.' : (dg.note || dg.error || 'Discogs has no release for this search.');
+      return { source: needTok ? '' : 'Discogs', query: dg.text, candidates: [], note: note };
+    }
+    if (o.source === 'musicbrainz') {
+      const mb = await mbSearch(x, limit, fetchFn);
+      if (mb.list.length) return { source: 'MusicBrainz', query: mb.query, candidates: mb.list, note: '' };
+      return { source: '', query: '', candidates: [], note: mb.error || 'No album was found.' };
+    }
+    if (o.source === 'itunes') {
+      const it = await itunesSearch(x, limit, fetchFn);
+      if (it.list.length) return { source: 'iTunes', query: it.term, candidates: it.list, note: '' };
+      return { source: '', query: '', candidates: [], note: it.error || 'No album was found.' };
     }
     let mbErr = '';
-    if (o.source !== 'itunes') {
-      const mq = musicbrainzQuery(x);
-      if (mq) {
-        try {
-          const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
-          const data = await mbFetchJson(fetchFn, url);
-          const list = (data.releases || []).map(mbCandidate).filter((c) => c.title);
-          if (list.length) return { source: 'MusicBrainz', query: mq, candidates: list, note: '' };
-        } catch (e) { mbErr = (e && e.message) || String(e); }
-      }
+    {
+      const mb = await mbSearch(x, limit, fetchFn);
+      if (mb.list.length) return { source: 'MusicBrainz', query: mb.query, candidates: mb.list, note: '' };
+      if (mb.error) mbErr = mb.error;
     }
     let itErr = '';
-    if (o.source !== 'musicbrainz') {
-      const term = collapse(x.artist && (x.album || x.title) ? x.artist + ' ' + (x.album || x.title) : (x.album || x.title || x.text || x.artist || ''));
-      if (term) {
-        try {
-          const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(term) + '&media=music&entity=album&limit=' + limit;
-          const res = await fetchFn(url);
-          if (!res.ok) throw new Error('iTunes answered with HTTP ' + res.status + '.');
-          const data = await res.json();
-          const list = (data.results || []).filter((r) => r && (r.wrapperType === 'collection' || r.collectionName)).map(itCandidate).filter((c) => c.title);
-          if (list.length) return { source: 'iTunes', query: term, candidates: list, note: mbErr ? 'MusicBrainz did not answer (' + mbErr + '). Results come from the iTunes Search API.' : '' };
-        } catch (e) { itErr = (e && e.message) || String(e); }
-      }
+    {
+      const it = await itunesSearch(x, limit, fetchFn);
+      if (it.list.length) return { source: 'iTunes', query: it.term, candidates: it.list, note: mbErr ? 'MusicBrainz did not answer (' + mbErr + '). Results come from the iTunes Search API.' : '' };
+      if (it.error) itErr = it.error;
     }
     const msg = itErr || mbErr || 'No album was found.';
     return { source: '', query: '', candidates: [], note: msg };

@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 89** · 172 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 90** · 173 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -848,6 +848,8 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 90 makes the album lookup search every source and ask which result to use. In the Overview card **Look up album** and in the Album names dialog **Look up** now use the new default source **All sources (MusicBrainz, iTunes, Discogs)**: FileCraft searches MusicBrainz, iTunes and Discogs together, merges the results (each one tagged with its source) and opens the dialog **What do you want to use?**. The dialog lists every result with its source pill and a **Use this result** button; a picked result sets the album name, the album artist, the label, the record number, the year and the release type, while the local track title and track number stay. **Keep the names I have** closes the dialog with no change. Discogs needs the user's free personal token: without a token Discogs is skipped and a note says so. A source that fails (for example MusicBrainz busy or unreachable) adds its own note and does not stop the other sources. Results from all sources stay in the card with **Use this result** and an **In use** pill for the result in use, and the Overview card Album name and Track name rows show the picked result. The other source choices (MusicBrainz, iTunes, Discogs, MusicBrainz then iTunes, Auto) stay in the Source list. **Look up all** in the Album names dialog searches all sources for each item without opening the picker for every item.
 
 Build 89 raises the MusicBrainz busy retry from 4 to 6 tries with growing waits, because the live MusicBrainz search answered HTTP 503 four times in a row from this VM. After each 503 FileCraft waits the larger of the Retry-After time and 0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s (at most 6 s). The rest stays as in Build 88: a clear busy message after the last 503, no retry for a 500 error, and a 404 still says there is no release.
 

@@ -1143,3 +1143,7 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-caa-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fffdf8; cursor: pointer; }
 .fc-caa-preview { margin: 8px 0; }
 .fc-caa-preview img { max-width: 220px; max-height: 220px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.fc-album-using { margin: 4px 0 2px; font-size: 12.5px; }
+.fc-album-picklist { display: flex; flex-direction: column; gap: 0; margin-top: 6px; }
+.fc-album-picklist .fc-album-srcbar { margin: 0; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.fc-album-picklist .fc-album-srcbar > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
