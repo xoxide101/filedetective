@@ -216,6 +216,7 @@ test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, sc
   assert.ok(app.includes('FOLDER_COVER_SCAN_MAX = 300') && app.includes('function folderCoverScanMore(') && app.includes('folder-cover-more') && app.includes('Scan more cover files'), 'scan more cover files');
   assert.ok(alb.includes("id: 'structure'") && alb.includes('STRUCTURE_RE') && alb.includes('function isStructureLevel('), 'layout folder (keep) level');
   assert.ok(app.includes("lv === 'structure' ? 'Kept name'"), 'Album names dialog keeps layout folder names');
+  assert.ok(app.includes('function albumFolderCanLookup(') && app.includes('if (!albumFolderCanLookup(A, ctx.items[i])) continue;') && app.includes('ctx.items.some((it) => albumFolderCanLookup(A, it))'), 'Look up all skips kept layout folders');
   assert.ok(app.includes('TAG_LAYOUTS_KEY') && app.includes('tagLayoutsAll') && app.includes('tagLayoutOptionsHTML') && app.includes('te-layout-save') && app.includes('te-layout-del') && app.includes('fc-te-layout-name'), 'saved naming layouts');
   assert.ok(tw.includes('function cleanLayouts(') && tw.includes('cleanLayouts,'), 'cleanLayouts in tagwrite.js');
   assert.ok(css.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more'), 'Scan more cover files CSS');

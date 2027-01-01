@@ -2869,7 +2869,7 @@
     out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
       '<button class="btn sm" type="button" data-action="album-folder-copyall" title="Copy every combined album and track name in this folder, one name on each line">Copy all names</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-renames" title="Show the new folder and file names. Pick the names to change, confirm, and only then FileCraft renames them on disk.">Rename preview…</button>' +
-      '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button></span></div>';
+      (ctx.items.some((it) => albumFolderCanLookup(A, it)) ? '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button>' : '') + '</span></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
       const en = it.en || null;
@@ -2947,6 +2947,7 @@
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
     if (!A || !ctx) return;
     const it = ctx.items[i]; if (!it || it.busy || it.enBusy) return;
+    if (!albumFolderCanLookup(A, it)) { if (!noAsk) toast('This folder is kept as it is. Look up is for album folders and tracks.'); return; }
     /* A new lookup starts from the local names again when a result was used before. */
     if (it.guessBase) { it.guess = Object.assign({}, it.guessBase); it.guessBase = null; }
     it.pick = ''; it.pickLabel = '';
@@ -2978,12 +2979,22 @@
       } });
     }
   }
+  /* Look up is only for album folders and tracks. Kept layout folders (Music, Lossless, Albums …), media folders,
+     labels and discography folders keep their names and pass context down; they are never looked up or renamed. */
+  function albumFolderCanLookup(A, it) {
+    if (!it) return false;
+    if (it.kind !== 'folder') return true;
+    const lv = it.level || 'auto';
+    return lv === 'auto' || !!A.isReleaseLevel(lv);
+  }
   async function runAlbumFolderLookupAll() {
-    const ctx = state.albumFolder; if (!ctx || ctx.running) return;
+    const A = window.FileCraftAlbums;
+    const ctx = state.albumFolder; if (!A || !ctx || ctx.running) return;
     ctx.running = true; syncAlbumFolderDialog();
     for (let i = 0; i < ctx.items.length; i++) {
       if (!state.albumFolder || state.albumFolder !== ctx) break;
       if (ctx.items[i].res) continue;
+      if (!albumFolderCanLookup(A, ctx.items[i])) continue;
       await runAlbumFolderLookup(i, true);
     }
     ctx.running = false; syncAlbumFolderDialog();
