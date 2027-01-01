@@ -8143,6 +8143,8 @@
       if (state.tab !== 'preview') return;
       const cur = activeEntry();
       if (!cur || cur.type === 'folder') return;
+      /* The MIDI player is plain controls, not a canvas: a resize must not restart or stop the music. */
+      if (viewerKind(cur) === 'midi') return;
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         const now = activeEntry();
