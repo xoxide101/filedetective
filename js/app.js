@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 99;
+  const BUILD = 100;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2334,9 +2334,11 @@
     if (c.country) meta.push(c.country);
     if (c.score) meta.push('score ' + c.score);
     const diffs = cmp.diffs.map((f) => f.label.toLowerCase() + ': ' + f.local + ' → ' + f.remote).join('; ');
-    const cover = A.coverUrl(c);
+    const srcName = c.source || '';
+    const cover = srcName === 'Discogs' ? (c.thumb || '') : A.webCoverUrl(c, 250);
+    const dgId = (srcName === 'Discogs' && /^discogs-\d+$/.test(String(c.id || ''))) ? String(c.id).slice(8) : '';
     return '<div class="fc-album-cand' + (fullMatch ? ' ok' : '') + '">' +
-      (cover ? '<img class="fc-cover" src="' + esc(cover) + '" alt="" loading="lazy" decoding="async" title="Cover from the Cover Art Archive">' : '') +
+      (cover ? '<img class="fc-cover" src="' + esc(cover) + '" alt="" loading="lazy" decoding="async" title="Cover from ' + (srcName === 'Discogs' ? 'Discogs' : (srcName === 'iTunes' ? 'iTunes' : 'the Cover Art Archive')) + '">' : '') +
       '<div class="fc-album-cand-in">' +
       '<div class="fc-album-cand-head"><span class="fc-pill dim" title="Result from ' + esc(c.source || '?') + '">' + esc(c.source || '?') + '</span> <strong>' + esc(albumName) + '</strong> <span class="fc-pill ' + pillCls + '">' + esc(pillTxt) + '</span>' +
       (diffs ? ' <span class="fc-dim">— ' + esc(diffs) + '</span>' : '') + '</div>' +
@@ -2345,7 +2347,8 @@
       '<div class="fc-album-cand-acts">' + (picked ? '<span class="fc-pill ok">In use</span> ' : '<button class="fc-mini" type="button" data-action="album-pick" data-key="' + esc(albumCandKey(c)) + '" data-index="' + (idx === undefined ? -1 : idx) + '" title="Use this result for the album name and the track name">Use this result</button> ') + '<button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(albumName) + '">Copy album name</button>' +
       (trackName ? ' <button class="fc-mini" type="button" data-action="copy" data-copy="' + esc(trackName) + '">Copy track name</button>' : '') +
       (c.url ? ' <a class="fc-mini fc-album-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">Open on ' + esc(c.source) + '</a>' : '') +
-      (idx !== undefined && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')) ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-mbid="' + esc(c.id) + '" title="Pick the album cover from the Cover Art Archive (front, back, booklet) and write it into every audio file of this folder">Album cover…</button>' : '') + '</div></div></div>';
+      (idx !== undefined && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')) ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-mbid="' + esc(c.id) + '" title="Pick the album cover from the Cover Art Archive (front, back, booklet) and write it into every audio file of this folder">Album cover…</button>' : '') +
+      (idx !== undefined && dgId ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-source="discogs" data-release="' + esc(dgId) + '" title="Pick the album cover from Discogs (primary and other images) and write it into every audio file of this folder">Discogs cover…</button>' : '') + '</div></div></div>';
   }
   function albumResultsHTML(A, hints, st, enIn) {
     if (!st) return '';
@@ -2953,24 +2956,25 @@
     if (!A || !im) return '';
     return A.caaTypeLabel(im) + (im.comment ? ' — ' + im.comment : '');
   }
-  function openAlbumCoverPicker(idx, mbid) {
+  function openAlbumCoverPicker(idx, mbid, source, releaseId) {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
     if (!A || !ctx) return;
     const it = ctx.items[idx];
     let label = '';
     const res = it && it.res;
     if (res && res.candidates) {
-      const c = res.candidates.find((x) => x.id === mbid);
+      const c = res.candidates.find((x) => (source === 'discogs' ? x.id === 'discogs-' + releaseId : x.id === mbid));
       if (c) label = [c.artist, c.title, c.year].filter(Boolean).join(' — ');
     }
-    const cov = { ctx: ctx, mbid: mbid, label: label, images: [], sel: 0, size: 500, step: 'busy', error: '', note: '', result: null, busy: false, cfg: null, amazonUrl: '' };
+    const src = source === 'discogs' ? 'discogs' : 'musicbrainz';
+    const cov = { ctx: ctx, mbid: mbid, source: src, releaseId: releaseId || '', label: label, images: [], sel: 0, size: 500, step: 'busy', error: '', note: '', result: null, busy: false, cfg: null, amazonUrl: '' };
     state.albumCover = cov;
     renderAlbumCoverPicker();
     (async () => {
-      const r = await A.caaRelease(mbid, {});
+      const r = src === 'discogs' ? await A.discogsRelease(cov.releaseId, { token: albumDiscogsToken() }) : await A.caaRelease(mbid, {});
       if (state.albumCover !== cov) return;
       cov.busy = false;
-      if (!r || !r.ok) { cov.step = 'error'; cov.error = (r && r.error) || 'Cover Art Archive did not answer.'; renderAlbumCoverPicker(); return; }
+      if (!r || !r.ok) { cov.step = 'error'; cov.error = (r && r.error) || (src === 'discogs' ? 'Discogs did not answer.' : 'Cover Art Archive did not answer.'); renderAlbumCoverPicker(); return; }
       cov.images = r.images || [];
       cov.note = r.note || '';
       if (!cov.images.length) { cov.step = 'none'; renderAlbumCoverPicker(); return; }
@@ -2999,14 +3003,17 @@
     const files = albumCoverFiles(ctx), n = files.length;
     let html = '', buttons = [];
     const sub = (cov.label ? cov.label + ' · ' : '') + 'Folder "' + ctx.node.name + '"';
+    const disc = cov.source === 'discogs';
+    const srcName = disc ? 'Discogs' : 'Cover Art Archive';
     if (cov.step === 'busy') {
-      html = '<p>Reading the cover art list of this release from the Cover Art Archive…</p>';
+      html = '<p>Reading the cover art list of this release from ' + srcName + '…</p>';
       buttons = [{ label: 'Loading…' }];
     } else if (cov.step === 'error') {
       html = '<div class="fc-rename-err">' + esc(cov.error) + '</div>';
       buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
     } else if (cov.step === 'none') {
-      html = '<p>' + esc(cov.note || 'Cover Art Archive has no cover art for this release.') + '</p><p class="fc-dim">Look at the release on the Cover Art Archive: <a href="https://coverartarchive.org/release/' + esc(cov.mbid) + '" target="_blank" rel="noopener">coverartarchive.org</a>. Or set a cover from a file or the web in the tag editor.</p>';
+      const noneUrl = disc ? 'https://www.discogs.com/release/' + encodeURIComponent(cov.releaseId) : 'https://coverartarchive.org/release/' + encodeURIComponent(cov.mbid);
+      html = '<p>' + esc(cov.note || (srcName + ' has no cover art for this release.')) + '</p><p class="fc-dim">Look at the release on ' + srcName + ': <a href="' + esc(noneUrl) + '" target="_blank" rel="noopener">' + esc(disc ? 'discogs.com' : 'coverartarchive.org') + '</a>. Or set a cover from a file or the web in the tag editor.</p>';
       buttons = [{ label: 'Back to album names', primary: true, act: albumCoverBack }];
     } else if (cov.step === 'pick' && cov.amazonUrl) {
       const url = cov.amazonUrl;
@@ -3020,13 +3027,17 @@
     } else if (cov.step === 'pick') {
       const im = cov.images[cov.sel] || cov.images[0];
       const url = A.caaImageUrl(im, cov.size);
-      html = '<p>Pick an image and a size. All ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in this folder get the same album cover. Only the release id goes to the Cover Art Archive; the image comes from archive.org.</p>';
+      html = disc
+        ? '<p>Pick an image. All ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in this folder get the same album cover. The release id and your Discogs token go to Discogs; the image comes from i.discogs.com.</p>'
+        : '<p>Pick an image and a size. All ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in this folder get the same album cover. Only the release id goes to the Cover Art Archive; the image comes from archive.org.</p>';
       html += '<div class="fc-caa-list">';
       cov.images.forEach((x, i) => {
         html += '<label class="fc-caa-row"><input type="radio" name="fc-caa-img" data-caa-image="' + i + '"' + (i === cov.sel ? ' checked' : '') + '><span><strong>' + esc(A.caaTypeLabel(x)) + '</strong>' + (x.comment ? ' <span class="fc-dim">— ' + esc(x.comment) + '</span>' : '') + '</span></label>';
       });
       html += '</div>';
-      html += '<div class="fc-album-srcbar"><label for="fc-caa-size">Size</label><select id="fc-caa-size"><option value="250"' + (cov.size === 250 ? ' selected' : '') + '>250 px (small)</option><option value="500"' + (cov.size === 500 ? ' selected' : '') + '>500 px (medium)</option><option value="1200"' + (cov.size === 1200 ? ' selected' : '') + '>1200 px (largest)</option></select><span class="fc-dim">' + esc(A.caaTypeLabel(im) + ' · ' + cov.size + ' px') + '</span></div>';
+      html += disc
+        ? '<div class="fc-album-srcbar"><span class="fc-dim">' + esc(A.caaTypeLabel(im) + ' · Discogs image') + '</span></div>'
+        : '<div class="fc-album-srcbar"><label for="fc-caa-size">Size</label><select id="fc-caa-size"><option value="250"' + (cov.size === 250 ? ' selected' : '') + '>250 px (small)</option><option value="500"' + (cov.size === 500 ? ' selected' : '') + '>500 px (medium)</option><option value="1200"' + (cov.size === 1200 ? ' selected' : '') + '>1200 px (largest)</option></select><span class="fc-dim">' + esc(A.caaTypeLabel(im) + ' · ' + cov.size + ' px') + '</span></div>';
       if (url) html += '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Cover preview"></div>';
       if (!n) html += '<div class="fc-rename-err">This folder has no audio files to write the cover into.</div>';
       html += '<p class="fc-dim">FileCraft writes the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' on your disk. The old cover image in each file is replaced; the tags stay as they are. There is no backup copy. You can undo this with <b>Undo last</b> in the tag editor of this folder (in this browser).</p>';
@@ -3035,7 +3046,7 @@
     } else if (cov.step === 'confirm') {
       const im = cov.images[cov.sel];
       const url = cov.amazonUrl || A.caaImageUrl(im, cov.size);
-      html = cov.amazonUrl ? '<p><strong>Write the Amazon image as the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>' : '<p><strong>Write the ' + esc(albumCoverLabel(cov)) + ' cover (' + cov.size + ' px) into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>';
+      html = cov.amazonUrl ? '<p><strong>Write the Amazon image as the cover into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>' : '<p><strong>Write the ' + esc(albumCoverLabel(cov)) + ' cover (' + (disc ? 'Discogs image' : cov.size + ' px') + ') into ' + n + ' audio file' + (n === 1 ? '' : 's') + ' in "' + esc(ctx.node.name) + '"?</strong></p>';
       html += '<p class="fc-dim">FileCraft downloads the image and writes it into each file on your disk. The tags stay as they are. There is no backup copy. You can undo this with Undo last in the tag editor of this folder (in this browser).</p>';
       if (url) html += '<div class="fc-caa-preview"><img src="' + esc(url) + '" alt="Cover preview"></div>';
       html += '<ul class="fc-rename-confirm">' + files.map((it) => '<li>' + esc(it.name) + '</li>').join('') + '</ul>';
@@ -3666,13 +3677,14 @@
     if (!q.artist && !q.album && !q.title) { c.error = 'Add an album, artist or title to this row first. Then select Find cover on the web again.'; syncTagEditorDialog(); return; }
     c.busy = true; c.error = ''; c.note = 'Looking for a cover on the web…'; syncTagEditorDialog();
     const looks = [Object.assign({}, q), Object.assign({}, q, { source: 'itunes' })];
+    if (albumDiscogsToken()) looks.push(Object.assign({}, q, { source: 'discogs' }));
     let found = null, tried = 0, lastNote = '';
     try {
       for (const lq of looks) {
         if (found) break;
         if (lq.source === 'itunes' && !album && !artist && !title) break;
         let res = null;
-        try { res = await A.lookup(lq, { limit: 5, source: lq.source }); } catch (e) { lastNote = (e && e.message) || String(e); continue; }
+        try { res = await A.lookup(lq, { limit: 5, source: lq.source, discogsToken: albumDiscogsToken() }); } catch (e) { lastNote = (e && e.message) || String(e); continue; }
         const cands = (res && res.candidates) || [];
         for (const cand of cands) {
           const url = A.webCoverUrl(cand, 500);
@@ -7762,7 +7774,7 @@
       return;
     }
     if (a === 'album-pick-use') { albumPickUse(btn.dataset.ci); return; }
-    if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || ''); return; }
+    if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || '', btn.dataset.source || '', btn.dataset.release || ''); return; }
     if (a === 'album-cover-next') { albumCoverNext(); return; }
     if (a === 'album-cover-write') { runAlbumCoverWrite(); return; }
     if (a === 'album-cover-back') { albumCoverBack(); return; }

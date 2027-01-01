@@ -944,10 +944,13 @@
     const sz = Number(size) > 0 ? Number(size) : 600;
     return u.replace(/\/\d+x\d+bb\./, '/' + sz + 'x' + sz + 'bb.');
   }
-  /* Cover link from a release found on the web: Cover Art Archive (MusicBrainz) or iTunes artwork. */
+  /* Cover link from a release found on the web: Cover Art Archive (MusicBrainz), iTunes artwork or the Discogs
+     cover image that the Discogs search result gives (cover_image / thumb). */
   function webCoverUrl(rel, size) {
     const r = rel || {};
-    if (r.source === 'iTunes' || str(r.artwork)) return itunesArtwork(r.artwork, Number(size) || 600);
+    const art = str(r.artwork);
+    if (r.source === 'iTunes' || /mzstatic\.com/i.test(art)) return itunesArtwork(art, Number(size) || 600);
+    if (art && /^https?:\/\//i.test(art)) return art.replace(/^http:\/\//i, 'https://');
     return coverUrl(r, [250, 500, 1200].indexOf(Number(size)) >= 0 ? Number(size) : 500);
   }
   /* Discogs database search needs a free personal token. Artist and release title go in separate fields when both
@@ -983,6 +986,7 @@
       type: type, tracks: 0, formats: formats.join(', '),
       label: labels.join(', '), catno: catnos.join(' / '),
       score: 0, source: 'Discogs', url: r.id ? 'https://www.discogs.com/release/' + r.id : '',
+      artwork: str(r.cover_image || r.thumb), thumb: str(r.thumb || r.cover_image),
     };
   }
   /* One MusicBrainz search, one iTunes search and one Discogs search. Each returns a list plus its query and its
@@ -1029,6 +1033,46 @@
       /* A bad token answer from Discogs has no browser-access header, so the browser reports a network error. */
       const note = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
       return { list: [], text: text, note: note, error: '' };
+    }
+  }
+  /* Cover images of one Discogs release (primary image, back, media and others). Needs the user's free personal
+     token, like the Discogs search. Images come as uri (full size) and uri150 (small thumb); the picker maps
+     250 to uri150 and 500/1200 to the full image. */
+  async function discogsRelease(id, opts) {
+    const o = opts || {};
+    const fetchFn = o.fetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) return { ok: false, error: 'This browser cannot look up cover art.', images: [] };
+    const rid = str(id).replace(/^discogs-/, '').trim();
+    if (!/^\d+$/.test(rid)) return { ok: false, error: 'This is not a Discogs release id.', images: [] };
+    const token = collapse(o.token || '');
+    if (!token) return { ok: false, error: 'Discogs needs your free personal token. Set Source to Discogs, paste the token and look up again.', images: [] };
+    const https = (u) => str(u).replace(/^http:\/\//i, 'https://');
+    try {
+      const res = await fetchFn(DISCOGS_API + '/releases/' + rid + '?token=' + encodeURIComponent(token), { headers: { Accept: 'application/json' } });
+      if (res.status === 401) return { ok: false, error: 'Discogs refused the token (HTTP 401). Check the token in Source and try again.', images: [] };
+      if (!res.ok) throw new Error('Discogs answered with HTTP ' + res.status + '.');
+      const data = await res.json();
+      const images = [];
+      for (const im of (data && data.images) || []) {
+        if (!im) continue;
+        const desc = collapse(im.description || '');
+        const type = collapse(im.type || '');
+        const full = https(im.uri || im.resource_url || '');
+        if (!full) continue;
+        const types = desc ? [desc] : (type ? [type.charAt(0).toUpperCase() + type.slice(1)] : ['Image']);
+        const front = type === 'primary' && !/back|inside|booklet|media|disc/i.test(desc);
+        images.push({
+          id: im.id == null ? '' : String(im.id), front: front, back: /back/i.test(desc),
+          types: types, comment: '',
+          image: full,
+          thumbs: { 250: https(im.uri150) || full, 500: full, 1200: full },
+        });
+      }
+      return { ok: true, images: images, note: images.length ? '' : 'Discogs has no cover images for this release.' };
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      const err = /fetch|network|load/i.test(msg) ? 'Discogs did not answer with browser access. Check the token in Source, or the network blocked the request.' : msg;
+      return { ok: false, error: err, images: [] };
     }
   }
   /* Source "all": search MusicBrainz, iTunes and Discogs together and return what each one found, so the user can pick
@@ -1242,8 +1286,8 @@
   function caaTypeLabel(im) {
     const x = im || {};
     const types = (x.types || []).slice();
-    if (x.front && types.indexOf('Front') < 0) types.unshift('Front');
-    if (x.back && types.indexOf('Back') < 0) types.unshift('Back');
+    if (x.front && !types.some((t) => /front/i.test(t))) types.unshift('Front');
+    if (x.back && !types.some((t) => /back/i.test(t))) types.unshift('Back');
     return types.length ? types.join(', ') : 'Image';
   }
 
@@ -1587,7 +1631,7 @@
     AUDIO_EXT, parseTags, readFileTags, TAG_PREFIX, TAG_FULL_MAX, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, parseAmazon,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, discogsRelease, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,

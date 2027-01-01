@@ -142,3 +142,26 @@ test('MIDI parser rejects bad files with a clear error and caps long note lists'
   assert.equal(big.notes.length, Midi.MAX_NOTES);
   assert.equal(big.truncated, true);
 });
+
+test('MIDI parser reads the real multi-track music arrangement (Ode to Joy, Build 100)', () => {
+  const b = new Uint8Array(fs.readFileSync(path.join(__dirname, 'fixtures', 'real-music.mid')));
+  const r = Midi.parse(b);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.format, 1);
+  assert.deepEqual(r.tracks, ['Conductor', 'Melody (Piano)', 'Bass', 'Strings', 'Drums']);
+  assert.equal(r.notes.length, 342);
+  assert.equal(r.duration, 35.2);
+  assert.equal(r.bpm, 120);
+  assert.deepEqual(r.tempos.map((t) => t.bpm), [120, 100]);
+  assert.deepEqual(r.programs, [0, 32, 48]);
+  assert.equal(r.drums, true);
+  const e4 = r.notes.filter((n) => n.midi === 64);
+  assert.ok(e4.length >= 10, 'melody E4 notes are present');
+  assert.ok(r.notes[0].time === 0 && r.notes.every((n) => n.time >= 0 && n.dur > 0 && n.time + n.dur <= r.duration + 0.01));
+  assert.equal(Midi.instrumentName(32), 'Acoustic Bass');
+  assert.equal(Midi.instrumentName(48), 'String Ensemble 1');
+  assert.equal(Midi.waveForProgram(48), 'sawtooth');
+  /* a note after the tempo change is slower than the same length before it */
+  const before = r.notes.find((n) => n.track === 1 && n.midi === 64 && n.dur === 0.475);
+  assert.ok(before, 'first melody note is 0.95 beat at 120 BPM');
+});

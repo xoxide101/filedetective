@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19'];
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18', 'A19', 'A20'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -152,10 +152,29 @@ test('CHANGES.md and code cover the MIDI player (Build 99)', () => {
   assert.ok(doc.includes('| A19 |') && doc.includes('js/midi.js'), 'doc code map names the MIDI player');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'midi.js')) && fs.existsSync(path.join(ROOT, 'test', 'midi.test.js')), 'midi.js and its test exist');
   assert.ok(app.includes('function mountMidi(') && app.includes('function midiStop(') && app.includes('function isMidiEntry('), 'app has the MIDI player');
-  assert.ok(idx.includes('./js/midi.js?v=99') && idx.includes('id="fc-build">Build 99<'), 'index loads midi.js for Build 99');
+  assert.ok(idx.includes('./js/midi.js?v=') && idx.includes('id="fc-build">Build '), 'index loads midi.js for the current build');
   assert.ok(types.includes("ext: 'mid', name: 'MIDI music', mime: 'audio/midi', kind: 'audio', group: 'Sound', how: 'bytes', pv: 'MIDI player'"), 'types.js shows MIDI player as the preview');
   assert.ok(read('docs/EXTENSIONS.md').includes('| `.mid` | MIDI music | Bytes | MIDI player |'), 'EXTENSIONS.md lists the MIDI player');
   const r = Midi.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'sample.mid')));
   assert.equal(r.ok, true, r.error);
   assert.equal(r.bpm, 120);
+});
+
+test('CHANGES.md and code cover the real-music MIDI fixture and the Discogs cover source (Build 100)', () => {
+  const app = read('js/app.js'), alb = read('js/albums.js'), idx = read('index.html');
+  const Midi = require('../js/midi.js');
+  assert.ok(doc.includes('| **A20** |') && doc.includes('Discogs cover'), 'doc A20 Discogs cover');
+  assert.ok(doc.includes('| A20 |') && doc.includes('js/albums.js'), 'doc code map A20');
+  assert.ok(alb.includes('async function discogsRelease(') && alb.includes('discogsRelease,') && alb.includes('artwork: str(r.cover_image || r.thumb)'), 'albums.js has the Discogs cover source');
+  assert.ok(alb.includes('return art.replace(/^http:\\/\\//i, \'https://\');'), 'webCoverUrl accepts a Discogs artwork link');
+  assert.ok(app.includes('data-source="discogs"') && app.includes('Discogs cover…') && app.includes('A.discogsRelease(cov.releaseId'), 'app.js has the Discogs cover picker');
+  assert.ok(idx.includes('id="fc-build">Build 100<'), 'index is Build 100');
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')) && fs.existsSync(path.join(ROOT, 'tools', 'make-midi-fixtures.py')), 'real-music MIDI fixture and builder');
+  const r = Midi.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'real-music.mid')));
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.format, 1);
+  assert.equal(r.notes.length, 342);
+  assert.equal(r.drums, true);
+  assert.deepEqual(r.programs, [0, 32, 48]);
+  assert.equal(r.tempos.length, 2);
 });

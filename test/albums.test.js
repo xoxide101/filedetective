@@ -994,3 +994,41 @@ test('parseTags: track and disc totals from ID3 TRCK/TPOS, Vorbis TRACKTOTAL/DIS
   assert.equal(Albums.formatTrack('3/100'), '003/100');
   assert.equal(Albums.formatDisc('1'), '1/1');
 });
+
+test('Discogs cover source: candidate artwork, webCoverUrl and discogsRelease images (Build 100)', async () => {
+  const c = Albums.discogsCandidate({ id: 123, title: 'Artist - Album', year: 2020, cover_image: 'https://i.discogs.com/a.jpg', thumb: 'https://i.discogs.com/t.jpg' });
+  assert.equal(c.id, 'discogs-123');
+  assert.equal(c.artwork, 'https://i.discogs.com/a.jpg');
+  assert.equal(c.thumb, 'https://i.discogs.com/t.jpg');
+  assert.equal(Albums.webCoverUrl(c, 500), 'https://i.discogs.com/a.jpg');
+  assert.equal(Albums.webCoverUrl({ source: 'Discogs', artwork: 'http://i.discogs.com/x.jpg' }), 'https://i.discogs.com/x.jpg');
+  assert.equal(Albums.webCoverUrl({ source: 'Discogs', id: 'discogs-1' }), '');
+  let seen = '';
+  const json = { id: 123, images: [
+    { type: 'primary', uri: 'https://i.discogs.com/full-front.jpg', uri150: 'https://i.discogs.com/150-front.jpg', description: 'Front Cover', width: 600, height: 600 },
+    { type: 'secondary', uri: 'https://i.discogs.com/full-back.jpg', uri150: 'https://i.discogs.com/150-back.jpg', description: 'Back Cover' },
+    { type: 'secondary', uri: 'https://i.discogs.com/full-media.jpg', uri150: 'https://i.discogs.com/150-media.jpg', description: '' }
+  ] };
+  const r = await Albums.discogsRelease('discogs-123', { token: 'tok', fetch: async (url) => { seen = url; return { ok: true, status: 200, json: async () => json }; } });
+  assert.ok(seen.indexOf('https://api.discogs.com/releases/123?token=tok') === 0, seen);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.images.length, 3);
+  assert.equal(r.images[0].front, true);
+  assert.equal(r.images[1].back, true);
+  assert.equal(r.images[2].front, false);
+  assert.equal(Albums.caaTypeLabel(r.images[0]), 'Front Cover');
+  assert.equal(Albums.caaTypeLabel(r.images[1]), 'Back Cover');
+  assert.equal(Albums.caaTypeLabel(r.images[2]), 'Secondary');
+  assert.equal(Albums.caaImageUrl(r.images[0], 500), 'https://i.discogs.com/full-front.jpg');
+  assert.equal(Albums.caaImageUrl(r.images[0], 1200), 'https://i.discogs.com/full-front.jpg');
+  assert.equal(Albums.caaImageUrl(r.images[0], 250), 'https://i.discogs.com/150-front.jpg');
+  let fetched = false;
+  const noTok = await Albums.discogsRelease('123', { fetch: async () => { fetched = true; throw new Error('must not fetch'); } });
+  assert.equal(noTok.ok, false);
+  assert.match(noTok.error, /token/i);
+  assert.equal(fetched, false);
+  const bad = await Albums.discogsRelease('123', { token: 'x', fetch: async () => ({ ok: false, status: 401 }) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /401/);
+  assert.equal((await Albums.discogsRelease('abc', { token: 'x', fetch: async () => { throw new Error('no'); } })).ok, false);
+});
