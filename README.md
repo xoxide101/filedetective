@@ -12,8 +12,10 @@ No account, no upload. The file detective stays in the browser on this
 computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
+Every change FileCraft can make, as FROM → TO tables and limits before a run on
+millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 92** · 173 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 93** · 177 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -1726,6 +1728,7 @@ tools/build-zip-legacy.py  makes js/zip-legacy.js from Tesseract langdata freque
 docs/EXTENSIONS.md         the extension list with check marks (made by the checker)
 docs/extensions.csv        the same list as a spreadsheet (made by the checker)
 docs/CATALOG.md            file library design, research notes, API, limits and migration plan
+docs/CHANGES.md            FROM → TO table of every change, limits, check list before a live run
 ```
 
 The bundled readers are copies from `apps/syncraft/js/vendor/` in the craft

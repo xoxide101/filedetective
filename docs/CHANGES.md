@@ -1,0 +1,111 @@
+# FileCraft — FROM → TO: every change FileCraft can make
+
+This document lists every change FileCraft can make, as FROM → TO pairs. Read it before you run a change on a live folder. Read section 5 before you run a change on millions of files.
+
+- **FROM** = the state before you select the confirm button.
+- **TO** = the state after the run is complete.
+- **Disk** = files in a folder that you dropped in FileCraft or linked in the Library.
+- **App** = data that exists only in FileCraft (Case files list, browser storage, local server data folder).
+- `<dir>` = the linked or dropped folder. `<folder>` = a folder below it.
+
+`test/changes.test.js` checks this document against the code. If a limit or a write function in the code changes and this document is not changed with it, the test fails.
+
+## 1. Rules for all changes
+
+1. **No disk change before a preview and a confirm button.** Every disk change opens a dialog that shows the FROM → TO list first. The run starts only when you select the confirm button (`Yes, write…`, `Rename on disk`, `Move…`, `Undo`).
+2. **FileCraft does not overwrite your files with a rename or a move.** If the new name already exists, that one item fails with an error in the result list. The other items continue.
+3. **Tag save, cover write and undo change a file in its place.** FileCraft reads the bytes, changes them, and writes the complete file again at the same path.
+4. **Disk changes need edit access.** The folder must be dropped in FileCraft or linked in the Library with edit permission (`readwrite`). FileCraft cannot write to a path that you type.
+5. **Errors do not stop a run.** FileCraft lists each failed item. Items that succeeded stay changed. A second run lets you retry the failed items.
+6. **Undo is limited.** Only these disk changes have Undo: Tag editor *Save tags*, Tag editor *Rename or move files*, Tag editor *Move copies to Duplicates*, and *Album cover*. Undo keeps the last **30** steps, in the same browser, with the same folder handle and edit access. *Album names* rename on disk and Library *Clean names…* on disk have **no undo**.
+7. **The folder database file is FileCraft's own file.** FileCraft writes `FileCraft-<db>-<browser tag>.filedb.json` in a linked folder after a scan, a rescan, a clean run and *Save database*. It never contains your file bytes. A scan skips this file.
+
+## 2. Disk changes — the FROM → TO table
+
+| ID | Where in FileCraft | FROM (disk) | TO (disk) | Rules, limits, undo |
+|---|---|---|---|---|
+| **D1.1** | Library → folder → **Clean names…** → `Rename files` | `<dir>/<folder>/<old name>.ext` | `<dir>/<folder>/<clean name>.ext` | Same folder only. New name is English letters, digits and safe characters (`js/names.js`), extension kept, **255** characters maximum (**120** with *Short names*). No overwrite. The file stays a file: large files are not read into memory (`move()` when the browser has it, else streamed copy then remove old). |
+| **D1.2** | Library → folder → **Clean names…** → `Rename files` | `<dir>/<parent>/<old folder>/…all content…` | `<dir>/<parent>/<new folder>/…same content…` | Same parent folder only. The whole tree moves with the folder. Parents are renamed before children. `move()` when the browser has it, else copy the tree, then remove the old folder. If the copy fails, FileCraft removes the incomplete new folder and the old folder stays. The stored paths in the database change with the folder. |
+| **D1.3** | Library → folder → **Clean names…** → `Rename files` (ticked ZIP archive with changed entry names, or a changed archive name) | `<dir>/<old>.zip` with entries `<old entry>` | `<dir>/<new>.zip` with entries `<new entry>` | FileCraft reads the archive, builds a new archive with the new entry names, writes it (new name or same name), then removes the old file when the name changed. Entry contents stay the same. Limits: **200 MB** per entry, **512 MB** unpacked total. An archive with password-protected entries fails with an error and stays unchanged. The indexed text of the archive is cleared until the next rescan. |
+| **D1.4** | Library → folder → **Clean names…** → `Rename files` | `<dir>/FileCraft-<db>-<tag>.filedb.json` (old snapshot) | Same file, new snapshot with the new paths | Written during a long run after every **4** finished items, at most one write each **1.5 s**, and again at the end. |
+| **D1 limit** | Library → folder → **Clean names…** | — | — | Maximum **5000** rename pairs in one run ("Too many names to rename at once."). A run also needs write access to the folder. No undo. |
+| **D2.1** | Album names in a folder → **Rename preview…** → `Rename on disk` (file row) | `<dir>/<folder>/<old file name>` | `<dir>/<folder>/<new file name>` | One folder only; files do not move to a different folder. No overwrite: if the new name exists and is not in the same rename list, that item fails. |
+| **D2.2** | Album names in a folder → **Rename preview…** → `Rename on disk` (folder row) | `<dir>/<folder>/<old folder>/…all content…` | `<dir>/<folder>/<new folder>/…same content…` | Whole tree. `move()` or copy tree then remove old folder. If the copy fails, the incomplete new folder is removed and the old folder stays. |
+| **D2.3** | Album names in a folder → **Rename preview…** → `Rename on disk` (name swap, e.g. A↔B) | `A` → `B`, `B` → `A` | `A` → `.fc-rename-<stamp>-0` → `A`/`B` final names | When a new name is already used in that folder, FileCraft first renames the item to a temporary name `.fc-rename-<stamp>-<n>`, then to the final name. If the second step fails, it renames the item back; if that also fails, the item keeps the temporary name and the error is shown. Saved folder levels in this browser move to the new folder names. No undo. |
+| **D3.1** | Tag editor → **Rename or move files** (mask or template, same folder) | `<dir>/<old name>` | `<dir>/<new name from mask>` | From the changed tags of the file. Same-folder rename when the mask has no `/`. No overwrite. |
+| **D3.2** | Tag editor → **Rename or move files** (mask or template with folders, e.g. the Music templates) | `<dir>/<old name>` | `<dir>/<sub folder>/…/<new name>` | Missing folders are created. The file is moved with `move()` or copied then the old file is removed. An old folder that is now empty stays. Undo: last move only, moves the files back to the old paths. |
+| **D3 limit** | Tag editor | — | — | Shows and changes at most **300** audio files: the direct audio files of one folder, not subfolders. Open the folder you want to change. |
+| **D4** | Tag editor → **Save tags** → `Yes, write…` | `<dir>/<name>` with old tags | Same path, new bytes with changed tags and, if set, the new or removed cover. Old tags stay the same. | File formats: MP3 (ID3v2), FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF, WMA. A format that cannot hold the tags fails for that file with an error. Audio data stays the same. Undo: last save (30 steps), old tags and old cover only. |
+| **D5** | Tag editor → Find duplicates → **Move copies to Duplicates** | `<dir>/<name>` | `<dir>/Duplicates/<name>` | Only the copies you did not select as keeper. No overwrite: if `Duplicates/<name>` exists, that file fails. Undo: last move only. |
+| **D6** | Album names in a folder → **Cover…** (Cover Art Archive image, Amazon image link) → confirm | `<dir>/<name>` for each audio file in that folder, with old cover or no cover | Same path, new cover image bytes; tags stay the same | Writes into every audio file of the folder in the dialog list (no 300 cap; all audio files of the folder). A file type that cannot hold a cover fails for that file. The change is in the undo log as *Album cover*: Undo last in the tag editor of that folder puts the old cover back. |
+| **D7.1** | Tag editor → **Undo last** (last step is a tag save or cover write) | `<dir>/<name>` with the current tags | Same path with the old tags and old cover of that save | Writes complete file bytes. Changes made to these files after the save are lost (the confirm dialog says so). On error the failed item stays as it is and the step stays in the log. |
+| **D7.2** | Tag editor → **Undo last** (last step is a move) | `<dir>/<new path>` | `<dir>/<old path>` | Files are moved back in reverse order. If the old path is taken, that file fails and stays at the new path. Empty folders can stay. |
+| **D7.3** | Tag editor → **Undo last** | — | — | Needs edit access to the folder. The log is in IndexedDB `filecraft-undo` in this browser, last **30** steps. A different browser or a cleared browser site data has no undo. |
+| **D8.1** | Library → **Add folder** (browser storage mode) | No database file in the folder | New `<dir>/FileCraft-<db>-<tag>.filedb.json` | FileCraft's own file: database name, folder rows (with file count and bytes), file rows (path, size, mtime, type, tags, indexed text). Not your file bytes. |
+| **D8.2** | Library → **Rescan**, **Save database**, or the end of a scan or clean run | `<dir>/FileCraft-*.filedb.json` | Same file rewritten with the full snapshot of that library | Full snapshot on each save. With millions of files this write is large (section 5). |
+| **D8.3** | Library → database file name → **Rename** | `<dir>/<old>.filedb.json` | `<dir>/<new>.filedb.json` | Writes the new file first, then removes the old file. If the write fails, the old file stays and the name does not change. |
+| **D8.4** | Library → database file → **Delete** | `<dir>/FileCraft-*.filedb.json` | File removed from the folder | The library stays in the browser, without a file link. Your other files stay. |
+| **D8.5** | Library → **Empty / Clear all** | `<dir>/FileCraft-*.filedb.json` | Same file, short `{ "cleared": true }` marker | Only when browser access to the folder is already granted; FileCraft does not open a permission prompt and waits at most 1.5 s per folder. Your other files stay. |
+
+**Not changed by D1 (Clean names… on disk):** file contents of plain files, unticked items, names in the FileCraft list of Case files, names inside ZIP archives that were not ticked. The *Clean names* dialog in Case files has its own buttons that do not change disk files (section 3).
+
+## 3. App-only and download changes — disk files do not change
+
+| ID | Where in FileCraft | FROM | TO | Rules |
+|---|---|---|---|---|
+| **A1** | Case files → English name → **Rename** | List entry `<old name>` | List entry `<new name>` | Case files list only. The file on disk keeps its old name. |
+| **A2** | Clean names (Case files) → **Rename in Case files** | Ticked top-level names and folder names inside them in the list | New names in the list | List only. Files inside folders and names inside ZIP archives change only in the new ZIP. Unticked items stay as they are. |
+| **A3** | Clean names (Case files) → **Save clean copies (ZIP)** | Ticked items under their old names | One new ZIP download with the new names and the same file contents | Originals stay unchanged. A ZIP with locked entries is saved unchanged under the clean name. Unpacking limits: **400** entries and **200 MB** total. |
+| **A4** | Convert, **Save a copy**, ZIP entry save, Export database | The open item or database | One new download file (`<name>-clean.zip`, `<name>-files.zip`, `FileCraft-<db>-<tag>.master.filedb.json`, converted copy, …) | New download only. The source item does not change. |
+| **A5** | **Remove**, **Clear all**, tab close | Case files entry, Temp store entry | Entry removed from FileCraft | The file on disk stays. |
+| **A6** | Local server mode: **Remove library**, **Clear** | Copied files under the server data folder (`libraries/<slug>`), database rows in the server data folder | Removed | The server only writes its own data folder and SQLite databases. It never writes a folder that you add as a source path. Disk rename tools (*Clean names…* on disk, tag save, album rename) are browser-only. |
+| **A7** | Library tab (read-only sources, `js/library/*`) | Folder opened with `mode: 'read'` | No change on disk | Read-only. Data is stored in the browser only. |
+
+## 4. Browser storage changes (not your files)
+
+| Stored in | What changes | Cleared by |
+|---|---|---|
+| IndexedDB `filecraft-undo` | Last **30** undo steps: old tags, old cover bytes, old/new paths, folder handle | Each undo of a step, browser site data |
+| FileCraft browser database (IndexedDB) | Libraries, folder rows, file rows, indexed text, pulls, handles | *Clear all*, browser site data |
+| Temp store / Case files | Open files and generated copies with their bytes | *Remove*, *Clear all*, page refresh (Case files that are not saved) |
+| localStorage | Settings, saved folder levels (`ALBUM_LEVELS_KEY`), clean-name ticks, tag actions, API keys, learned words | Browser site data |
+| Library mode store (`js/library/*`, `js/reader/*`) | The read-only library list and indexes built from a folder you picked | *Remove* in the Library, browser site data |
+
+## 5. Before a live run on millions of files
+
+Read this list first. Give each item a check mark on your own folder before you run anything on the live library.
+
+| Limit | Value | In the code |
+|---|---|---|
+| Clean names on disk: rename pairs per run | **5000** | `js/catalog-browser.js` (`cleanLibraryNames`) |
+| Tag editor: audio files in one folder view | **300** | `js/app.js` (tag editor open) |
+| Undo log | **30** steps | `js/app.js` (`undoPush`) |
+| ZIP with new entry names | **200 MB** per entry, **512 MB** unpacked total | `js/zip.js` (`MAX_ENTRY`, `MAX_TOTAL`) |
+| Clean name length | **255** chars, **120** with *Short names* | `js/names.js` (`SAVE_MAX_LEN`, `MAX_LEN`) |
+| Database file snapshots | Full snapshot of that library on each save; during a clean run after every **4** items, at most one write each **1.5 s** | `js/catalog-browser.js` (`snapshot`, `writeDbFile`, `cleanLibraryNames`) |
+| Folder scan | Walks the whole folder tree into memory before it writes rows | `js/catalog-browser.js` (`walkHandle`, `scanInto`) |
+
+Checks to do before a live run:
+
+1. **Make a small test copy first.** Copy 20–50 files (one music album, one folder with a ZIP, files with non-English names) to a test folder. Link or drop the test folder. Run each operation from the table on the copy. Look at the result in the file manager.
+2. **Clean names on disk has no undo.** Before you run it on the live folder, make a backup or make sure the source is also somewhere else. Run it one top-level folder at a time, with no more than 5000 ticked pairs in a run.
+3. **Watch memory and the database file size.** The database file is a single JSON snapshot of every file in that library. For millions of files, keep one library per top-level folder and check the size of `FileCraft-*.filedb.json` after the test run. Do not start a clean run when the browser is low on memory. Do not close the tab during a run: finished items stay done, and the database file is written after each group of 4 items.
+4. **Run tag and album operations one folder at a time.** The tag editor shows up to 300 audio files of one folder. For a music library build, open the top folder and apply one mask or template per folder, then check the result list and the Undo count.
+5. **ZIP archives:** a clean run reads a ZIP fully into memory to rebuild it. ZIPs above 512 MB unpacked (or with an entry above 200 MB) fail with an error and stay unchanged. A ZIP with password-protected entries fails in a clean run on disk.
+6. **Folder rename in a browser without `move()`** copies the whole folder tree, then removes the old folder. On a large folder this takes time and needs free disk space for the copy. The old folder stays until the copy is complete.
+7. **Keep one browser and one folder handle for undo.** Undo works only in the same browser with edit access to the folder. A different browser has no undo for a step made in this browser.
+8. **Read the result list.** Every run shows done and failed items. Failed items stay as they were. A second run with a fresh preview is safe: FileCraft refuses a new name that already exists.
+
+## 6. Code map (where each change lives)
+
+| Change | Write function | File |
+|---|---|---|
+| D1.1–D1.4 | `cleanLibraryNames` (uses `createWritable`, `removeEntry`, `move`) | `js/catalog-browser.js` |
+| D2.1–D2.3 | `renameEntriesInDir` → `renameOneEntry` | `js/albums.js` |
+| D3.1–D3.2, D5, D7.2 | `moveFileInDir` (`createWritable`, `removeEntry`, `move`) | `js/tagwrite.js` |
+| D4, D7.1 | `runTagSave`, `runTagUndo` (`editTags`, `setCover`, `createWritable`) | `js/app.js` (tags: `js/tagwrite.js`) |
+| D6 | `runAlbumCoverWrite` (`setCover`, `createWritable`) | `js/app.js` (tags: `js/tagwrite.js`) |
+| D8.1–D8.5 | `writeDbFile`, `autoSaveFolderFiles`, `renameFolderFile`, `deleteFolderFile`, `clearData` | `js/catalog-browser.js` |
+| A1, A2 | `renameCaseEntry` | `js/app.js` |
+
+Only these four files write to a folder handle: `js/app.js`, `js/catalog-browser.js`, `js/tagwrite.js`, `js/albums.js`. `test/changes.test.js` checks that no other JS file calls `createWritable` or `removeEntry`.

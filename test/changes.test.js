@@ -1,0 +1,85 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ROOT = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const doc = read('docs/CHANGES.md');
+
+test('CHANGES.md has every FROM -> TO row and the key rules', () => {
+  const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
+    'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
+    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'];
+  for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
+  for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
+    assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
+  }
+});
+
+test('CHANGES.md lists every disk write function and file', () => {
+  const fns = ['cleanLibraryNames', 'writeDbFile', 'autoSaveFolderFiles', 'renameFolderFile', 'deleteFolderFile', 'clearData',
+    'renameEntriesInDir', 'renameOneEntry', 'moveFileInDir', 'editTags', 'setCover', 'runTagSave', 'runTagUndo',
+    'runAlbumCoverWrite', 'renameCaseEntry', 'undoPush', 'snapshot', 'walkHandle', 'scanInto'];
+  for (const fn of fns) assert.ok(doc.includes('`' + fn + '`'), 'CHANGES.md names ' + fn);
+  const files = ['js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js', 'js/albums.js', 'js/names.js', 'js/zip.js'];
+  for (const f of files) assert.ok(doc.includes('`' + f + '`'), 'CHANGES.md names ' + f);
+  for (const label of ['Rename in Case files', 'Save clean copies (ZIP)', 'Clean names…', 'Rename preview…', 'Undo last', 'Move copies to Duplicates']) {
+    assert.ok(doc.includes(label), 'CHANGES.md names "' + label + '"');
+  }
+});
+
+test('only the four listed files write to a folder handle', () => {
+  const dir = path.join(ROOT, 'js');
+  const writers = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.js$/.test(e.name)) continue;
+      const src = fs.readFileSync(p, 'utf8');
+      if (/createWritable|removeEntry\(/.test(src)) writers.push(path.relative(ROOT, p).replace(/\\/g, '/'));
+    }
+  };
+  walk(dir);
+  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js']);
+  for (const w of writers) assert.ok(doc.includes('`' + w + '`'), 'CHANGES.md names writer ' + w);
+});
+
+test('limits in CHANGES.md match the code', () => {
+  const app = read('js/app.js');
+  const cb = read('js/catalog-browser.js');
+  const zip = read('js/zip.js');
+  const names = read('js/names.js');
+  const albums = read('js/albums.js');
+  /* clean names: 5000 pairs per run */
+  assert.ok(cb.includes('list.length > 5000'), 'code limit 5000 pairs');
+  assert.ok(doc.includes('**5000**'), 'doc limit 5000 pairs');
+  /* tag editor: 300 files */
+  assert.ok(app.includes('list.slice(0, 300)'), 'code limit 300 tag editor files');
+  assert.ok(doc.includes('**300**'), 'doc limit 300 tag editor files');
+  /* undo: 30 steps */
+  assert.ok(app.includes('list.slice(-30)'), 'code limit 30 undo steps');
+  assert.ok(doc.includes('**30**'), 'doc limit 30 undo steps');
+  assert.ok(app.includes("filecraft-undo") && doc.includes('filecraft-undo'), 'undo store name');
+  /* zip: 200 MB per entry, 512 MB total */
+  assert.ok(/MAX_ENTRY\s*=\s*200\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_ENTRY 200 MB');
+  assert.ok(/MAX_TOTAL\s*=\s*512\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_TOTAL 512 MB');
+  assert.ok(doc.includes('**200 MB**') && doc.includes('**512 MB**'), 'doc zip limits');
+  /* names: 255 max, 120 short */
+  assert.ok(/SAVE_MAX_LEN\s*=\s*255/.test(names) && doc.includes('**255**'), 'max name length 255');
+  assert.ok(/MAX_LEN\s*=\s*120/.test(names) && doc.includes('**120**'), 'short name length 120');
+  /* album rename temp prefix */
+  assert.ok(albums.includes("'.fc-rename-'") && doc.includes('.fc-rename-'), 'album rename temp name');
+  /* duplicates folder */
+  assert.ok(app.includes("'Duplicates/'") && doc.includes('Duplicates/'), 'duplicates folder');
+  /* database auto-save during clean: every 4 items, 1.5 s */
+  assert.ok(cb.includes('done.length % 4 !== 0'), 'code save every 4 items');
+  assert.ok(cb.includes('> 1500'), 'code save at most each 1.5 s');
+  assert.ok(doc.includes('**4**') && doc.includes('**1.5 s**'), 'doc auto-save cadence');
+  /* folder database file name and walk skip */
+  assert.ok(cb.includes("'FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json'"), 'code db file name');
+  assert.ok(doc.includes('.filedb.json'), 'doc db file name');
+  /* tag formats */
+  for (const fmt of ['MP3', 'FLAC', 'M4A/MP4', 'Ogg Vorbis/Opus', 'WAV', 'AIFF', 'WMA']) assert.ok(doc.includes(fmt), 'doc tag format ' + fmt);
+});
