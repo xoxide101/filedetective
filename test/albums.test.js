@@ -889,3 +889,42 @@ test('Build 86: lookup by Amazon ASIN asks MusicBrainz with asin: and returns it
   assert.equal(none.candidates.length, 0);
   assert.ok(none.note);
 });
+
+test('Build 88: MusicBrainz 503 busy answers are tried again and show a clear busy message when they stay', async () => {
+  const rel = { id: '44444444-4444-4444-4444-444444444444', title: 'Albums', date: '2020-09-02', score: 100, 'artist-credit': [{ name: 'Sangatsu no Phantasia' }], 'release-group': { 'primary-type': 'Album' }, 'track-count': 2 };
+  const busyRes = () => ({ ok: false, status: 503, headers: { get: (h) => (/retry-after/i.test(h) ? '0' : '') }, json: async () => ({ error: 'The MusicBrainz web server is currently busy. Please try again later.' }) });
+  const okRes = (data) => ({ ok: true, status: 200, headers: { get: () => '' }, json: async () => data });
+  /* 503 once, then a normal answer: the search works. */
+  let calls = 0;
+  const r1 = await Albums.lookup({ text: 'Albums' }, { source: 'musicbrainz', limit: 8, fetch: async () => { calls++; return calls === 1 ? busyRes() : okRes({ releases: [rel] }); } });
+  assert.equal(calls, 2);
+  assert.equal(r1.source, 'MusicBrainz');
+  assert.equal(r1.candidates.length, 1);
+  assert.equal(r1.candidates[0].title, 'Albums');
+  /* 503 on every try: no hang, clear busy message. */
+  calls = 0;
+  const r2 = await Albums.lookup({ text: 'Albums' }, { source: 'musicbrainz', limit: 8, fetch: async () => { calls++; return busyRes(); } });
+  assert.equal(calls, 4);
+  assert.equal(r2.candidates.length, 0);
+  assert.match(r2.note, /busy right now \(HTTP 503\)/);
+  /* Release details: 503 once then the release; 503 always gives ok: false with the busy message. */
+  let rcalls = 0;
+  const id = '22222222-2222-2222-2222-222222222222';
+  const release = { id: id, title: 'Albums', date: '2020-09-02', 'artist-credit': [{ name: 'Sangatsu no Phantasia' }], 'release-group': { 'primary-type': 'Album' }, media: [] };
+  const rel1 = await Albums.mbRelease(id, { fetch: async () => { rcalls++; return rcalls === 1 ? busyRes() : okRes(release); } });
+  assert.equal(rcalls, 2);
+  assert.equal(rel1.ok, true);
+  assert.equal(rel1.title, 'Albums');
+  const rel2 = await Albums.mbRelease(id, { fetch: async () => busyRes() });
+  assert.equal(rel2.ok, false);
+  assert.match(rel2.error, /busy right now \(HTTP 503\)/);
+  /* A 500 error is not tried again. */
+  let ecalls = 0;
+  const r3 = await Albums.lookup({ text: 'Albums' }, { source: 'musicbrainz', fetch: async () => { ecalls++; return { ok: false, status: 500, headers: { get: () => '' }, json: async () => ({}) }; } });
+  assert.equal(ecalls, 1);
+  assert.match(r3.note, /HTTP 500/);
+  /* A 404 release still says there is no release. */
+  const nf = await Albums.mbRelease(id, { fetch: async () => ({ ok: false, status: 404, headers: { get: () => '' }, json: async () => ({}) }) });
+  assert.equal(nf.ok, false);
+  assert.match(nf.error, /no release/);
+});

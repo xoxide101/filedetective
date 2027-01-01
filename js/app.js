@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 87;
+  const BUILD = 88;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2697,14 +2697,15 @@
       } else if (!cands.length) note = res.note || '';
     } catch (e) { note = (e && e.message) || String(e); }
     if (state.albumAmazon !== am) return;
+    const busy = /busy/i.test(note);
     it.amazon = { asin: p.asin, text: p.text || '', productUrl: p.productUrl || p.url || '' };
-    it.res = { source: 'MusicBrainz', query: 'Amazon ASIN ' + p.asin, candidates: cands, note: cands.length ? note : ('No MusicBrainz release was found for Amazon ASIN ' + p.asin + (p.text ? ' or "' + p.text + '"' : '') + '.' + (note ? ' ' + note : '')) };
+    it.res = { source: 'MusicBrainz', query: 'Amazon ASIN ' + p.asin, candidates: cands, note: cands.length ? note : (busy ? note : ('No MusicBrainz release was found for Amazon ASIN ' + p.asin + (p.text ? ' or "' + p.text + '"' : '') + '.' + (note ? ' ' + note : ''))) };
     it.busy = false;
     state.albumAmazon = null;
     state.albumFolder = ctx;
     ctx.cfg.html = albumFolderHTML();
     openDialog(ctx.cfg);
-    toast(cands.length ? 'Amazon ASIN ' + p.asin + ': ' + cands.length + ' MusicBrainz result' + (cands.length === 1 ? '' : 's') + '.' : 'Amazon ASIN ' + p.asin + ': no MusicBrainz release was found.');
+    toast(cands.length ? 'Amazon ASIN ' + p.asin + ': ' + cands.length + ' MusicBrainz result' + (cands.length === 1 ? '' : 's') + '.' : (busy ? 'MusicBrainz is busy right now. Try again in a moment.' : 'Amazon ASIN ' + p.asin + ': no MusicBrainz release was found.'));
   }
 
   /* ---------- album-level cover picker: Cover Art Archive images (front, back, booklet) at 250, 500 or 1200 pixels, written into every audio file of the folder ---------- */
@@ -3370,7 +3371,8 @@
     if (!cands.length) {
       if (state.tagEditor !== te || te.cover !== c) return;
       c.busy = false; c.note = '';
-      c.error = 'No MusicBrainz release has Amazon ASIN ' + p.asin + (lastNote ? ' (' + lastNote + ')' : '') + '. On the Amazon page, right-click the cover image, choose Copy image address, and paste that image link here instead.';
+      if (/busy/i.test(lastNote)) c.error = lastNote + ' You can also open the album on Amazon, right-click the cover image, choose Copy image address, and paste that image link here.';
+      else c.error = 'No MusicBrainz release has Amazon ASIN ' + p.asin + (lastNote ? ' (' + lastNote + ')' : '') + '. On the Amazon page, right-click the cover image, choose Copy image address, and paste that image link here instead.';
       syncTagEditorDialog(); return;
     }
     let found = null;

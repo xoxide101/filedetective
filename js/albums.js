@@ -722,6 +722,44 @@
     if (x.type) bits.push('type:"' + cleanQuery(x.type) + '"');
     return bits.join(' AND ');
   }
+  /* One MusicBrainz JSON request with the 1 request per second gate. MusicBrainz answers HTTP 503 or 429 with a
+     "busy" message and a Retry-After header when its servers are under load; wait and try again (up to 4 tries, at
+     most 6 seconds between tries). A last 503 gives a clear "busy" message. */
+  function mbRetryMs(res, attempt) {
+    let ms = 0;
+    try {
+      const h = res && res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : '';
+      if (h != null && String(h).trim() !== '') {
+        const n = Number(h);
+        if (isFinite(n) && n >= 0) ms = n * 1000;
+        else { const t = Date.parse(h); if (isFinite(t)) ms = Math.max(0, t - Date.now()); }
+      }
+    } catch (e) { ms = 0; }
+    if (!ms) ms = 900 * (attempt + 1);
+    return Math.min(6000, Math.max(300, ms));
+  }
+  async function mbFetchJson(fetchFn, url) {
+    let last = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const now = Date.now();
+      if (now < mbNextAt) await sleep(mbNextAt - now);
+      mbNextAt = Date.now() + 1100;
+      let res = null;
+      try { res = await fetchFn(url, { headers: { Accept: 'application/json' } }); }
+      catch (e) { throw new Error('Could not reach MusicBrainz. Check the network connection and try again.'); }
+      if (res && res.ok) return await res.json();
+      last = res;
+      const st = res ? res.status : 0;
+      if ((st === 503 || st === 429 || st === 502 || st === 504) && attempt < 3) {
+        await sleep(mbRetryMs(res, attempt));
+        continue;
+      }
+      break;
+    }
+    const st = last ? last.status : 0;
+    if (st === 503 || st === 429) throw new Error('MusicBrainz is busy right now (HTTP ' + st + '). It usually works again after a short wait. Try again.');
+    throw new Error('MusicBrainz answered with HTTP ' + st + '.');
+  }
   function mbCandidate(r) {
     const artist = (r['artist-credit'] || []).map((a) => (a.name || (a.artist && a.artist.name) || '') + (a.joinphrase || '')).join('').replace(/\s+/g, ' ').trim();
     const rg = r['release-group'] || {};
@@ -926,13 +964,8 @@
       const mq = musicbrainzQuery(x);
       if (mq) {
         try {
-          const now = Date.now();
-          if (now < mbNextAt) await sleep(mbNextAt - now);
-          mbNextAt = Date.now() + 1100;
           const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
-          const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
-          if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
-          const data = await res.json();
+          const data = await mbFetchJson(fetchFn, url);
           const list = (data.releases || []).map(mbCandidate).filter((c) => c.title);
           if (list.length) return { source: 'MusicBrainz', query: mq, candidates: list, note: '' };
         } catch (e) { mbErr = (e && e.message) || String(e); }
@@ -1029,14 +1062,14 @@
     const rid = str(id).trim();
     if (!MID_RE.test(rid)) return { ok: false, error: 'This is not a MusicBrainz release id.', tracks: [] };
     try {
-      const now = Date.now();
-      if (now < mbNextAt) await sleep(mbNextAt - now);
-      mbNextAt = Date.now() + 1100;
       const url = MB_API + '/release/' + encodeURIComponent(rid) + '?inc=recordings+artist-credits+labels+genres+release-groups+media&fmt=json';
-      const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
-      if (res.status === 404) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
-      if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
-      const data = await res.json();
+      let data = null;
+      try { data = await mbFetchJson(fetchFn, url); }
+      catch (e) {
+        const msg = (e && e.message) || String(e);
+        if (/HTTP 404\b/.test(msg)) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
+        throw e;
+      }
       if (!data || !data.id) throw new Error('MusicBrainz gave no release data.');
       return normalizeRelease(data);
     } catch (e) {
