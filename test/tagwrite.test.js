@@ -63,7 +63,7 @@ test('editTags writes ID3v2.3 frames into an MP3 and keeps other frames and the 
   assert.equal(res.format, 'MP3 (ID3v2)');
   const out = Buffer.from(res.bytes);
   const tags = Albums.parseTags(out);
-  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '3', comment: 'A note', composer: 'Composer', bpm: '128' });
+  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '03', comment: 'A note', composer: 'Composer', bpm: '128' });
   /* The audio and the cover frame are still there. */
   assert.deepEqual(out.subarray(out.length - 12), old.subarray(old.length - 12));
   assert.ok(out.includes(Buffer.from('\u0000\u0001\u0002\u0003\u0004\u0005', 'latin1')), 'APIC frame kept');
@@ -107,7 +107,8 @@ test('editTags rewrites FLAC Vorbis comments, keeps other blocks and the audio',
   assert.equal(res.format, 'FLAC (Vorbis comments)');
   const out = Buffer.from(res.bytes);
   assert.equal(out.subarray(0, 4).toString('latin1'), 'fLaC');
-  assert.deepEqual(Albums.parseTags(out), { title: 'New Title', artist: 'New Artist', albumArtist: 'VA', album: '四角運命', year: '2020', track: '3', disc: '1', genre: 'Pop', comment: 'Hi', composer: 'C', bpm: '96' });
+  assert.deepEqual(Albums.parseTags(out), { title: 'New Title', artist: 'New Artist', albumArtist: 'VA', album: '四角運命', year: '2020', track: '03', disc: '1/1', genre: 'Pop', comment: 'Hi', composer: 'C', bpm: '96' });
+  assert.ok(out.includes(Buffer.from('TRACKNUMBER=03')) && out.includes(Buffer.from('DISCNUMBER=1')) && out.includes(Buffer.from('DISCTOTAL=1')), 'track 03 and disc 1/1 as Vorbis comments');
   /* Unmanaged comments, the vendor, the picture and the audio stay. */
   assert.ok(out.includes(Buffer.from('CUSTOMTAG=abc')));
   assert.ok(out.includes(Buffer.from('REPLAYGAIN_TRACK_GAIN=-6.0 dB')));
@@ -149,7 +150,8 @@ test('editTags writes MP4 iTunes atoms and keeps other entries and the mdat', ()
   assert.equal(tags.artist, 'Artist');
   assert.equal(tags.albumArtist, 'Album Artist');
   assert.equal(tags.album, '四角運命');
-  assert.equal(tags.track, '7');
+  assert.equal(tags.track, '07/10');
+  assert.equal(tags.disc, '2/2');
   assert.equal(tags.year, '2020');
   assert.equal(tags.genre, 'Pop');
   assert.equal(tags.comment, 'Hi');
@@ -250,11 +252,11 @@ test('namesFromMask makes file names from tags with tokens, $num and safe charac
 test('tagsFromMask fills tag values from a file name and says No for a name that does not match', () => {
   assert.deepEqual(
     Tw.tagsFromMask('%artist% - %album% - %track% - %title%', 'Sangatsu no Phantasia - Albums - 03 - Koi wa Kirai.mp3'),
-    { artist: 'Sangatsu no Phantasia', album: 'Albums', track: '3', title: 'Koi wa Kirai' }
+    { artist: 'Sangatsu no Phantasia', album: 'Albums', track: '03', title: 'Koi wa Kirai' }
   );
   assert.deepEqual(
     Tw.tagsFromMask('%albumartist% - $num(%track%,2) - %title%', 'Various - 07 - Song.flac'),
-    { albumArtist: 'Various', track: '7', title: 'Song' }
+    { albumArtist: 'Various', track: '07', title: 'Song' }
   );
   assert.deepEqual(
     Tw.tagsFromMask('%year% - %title%', '2020 - Some: Title.mp3'),
@@ -263,7 +265,7 @@ test('tagsFromMask fills tag values from a file name and says No for a name that
   assert.equal(Tw.tagsFromMask('%artist% - %track% - %title%', 'no separators here.mp3'), null);
   assert.equal(Tw.tagsFromMask('', 'x.mp3'), null);
   /* The title token takes the rest, so a dash inside the title stays. */
-  assert.deepEqual(Tw.tagsFromMask('%track% - %title%', '01 - Part 1 - Part 2.mp3'), { track: '1', title: 'Part 1 - Part 2' });
+  assert.deepEqual(Tw.tagsFromMask('%track% - %title%', '01 - Part 1 - Part 2.mp3'), { track: '01', title: 'Part 1 - Part 2' });
 });
 
 /* ---------- Ogg Vorbis and Opus ---------- */
@@ -394,7 +396,7 @@ test('editTags writes Vorbis comments in an Ogg Vorbis file and keeps the audio 
   assert.equal(pk[1][pk[1].length - 1], 1, 'Vorbis framing byte');
   const text = pk[1].toString('utf8');
   assert.ok(text.includes('test vendor'), 'vendor kept');
-  assert.ok(text.includes('TITLE=New Title') && text.includes('ARTIST=Artist Name') && text.includes('ALBUM=四角運命') && text.includes('TRACKNUMBER=3'));
+  assert.ok(text.includes('TITLE=New Title') && text.includes('ARTIST=Artist Name') && text.includes('ALBUM=四角運命') && text.includes('TRACKNUMBER=03'));
   assert.ok(text.includes('CUSTOMTAG=abc'), 'unmanaged comment kept');
   assert.equal(text.includes('TITLE=Old'), false);
   assert.ok(Buffer.from(pk[2]).equals(Buffer.concat([Buffer.from([5]), Buffer.from('vorbis', 'latin1'), Buffer.alloc(340, 9)])), 'setup header kept');
@@ -406,7 +408,7 @@ test('editTags writes Vorbis comments in an Ogg Vorbis file and keeps the audio 
   assert.equal(tags.title, 'New Title');
   assert.equal(tags.artist, 'Artist Name');
   assert.equal(tags.album, '四角運命');
-  assert.equal(tags.track, '3');
+  assert.equal(tags.track, '03');
 });
 
 test('editTags writes OpusTags in an Ogg Opus file', () => {
@@ -519,7 +521,7 @@ test('setCover and readCover work for MP4 and keep other atoms and mdat', () => 
   assert.ok(Buffer.from(got.cover.bytes).equals(JPG));
   const tags = Albums.parseTags(a.bytes);
   assert.equal(tags.title, 'MP4 Song');
-  assert.equal(tags.track, '3');
+  assert.equal(tags.track, '03/9');
   assert.ok(Buffer.from(a.bytes).includes(mdat), 'mdat unchanged');
   const b = Tw.setCover(a.bytes, COVER_PNG);
   assert.equal(Buffer.from(b.bytes).toString('latin1').split('covr').length - 1, 1, 'one covr atom');
@@ -680,7 +682,7 @@ test('editTags writes MusicBrainz IDs (TXXX) and sort frames into MP3 and keeps 
   assert.equal(res.ok, true);
   const out = Buffer.from(res.bytes);
   assert.deepEqual(Albums.parseTags(out), {
-    title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', albumArtist: 'Sangatsu no Phantasia', album: 'Albums', year: '2020', track: '3', disc: '1', genre: 'Pop',
+    title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', albumArtist: 'Sangatsu no Phantasia', album: 'Albums', year: '2020', track: '03', disc: '1/1', genre: 'Pop',
     label: 'SACRA MUSIC', copyright: 'Label', comment: 'Hi', composer: 'C', bpm: '96',
     musicbrainzTrackId: MB_TAGS.musicbrainzTrackId, musicbrainzReleaseId: MB_TAGS.musicbrainzReleaseId, musicbrainzReleaseTrackId: MB_TAGS.musicbrainzReleaseTrackId,
     musicbrainzReleaseGroupId: MB_TAGS.musicbrainzReleaseGroupId, musicbrainzArtistId: MB_TAGS.musicbrainzArtistId, musicbrainzAlbumArtistId: MB_TAGS.musicbrainzAlbumArtistId,
@@ -826,8 +828,8 @@ test('editTags, readCover and setCover work for WMA (ASF) and keep unknown objec
   assert.equal(t.albumArtist, 'Sangatsu no Phantasia');
   assert.equal(t.album, 'Albums');
   assert.equal(t.year, '2020');
-  assert.equal(t.track, '3');
-  assert.equal(t.disc, '1');
+  assert.equal(t.track, '03');
+  assert.equal(t.disc, '1/1');
   assert.equal(t.genre, 'Pop');
   assert.equal(t.label, 'SACRA MUSIC');
   assert.equal(t.catno, 'VVXV-00001');
@@ -889,4 +891,53 @@ test('namesFromMask runs $if2, $if, $ifnot, $ifgt and $ifeq functions with neste
   /* A literal $ that is not a function stays. */
   assert.equal(Tw.namesFromMask('%title% $5', { title: 'Cost' }, '.mp3'), 'Cost $5.mp3');
   assert.equal(Tw.namesFromMask('$ifgt(%disc%,1,Disc %disc%/,)', t, ''), 'Disc 2');
+});
+
+/* ---------- Build 94: track 01..99 / 001..999, disc number/total, own BPM analyzer ---------- */
+test('track and disc values: 2-digit track, 3-digit track, and disc number/total', () => {
+  assert.equal(Tw.formatTrack('1'), '01');
+  assert.equal(Tw.formatTrack('9'), '09');
+  assert.equal(Tw.formatTrack('10'), '10');
+  assert.equal(Tw.formatTrack('99'), '99');
+  assert.equal(Tw.formatTrack('3/12'), '03/12');
+  assert.equal(Tw.formatTrack('100'), '100');
+  assert.equal(Tw.formatTrack('7'), '07');
+  assert.equal(Tw.formatTrack('3/120'), '003/120');
+  assert.equal(Tw.formatTrack('so what'), '');
+  assert.equal(Tw.formatDisc('1'), '1/1');
+  assert.equal(Tw.formatDisc('2'), '2/2');
+  assert.equal(Tw.formatDisc('1/2'), '1/2');
+  assert.equal(Tw.formatDisc('2/2'), '2/2');
+  assert.equal(Tw.formatDisc('1 / 3'), '1/3');
+  assert.equal(Tw.formatDisc('4'), '4/4');
+  assert.equal(Tw.formatDisc('x'), '');
+  /* Masks keep the plain number, so the Music folder presets still give 01 - Title and Disc 2 only for disc 2 and up. */
+  const tags = { albumArtist: 'A', album: 'B', track: '03/12', disc: '2/2', title: 'G', year: '2020' };
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%', tags, '.flac'), 'A/(2020) - B/2-03 G.flac');
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%', tags, '.flac'), 'A/(2020) - B/Disc 2/03 - G.flac');
+  assert.equal(Tw.namesFromMask('%albumartist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%', Object.assign({}, tags, { disc: '1/1' }), '.flac'), 'A/(2020) - B/03 - G.flac');
+  assert.deepEqual(Tw.tagsFromMask('%track% - %disc% - %title%', '01 - 2 - Song.mp3'), { track: '01', disc: '2/2', title: 'Song' });
+});
+
+test('editTags writes track totals and disc totals in Vorbis comments and reads them back', () => {
+  const streaminfo = { type: 0, data: Buffer.alloc(34, 1) };
+  const old = flacFile([streaminfo, vorbisBlock('FileCraft', ['TITLE=Old'])], Buffer.from('AUDIO-FRAMES'));
+  const res = Tw.editTags(old, { title: 'T', track: '3/12', disc: '1/2' });
+  assert.equal(res.ok, true);
+  const out = Buffer.from(res.bytes);
+  const text = out.toString('utf8');
+  assert.ok(text.includes('TRACKNUMBER=03'));
+  assert.ok(text.includes('TRACKTOTAL=12'));
+  assert.ok(text.includes('DISCNUMBER=1'));
+  assert.ok(text.includes('DISCTOTAL=2'));
+  const tags = Albums.parseTags(out);
+  assert.equal(tags.track, '03/12');
+  assert.equal(tags.disc, '1/2');
+  /* The old totals are replaced, not kept beside the new ones. */
+  const res2 = Tw.editTags(out, { title: 'T', track: '4/9', disc: '2/2' });
+  const out2 = Buffer.from(res2.bytes);
+  assert.equal(out2.toString('utf8').includes('TRACKTOTAL=12'), false);
+  assert.equal(out2.toString('utf8').includes('DISCTOTAL=1'), false);
+  assert.equal(Albums.parseTags(out2).track, '04/9');
+  assert.equal(Albums.parseTags(out2).disc, '2/2');
 });

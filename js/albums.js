@@ -45,11 +45,33 @@
     const s = b.subarray ? b.subarray(start, end) : b.slice(start, end);
     try { return new TextDecoder('utf-8').decode(s); } catch (e) { return latin1(b, start, end); }
   }
+  function numTotalOf(v) {
+    const m = String(v == null ? '' : v).match(/(\d+)(?:\s*\/\s*(\d+))?/);
+    if (!m) return null;
+    const num = parseInt(m[1], 10), total = m[2] ? parseInt(m[2], 10) : 0;
+    if (!(num > 0)) return null;
+    return { num: num, total: total > 0 ? total : 0 };
+  }
+  /* Track: 01 to 99, or 001 to 999 when the number or the total has 3 digits; a total stays after a slash (03/12). */
+  function formatTrack(v) {
+    const p = numTotalOf(v);
+    if (!p) return '';
+    const width = p.num >= 100 || p.total >= 100 ? 3 : 2;
+    const out = String(p.num).padStart(width, '0');
+    return p.total ? out + '/' + String(p.total) : out;
+  }
+  /* Disc: always number/total, so single-disc albums show 1/1 and disc 1 of 2 shows 1/2. */
+  function formatDisc(v) {
+    const p = numTotalOf(v);
+    if (!p) return '';
+    return p.num + '/' + Math.max(p.num, p.total || p.num);
+  }
   function cleanTagValue(key, v) {
     const s = tidyTag(v);
     if (!s) return '';
     if (key === 'year') { const m = s.match(/(?:19|20)\d{2}/); return m ? m[0] : ''; }
-    if (key === 'track' || key === 'disc') { const m = s.match(/\d+/); return m ? String(Number(m[0])) : ''; }
+    if (key === 'track') return formatTrack(s);
+    if (key === 'disc') return formatDisc(s);
     if (key === 'bpm') { const m = s.match(/\d+(?:\.\d+)?/); return m ? m[0] : ''; }
     if (key === 'label' || key === 'copyright') {
       return s.replace(/^[\u2117\u00A9]\s*/g, '').replace(/^(?:19|20)\d{2}\s*/, '').replace(/\s*\.\s*$/, '').trim().slice(0, 120);
@@ -155,7 +177,9 @@
     else if (key === 'ALBUM') put('album', v);
     else if (key === 'DATE' || key === 'YEAR' || key === 'ORIGINALDATE') put('year', v);
     else if (key === 'TRACKNUMBER') put('track', v);
+    else if (key === 'TRACKTOTAL' || key === 'TOTALTRACKS') put('trackTotal', v);
     else if (key === 'DISCNUMBER') put('disc', v);
+    else if (key === 'DISCTOTAL' || key === 'TOTALDISCS') put('discTotal', v);
     else if (key === 'GENRE') put('genre', v);
     else if (key === 'LABEL' || key === 'ORGANIZATION' || key === 'PUBLISHER') put('label', v);
     else if (key === 'CATALOGNUMBER' || key === 'CATALOGID' || key === 'CATALOGNO') put('catno', v);
@@ -257,7 +281,11 @@
           if (dtyp === 'data' && dsize >= 16) {
             const dstart = q + 16, dend = Math.min(ce, q + dsize);
             if (key === 'track' || key === 'disc') {
-              if (dstart + 4 <= dend) put(key, String((b[dstart + 2] << 8) | b[dstart + 3]));
+              if (dstart + 4 <= dend) {
+                const pnum = (b[dstart + 2] << 8) | b[dstart + 3];
+                const ptot = dstart + 6 <= dend ? ((b[dstart + 4] << 8) | b[dstart + 5]) : 0;
+                put(key, String(pnum) + (ptot ? '/' + ptot : ''));
+              }
             } else if (key === 'bpm') {
               if (dstart + 2 <= dend) put(key, String((b[dstart] << 8) | b[dstart + 1]));
             } else put(key, utf8Decode(b, dstart, dend));
@@ -384,21 +412,31 @@
   }
   function parseTags(input) {
     const b = bytesOf(input);
-    const out = {};
+    const raw = {}, totals = {};
     const put = (k, v) => {
       const key = k === 'albumartist' || k === 'album_artist' ? 'albumArtist' : k;
-      if (FIELD_KEYS.indexOf(key) < 0 || out[key]) return;
-      const val = cleanTagValue(key, v);
-      if (val) out[key] = val;
+      if (key === 'trackTotal' || key === 'discTotal') { const m = String(v == null ? '' : v).match(/\d+/); if (m && !totals[key]) totals[key] = m[0]; return; }
+      if (FIELD_KEYS.indexOf(key) < 0 || raw[key] !== undefined) return;
+      raw[key] = v;
     };
-    if (!b.length) return out;
+    if (!b.length) return {};
     try { id3v2(b, put); } catch (e) { /* not an ID3v2 tag */ }
     try { flacTags(b, put); } catch (e) { /* not a FLAC tag */ }
     try { oggTags(b, put); } catch (e) { /* not an Ogg tag */ }
     try { mp4Tags(b, put); } catch (e) { /* not an MP4 tag */ }
     try { riffTags(b, put); } catch (e) { /* not a RIFF tag */ }
     try { asfTags(b, put); } catch (e) { /* not an ASF tag */ }
-    if (!out.title && !out.artist && !out.album) { try { id3v1(b, put); } catch (e) { /* no ID3v1 tag */ } }
+    if (raw.title === undefined && raw.artist === undefined && raw.album === undefined) { try { id3v1(b, put); } catch (e) { /* no ID3v1 tag */ } }
+    const out = {};
+    for (const key of FIELD_KEYS) {
+      if (raw[key] === undefined) continue;
+      let v = raw[key];
+      const hasSlash = /\d+\s*\/\s*\d+/.test(String(v));
+      if (key === 'track' && totals.trackTotal && !hasSlash) v = String(v) + '/' + totals.trackTotal;
+      if (key === 'disc' && totals.discTotal && !hasSlash) v = String(v) + '/' + totals.discTotal;
+      const val = cleanTagValue(key, v);
+      if (val) out[key] = val;
+    }
     return out;
   }
 
@@ -1531,7 +1569,7 @@
   }
 
   const api = {
-    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
+    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
     webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, parseAmazon,

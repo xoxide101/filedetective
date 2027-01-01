@@ -100,14 +100,14 @@ function flacBytes(fields) {
 
 test('read tags from ID3v2, FLAC and ID3v1', () => {
   const tags = Albums.parseTags(id3v23([['TIT2', 'Koi wa Kirai'], ['TPE1', 'Sangatsu no Phantasia'], ['TALB', '四角運命'], ['TDRC', '2020'], ['TRCK', '3/12']]));
-  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '3' });
+  assert.deepEqual(tags, { title: 'Koi wa Kirai', artist: 'Sangatsu no Phantasia', album: '四角運命', year: '2020', track: '03/12' });
   const f = Albums.parseTags(flacBytes(['TITLE=Koi wa Kirai', 'ARTIST=Sangatsu no Phantasia', 'ALBUM=Four-corner fate', 'DATE=2020-01-01', 'TRACKNUMBER=3', 'DISCNUMBER=1']));
   assert.equal(f.title, 'Koi wa Kirai');
   assert.equal(f.artist, 'Sangatsu no Phantasia');
   assert.equal(f.album, 'Four-corner fate');
   assert.equal(f.year, '2020');
-  assert.equal(f.track, '3');
-  assert.equal(f.disc, '1');
+  assert.equal(f.track, '03');
+  assert.equal(f.disc, '1/1');
   /* ID3v1 at the end of the file. */
   const v1 = Buffer.alloc(128);
   v1.write('TAG', 0, 'ascii');
@@ -976,4 +976,21 @@ test('Build 90: all sources searches MusicBrainz, iTunes and Discogs, keeps resu
     assert.ok(/MusicBrainz:.*busy/i.test(part.note));
     assert.ok(/Discogs:.*HTTP 500/.test(part.note));
   } finally { global.setTimeout = realST; }
+});
+
+test('parseTags: track and disc totals from ID3 TRCK/TPOS, Vorbis TRACKTOTAL/DISCTOTAL and MP4 trkn/disk', () => {
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '3/12'], ['TPOS', '2/3']])), { track: '03/12', disc: '2/3' });
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '7'], ['TPOS', '1']])), { track: '07', disc: '1/1' });
+  assert.deepEqual(Albums.parseTags(id3v23([['TRCK', '3/120']])), { track: '003/120' });
+  const fl = Albums.parseTags(flacBytes(['TRACKNUMBER=3', 'TRACKTOTAL=12', 'DISCNUMBER=1', 'DISCTOTAL=2']));
+  assert.equal(fl.track, '03/12');
+  assert.equal(fl.disc, '1/2');
+  const fl2 = Albums.parseTags(flacBytes(['TRACKNUMBER=3', 'TOTALTRACKS=9', 'DISCNUMBER=2', 'TOTALDISCS=2']));
+  assert.equal(fl2.track, '03/9');
+  assert.equal(fl2.disc, '2/2');
+  /* DISCNUMBER=1/2 in a Vorbis comment also reads as disc 1 of 2. */
+  assert.equal(Albums.parseTags(flacBytes(['DISCNUMBER=1/2'])).disc, '1/2');
+  assert.equal(Albums.formatTrack('100'), '100');
+  assert.equal(Albums.formatTrack('3/100'), '003/100');
+  assert.equal(Albums.formatDisc('1'), '1/1');
 });

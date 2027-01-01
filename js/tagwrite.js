@@ -46,9 +46,35 @@
     const s = str(v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     return s.length > 300 ? s.slice(0, 300).trim() : s;
   }
+  /* Number and total of a track or disc value: "3", "03", "3/12", "1 / 2". Returns null when there is no number. */
+  function splitNumTotal(v) {
+    const m = str(v).match(/(\d+)(?:\s*\/\s*(\d+))?/);
+    if (!m) return null;
+    const num = parseInt(m[1], 10);
+    const total = m[2] ? parseInt(m[2], 10) : 0;
+    if (!(num > 0)) return null;
+    return { num: num, total: total > 0 ? total : 0 };
+  }
+  /* Track: 01 to 99, or 001 to 999 when the number or the total has 3 digits. A total stays after a slash: 03/12. */
+  function formatTrack(v) {
+    const p = splitNumTotal(v);
+    if (!p) return '';
+    const width = p.num >= 100 || p.total >= 100 ? 3 : 2;
+    const out = String(p.num).padStart(width, '0');
+    return p.total ? out + '/' + String(p.total) : out;
+  }
+  /* Disc: always number/total, so single-disc albums show 1/1 and disc 1 of 2 shows 1/2. */
+  function formatDisc(v) {
+    const p = splitNumTotal(v);
+    if (!p) return '';
+    return p.num + '/' + Math.max(p.num, p.total || p.num);
+  }
+  function tagNum(v) { const p = splitNumTotal(v); return p ? String(p.num) : ''; }
   function cleanAll(tags) {
     const out = {};
     for (const k of ALL_FIELDS) { const v = clean(tags && tags[k]); if (v) out[k] = v; }
+    if (out.track) { const t = formatTrack(out.track); if (t) out.track = t; else delete out.track; }
+    if (out.disc) { const d = formatDisc(out.disc); if (d) out.disc = d; else delete out.disc; }
     return out;
   }
 
@@ -278,6 +304,34 @@
 
   /* ---------- FLAC (Vorbis comments) ---------- */
   const VORBIS = { title: 'TITLE', artist: 'ARTIST', albumArtist: 'ALBUMARTIST', album: 'ALBUM', track: 'TRACKNUMBER', disc: 'DISCNUMBER', year: 'DATE', genre: 'GENRE', label: 'LABEL', catno: 'CATALOGNUMBER', copyright: 'COPYRIGHT', comment: 'COMMENT', composer: 'COMPOSER', bpm: 'BPM', musicbrainzTrackId: 'MUSICBRAINZ_TRACKID', musicbrainzReleaseId: 'MUSICBRAINZ_ALBUMID', musicbrainzReleaseTrackId: 'MUSICBRAINZ_RELEASETRACKID', musicbrainzReleaseGroupId: 'MUSICBRAINZ_RELEASEGROUPID', musicbrainzArtistId: 'MUSICBRAINZ_ARTISTID', musicbrainzAlbumArtistId: 'MUSICBRAINZ_ALBUMARTISTID', titleSort: 'TITLESORT', artistSort: 'ARTISTSORT', albumArtistSort: 'ALBUMARTISTSORT', albumSort: 'ALBUMSORT' };
+  const VORBIS_TOTALS = ['TRACKTOTAL', 'TOTALTRACKS', 'DISCTOTAL', 'TOTALDISCS'];
+  function vorbisManaged() {
+    const m = {};
+    for (const k of Object.keys(VORBIS)) m[VORBIS[k].replace(/[_ ]/g, '')] = true;
+    for (const t of VORBIS_TOTALS) m[t] = true;
+    return m;
+  }
+  /* Vorbis comment lines for the managed tags: track as TRACKNUMBER (01..99 / 001..999) + TRACKTOTAL, disc as DISCNUMBER + DISCTOTAL. */
+  function vorbisLines(tags) {
+    const list = [];
+    for (const k of ALL_FIELDS) {
+      const v = clean(tags && tags[k]);
+      if (!v) continue;
+      if (k === 'track' && splitNumTotal(v)) {
+        const p0 = splitNumTotal(v);
+        list.push('TRACKNUMBER=' + formatTrack(v).split('/')[0]);
+        if (p0.total) list.push('TRACKTOTAL=' + p0.total);
+        continue;
+      }
+      if (k === 'disc' && splitNumTotal(v)) {
+        const d = formatDisc(v).split('/');
+        list.push('DISCNUMBER=' + d[0]); list.push('DISCTOTAL=' + d[1]);
+        continue;
+      }
+      list.push(VORBIS[k] + '=' + v);
+    }
+    return list;
+  }
   function flacBlocks(buf) {
     if (!(buf.length >= 8 && buf[0] === 0x66 && buf[1] === 0x4c && buf[2] === 0x61 && buf[3] === 0x43)) return null;
     let p = 4;
@@ -307,8 +361,7 @@
     const fl = flacBlocks(buf);
     if (!fl) return null;
     const blocks = fl.blocks;
-    const managed = {};
-    for (const k of Object.keys(VORBIS)) managed[VORBIS[k].replace(/[_ ]/g, '')] = true;
+    const managed = vorbisManaged();
     const old = blocks.find((b) => b.type === 4);
     let vendor = 'FileCraft', keep = [];
     if (old) {
@@ -332,11 +385,7 @@
         }
       }
     }
-    const list = keep.slice();
-    for (const k of ALL_FIELDS) {
-      const v = clean(tags && tags[k]);
-      if (v) list.push(VORBIS[k] + '=' + v);
-    }
+    const list = keep.concat(vorbisLines(tags));
     const vb = utf8(vendor);
     const parts = [le32(vb.length), vb, le32(list.length)];
     for (const s of list) { const b = utf8(s); parts.push(le32(b.length), b); }
@@ -724,8 +773,7 @@
     if (!h || h.unsupported) return null;
     const info = parseOggComment(h.packets[1], h.codec);
     if (!info) return null;
-    const managed = {};
-    for (const k of Object.keys(VORBIS)) managed[VORBIS[k].replace(/[_ ]/g, '')] = true;
+    const managed = vorbisManaged();
     const keep = [];
     for (const s of info.comments) {
       const eq = s.indexOf('=');
@@ -738,10 +786,7 @@
       if (tags !== null && managed[key]) continue;
       keep.push(s);
     }
-    const list = keep.slice();
-    if (tags !== null) {
-      for (const k of ALL_FIELDS) { const v = clean(tags && tags[k]); if (v) list.push(VORBIS[k] + '=' + v); }
-    }
+    const list = tags !== null ? keep.concat(vorbisLines(tags)) : keep.slice();
     if (cover && cover !== 'keep') list.push('METADATA_BLOCK_PICTURE=' + b64(buildPictureBlock(cover)));
     const pkt = buildOggComment(h.codec, info.vendor, list);
     const rest = h.codec === 'vorbis' ? [pkt, h.packets[2]] : [pkt];
@@ -1013,6 +1058,7 @@
   /* Write all managed tags into the file bytes. Empty or missing fields are removed. */
   function editTags(input, tags) {
     const buf = u8(input);
+    tags = cleanAll(tags);
     const fmt = formatOf(buf);
     if (fmt === 'id3') return { ok: true, format: 'MP3 (ID3v2)', bytes: writeId3(buf, tags) };
     if (fmt === 'flac') {
@@ -1198,6 +1244,7 @@
     if (low === 'format') return e0.toUpperCase();
     const f = tokenField(name);
     if (!f) return '';
+    if (f === 'track' || f === 'disc') return tagNum(t[f]);
     return clean(t[f]).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ');
   }
   function maskTokenExpand(s, t, e0) { return String(s).replace(/%([^%]+)%/g, (all, name) => maskTokenText(name, t, e0)); }
@@ -1263,7 +1310,7 @@
     if (!m) return '';
     m = m.replace(/\$num\s*\(\s*%([^%]+)%\s*(?:,\s*(\d+))?\s*\)/gi, (all, name, w) => {
       const f = tokenField(name);
-      const v = f ? clean(t[f]).replace(/\D+/g, '') : '';
+      const v = f ? (f === 'track' || f === 'disc' ? tagNum(t[f]) : clean(t[f]).replace(/\D+/g, '')) : '';
       if (!v) return '';
       const n = w ? parseInt(w, 10) : 0;
       return n > 0 ? v.padStart(n, '0') : v;
@@ -1309,7 +1356,9 @@
     const out = {};
     tokens.forEach((f, k) => {
       let v = clean(mm[k + 1]);
-      if (f === 'track' || f === 'disc' || f === 'bpm') { const d = v.match(/\d+/); v = d ? String(parseInt(d[0], 10)) : ''; }
+      if (f === 'track') v = formatTrack(v);
+      if (f === 'disc') v = formatDisc(v);
+      if (f === 'bpm') { const d = v.match(/\d+/); v = d ? String(parseInt(d[0], 10)) : ''; }
       if (f === 'year') { const y = v.match(/(?:19|20)\d{2}/); v = y ? y[0] : ''; }
       if (v && !out[f]) out[f] = v;
     });
@@ -1360,6 +1409,7 @@
   const api = {
     FIELDS, ALL_FIELDS, FIELD_LABELS,
     clean, cleanAll, formatOf, editTags,
+    splitNumTotal, formatTrack, formatDisc, tagNum,
     writeId3, writeFlac, writeMp4, writeOgg,
     writeId3Cover, writeFlacCover, writeMp4Cover, readCover, setCover, imageInfo,
     audioBytesForHash, moveFileInDir,

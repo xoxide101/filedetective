@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 93;
+  const BUILD = 94;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -3304,6 +3304,7 @@
       '<button class="btn sm" type="button" data-action="te-dups"' + (te.running ? ' disabled' : '') + ' title="Find audio files with the same audio data and move the copies into a Duplicates folder">Find duplicates…</button>' +
       '<button class="btn sm" type="button" data-action="te-release"' + (te.running ? ' disabled' : '') + ' title="Fill title, artist, album, track, year, label, record number, genre, MusicBrainz IDs and sort names for all rows from one MusicBrainz release">Fill from MusicBrainz…</button>' +
       '<button class="btn sm" type="button" data-action="te-scan"' + (te.running ? ' disabled' : '') + ' title="Fingerprint every audio file and fill the cells from the best AcoustID match">Scan folder with AcoustID…</button>' +
+      '<button class="btn sm" type="button" data-action="te-bpm-all"' + (te.running ? ' disabled' : '') + ' title="Measure the tempo (BPM) of every row that has no BPM, in the browser. It fills the BPM cells; nothing is saved until you select Save tags">Analyze BPM…</button>' +
       '<button class="btn sm" type="button" data-action="te-undo"' + (te.running || te.undo.busy || !te.undo.count ? ' disabled' : '') + ' title="Undo the last tag save or move in this browser (works after a reload)">Undo last (' + te.undo.count + ')</button>' +
       '<button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
     if (te.cover) out += tagCoverPanelHTML(te);
@@ -3340,7 +3341,7 @@
       Tw.FIELDS.forEach((f) => {
         out += '<td><input class="fc-te-cell' + (teIsDirty(it, f) ? ' fc-te-dirty' : '') + '" data-te-i="' + i + '" data-te-f="' + f + '" value="' + esc(teVal(it, f)) + '" autocomplete="off" spellcheck="false"' + (te.running ? ' disabled' : '') + ' aria-label="' + esc(Tw.FIELD_LABELS[f] + ' for ' + it.name) + '"></td>';
       });
-      out += '<td>' + (it.busy ? '<span class="fc-dim">Listening…</span>' : '<button class="btn sm" type="button" data-action="te-acoustid" data-index="' + i + '"' + (te.running ? ' disabled' : '') + ' title="Make a fingerprint of this file in the browser and look it up on AcoustID">AcoustID</button>') + '</td></tr>';
+      out += '<td>' + (it.busy ? '<span class="fc-dim">' + esc(it.busyText || 'Listening…') + '</span>' : '<button class="btn sm" type="button" data-action="te-acoustid" data-index="' + i + '"' + (te.running ? ' disabled' : '') + ' title="Make a fingerprint of this file in the browser and look it up on AcoustID">AcoustID</button> <button class="btn sm" type="button" data-action="te-bpm" data-index="' + i + '"' + (te.running ? ' disabled' : '') + ' title="Measure the tempo (BPM) of this file in the browser. It fills the BPM cell; nothing is saved until you select Save tags">BPM</button>') + '</td></tr>';
     });
     out += '</tbody></table></div>';
     const withRes = te.files.map((it, i) => ({ it: it, i: i })).filter((x) => x.it.res || x.it.error);
@@ -3933,6 +3934,71 @@
     if (c.releaseGroupId) it.edits.musicbrainzReleaseGroupId = c.releaseGroupId;
     if (c.artistId) it.edits.musicbrainzArtistId = c.artistId;
   }
+  /* ---------- BPM: measure the tempo in the browser from the decoded audio (js/bpm.js) and fill the BPM cell ---------- */
+  async function decodeAudioMono(file) {
+    if (!file || typeof file.arrayBuffer !== 'function') throw new Error('This file cannot be read in this browser.');
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('This browser cannot decode audio (no AudioContext).');
+    const ab = await file.arrayBuffer();
+    const actx = new AC();
+    let audio = null;
+    try {
+      audio = await new Promise((res, rej) => { let p; try { p = actx.decodeAudioData(ab.slice(0), res, rej); } catch (e) { rej(e); } if (p && typeof p.then === 'function') p.then(res, rej); });
+    } catch (e) { throw new Error('This browser cannot decode the audio in this file.'); }
+    finally { try { if (actx.close) actx.close(); } catch (e) { /* ignore */ } }
+    if (!audio || !audio.length) throw new Error('This browser cannot decode the audio in this file.');
+    const ch = audio.numberOfChannels || 1, len = audio.length, sr = audio.sampleRate;
+    const mono = new Float32Array(len);
+    for (let c = 0; c < ch; c++) { const d = audio.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] || 0; }
+    if (ch > 1) for (let i = 0; i < len; i++) mono[i] /= ch;
+    return { mono: mono, sampleRate: sr, duration: audio.duration || len / sr };
+  }
+  async function tagBpmOne(it) {
+    const Bpm = window.FileCraftBpm;
+    if (!Bpm) throw new Error('The BPM tool is not loaded. Reload the page and try again.');
+    const a = await decodeAudioMono(it.rec && it.rec.file);
+    const r = Bpm.analyze(a.mono, a.sampleRate);
+    if (!r.ok) throw new Error(r.error || 'FileCraft could not find a beat in this audio.');
+    it.edits.bpm = String(r.bpm);
+    return r;
+  }
+  async function runTagBpm(index) {
+    const te = state.tagEditor, it = te && te.files[index];
+    if (!te || !it || it.busy || te.running) return;
+    it.busy = true; it.busyText = 'Measuring BPM…';
+    syncTagEditorDialog();
+    let err = '';
+    try { await tagBpmOne(it); } catch (e) { err = (e && e.message) || String(e); }
+    it.busy = false; it.busyText = '';
+    if (state.tagEditor === te) {
+      te.message = err ? ('BPM for "' + it.name + '": ' + err) : ('BPM for "' + it.name + '": ' + teVal(it, 'bpm') + ' (not saved yet — select Save tags…).');
+      syncTagEditorDialog();
+    }
+  }
+  async function runTagBpmAll() {
+    const te = state.tagEditor;
+    if (!te || te.running) return;
+    const todo = te.files.filter((it) => !String(teVal(it, 'bpm') || '').trim());
+    if (!todo.length) { te.message = 'Every row already has a BPM value. Select BPM on a row to measure it again, or type a new value in the cell.'; syncTagEditorDialog(); return; }
+    te.running = true;
+    const failed = [];
+    let set = 0;
+    for (let k = 0; k < todo.length; k++) {
+      if (state.tagEditor !== te) break;
+      const it = todo[k];
+      it.busy = true; it.busyText = 'Measuring BPM…';
+      te.message = 'Measuring BPM (' + (k + 1) + ' of ' + todo.length + '): ' + it.name + '…';
+      syncTagEditorDialog();
+      try { await tagBpmOne(it); set++; } catch (e) { failed.push(it.name + ': ' + ((e && e.message) || String(e))); }
+      it.busy = false; it.busyText = '';
+    }
+    te.running = false;
+    if (state.tagEditor === te) {
+      te.message = 'Set BPM in ' + set + ' row' + (set === 1 ? '' : 's') + ' (not saved yet — select Save tags…).' + (failed.length ? ' ' + failed.length + ' could not be measured: ' + failed.join('; ') : '');
+      renderMain();
+      syncTagEditorDialog();
+    }
+  }
   function tagEditorUseAcoustid(index, candIndex) {
     const te = state.tagEditor, it = te && te.files[index];
     if (!te || !it || !it.res || !it.res.cands) return;
@@ -4116,10 +4182,16 @@
     runTagReleaseSearch();
   }
   function releaseFills(rel, t) {
-    const A = window.FileCraftAlbums;
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite;
+    const list = (rel && rel.tracks) || [];
+    const myDisc = Number(t.disc) || 1;
+    const maxDisc = list.reduce((m, x) => Math.max(m, Number(x.disc) || 1), 1);
+    const onDisc = list.filter((x) => (Number(x.disc) || 1) === myDisc && x.number).length;
+    const track = t.number ? Tw.formatTrack(String(t.number) + (onDisc > 1 ? '/' + onDisc : '')) : '';
+    const disc = Tw.formatDisc(myDisc + '/' + maxDisc);
     return {
       title: t.title, artist: t.artist, albumArtist: rel.artist, album: rel.title,
-      track: t.number ? String(t.number) : '', disc: String(t.disc || 1), year: rel.year, label: rel.label, catno: rel.catno, genre: rel.genres,
+      track: track, disc: disc, year: rel.year, label: rel.label, catno: rel.catno, genre: rel.genres,
       musicbrainzTrackId: t.trackId, musicbrainzReleaseId: rel.id, musicbrainzReleaseTrackId: t.releaseTrackId, musicbrainzReleaseGroupId: rel.releaseGroupId,
       musicbrainzArtistId: t.artistId, musicbrainzAlbumArtistId: rel.artistId,
       titleSort: A.sortName(t.title), artistSort: t.artistSort || A.sortName(t.artist), albumArtistSort: rel.artistSort || A.sortName(rel.artist), albumSort: A.sortName(rel.title),
@@ -7296,6 +7368,8 @@
     if (a === 'te-action-save') { tagEditorActionSave(); return; }
     if (a === 'te-acoustid-save') { tagEditorKeySave(); return; }
     if (a === 'te-acoustid') { runTagAcoustid(Number(btn.dataset.index)); return; }
+    if (a === 'te-bpm') { runTagBpm(Number(btn.dataset.index)); return; }
+    if (a === 'te-bpm-all') { runTagBpmAll(); return; }
     if (a === 'te-acoustid-use') { tagEditorUseAcoustid(Number(btn.dataset.index), Number(btn.dataset.cand)); return; }
     if (a === 'te-undo') { openTagUndoConfirm(); return; }
     if (a === 'te-cover') { tagCoverOpen(Number(btn.dataset.index)); return; }
@@ -7666,6 +7740,17 @@
         const row = state.albumRename.rows[Number(t.dataset.renameRow)];
         if (row) row.on = !!t.checked;
         albumRenameSyncPick();
+      }
+      else if (t && t.dataset && t.dataset.teF && state.tagEditor) {
+        const it = state.tagEditor.files[Number(t.dataset.teI)];
+        if (it) {
+          const f = t.dataset.teF, Tw = window.FileCraftTagWrite;
+          if (Tw && (f === 'track' || f === 'disc') && String(t.value || '').trim()) {
+            const nv = f === 'track' ? Tw.formatTrack(t.value) : Tw.formatDisc(t.value);
+            if (nv) { it.edits[f] = nv; t.value = nv; }
+          }
+          t.classList.toggle('fc-te-dirty', teIsDirty(it, f));
+        }
       }
       else if (t && t.id === 'fc-te-fn' && state.tagEditor) tagEditorTools(state.tagEditor).fn = t.value;
       else if (t && t.id === 'fc-te-field' && state.tagEditor) tagEditorTools(state.tagEditor).field = t.value;

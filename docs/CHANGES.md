@@ -35,7 +35,7 @@ This document lists every change FileCraft can make, as FROM → TO pairs. Read 
 | **D3.1** | Tag editor → **Rename or move files** (mask or template, same folder) | `<dir>/<old name>` | `<dir>/<new name from mask>` | From the changed tags of the file. Same-folder rename when the mask has no `/`. No overwrite. |
 | **D3.2** | Tag editor → **Rename or move files** (mask or template with folders, e.g. the Music templates) | `<dir>/<old name>` | `<dir>/<sub folder>/…/<new name>` | Missing folders are created. The file is moved with `move()` or copied then the old file is removed. An old folder that is now empty stays. Undo: last move only, moves the files back to the old paths. |
 | **D3 limit** | Tag editor | — | — | Shows and changes at most **300** audio files: the direct audio files of one folder, not subfolders. Open the folder you want to change. |
-| **D4** | Tag editor → **Save tags** → `Yes, write…` | `<dir>/<name>` with old tags | Same path, new bytes with changed tags and, if set, the new or removed cover. Old tags stay the same. | File formats: MP3 (ID3v2), FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF, WMA. A format that cannot hold the tags fails for that file with an error. Audio data stays the same. Undo: last save (30 steps), old tags and old cover only. |
+| **D4** | Tag editor → **Save tags** → `Yes, write…` | `<dir>/<name>` with old tags | Same path, new bytes with changed tags and, if set, the new or removed cover. Old tags stay the same. | File formats: MP3 (ID3v2), FLAC, M4A/MP4, Ogg Vorbis/Opus, WAV, AIFF, WMA. A format that cannot hold the tags fails for that file with an error. Track is written as **01 to 99**, or **001 to 999** when the number or the total has 3 digits; a total stays after a slash (`03/12`). Disc is always **number/total** (`1/1`, `1/2`, `2/2`). Vorbis files get TRACKNUMBER + TRACKTOTAL and DISCNUMBER + DISCTOTAL. Audio data stays the same. Undo: last save (30 steps), old tags and old cover only. |
 | **D5** | Tag editor → Find duplicates → **Move copies to Duplicates** | `<dir>/<name>` | `<dir>/Duplicates/<name>` | Only the copies you did not select as keeper. No overwrite: if `Duplicates/<name>` exists, that file fails. Undo: last move only. |
 | **D6** | Album names in a folder → **Cover…** (Cover Art Archive image, Amazon image link) → confirm | `<dir>/<name>` for each audio file in that folder, with old cover or no cover | Same path, new cover image bytes; tags stay the same | Writes into every audio file of the folder in the dialog list (no 300 cap; all audio files of the folder). A file type that cannot hold a cover fails for that file. The change is in the undo log as *Album cover*: Undo last in the tag editor of that folder puts the old cover back. |
 | **D7.1** | Tag editor → **Undo last** (last step is a tag save or cover write) | `<dir>/<name>` with the current tags | Same path with the old tags and old cover of that save | Writes complete file bytes. Changes made to these files after the save are lost (the confirm dialog says so). On error the failed item stays as it is and the step stays in the log. |
@@ -60,6 +60,7 @@ This document lists every change FileCraft can make, as FROM → TO pairs. Read 
 | **A5** | **Remove**, **Clear all**, tab close | Case files entry, Temp store entry | Entry removed from FileCraft | The file on disk stays. |
 | **A6** | Local server mode: **Remove library**, **Clear** | Copied files under the server data folder (`libraries/<slug>`), database rows in the server data folder | Removed | The server only writes its own data folder and SQLite databases. It never writes a folder that you add as a source path. Disk rename tools (*Clean names…* on disk, tag save, album rename) are browser-only. |
 | **A7** | Library tab (read-only sources, `js/library/*`) | Folder opened with `mode: 'read'` | No change on disk | Read-only. Data is stored in the browser only. |
+| **A8** | Tag editor → **BPM** on a row or **Analyze BPM…** | No BPM value (or an old value) in the BPM cell | BPM cell set to a whole number, for example `128` (not saved yet) | App only: FileCraft decodes the file in the browser (`AudioContext`) and measures the tempo with `js/bpm.js` (`FileCraftBpm.analyze`, 60–200 BPM, no network, no model file). The cell is written to the file only through **Save tags** (row D4). The whole file is decoded in memory, so run it one folder at a time. A file the browser cannot decode, a silent file and a file shorter than 3 seconds give an error, not a number. Uniform accents near 180–200 BPM can show half tempo (90–100). |
 
 ## 4. Browser storage changes (not your files)
 
@@ -82,6 +83,7 @@ Read this list first. Give each item a check mark on your own folder before you 
 | Undo log | **30** steps | `js/app.js` (`undoPush`) |
 | ZIP with new entry names | **200 MB** per entry, **512 MB** unpacked total | `js/zip.js` (`MAX_ENTRY`, `MAX_TOTAL`) |
 | Clean name length | **255** chars, **120** with *Short names* | `js/names.js` (`SAVE_MAX_LEN`, `MAX_LEN`) |
+| BPM analysis | Decodes the whole file in memory, first 120 s analyzed; 60–200 BPM | `js/bpm.js` (`analyze`) |
 | Database file snapshots | Full snapshot of that library on each save; during a clean run after every **4** items, at most one write each **1.5 s** | `js/catalog-browser.js` (`snapshot`, `writeDbFile`, `cleanLibraryNames`) |
 | Folder scan | Walks the whole folder tree into memory before it writes rows | `js/catalog-browser.js` (`walkHandle`, `scanInto`) |
 
@@ -107,5 +109,6 @@ Checks to do before a live run:
 | D6 | `runAlbumCoverWrite` (`setCover`, `createWritable`) | `js/app.js` (tags: `js/tagwrite.js`) |
 | D8.1–D8.5 | `writeDbFile`, `autoSaveFolderFiles`, `renameFolderFile`, `deleteFolderFile`, `clearData` | `js/catalog-browser.js` |
 | A1, A2 | `renameCaseEntry` | `js/app.js` |
+| A8 | `decodeAudioMono`, `tagBpmOne`, `runTagBpm`, `runTagBpmAll` (with `js/bpm.js` `analyze`) | `js/app.js`, `js/bpm.js` |
 
 Only these four files write to a folder handle: `js/app.js`, `js/catalog-browser.js`, `js/tagwrite.js`, `js/albums.js`. `test/changes.test.js` checks that no other JS file calls `createWritable` or `removeEntry`.

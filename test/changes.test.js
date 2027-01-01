@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'];
+    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -20,7 +20,7 @@ test('CHANGES.md has every FROM -> TO row and the key rules', () => {
 test('CHANGES.md lists every disk write function and file', () => {
   const fns = ['cleanLibraryNames', 'writeDbFile', 'autoSaveFolderFiles', 'renameFolderFile', 'deleteFolderFile', 'clearData',
     'renameEntriesInDir', 'renameOneEntry', 'moveFileInDir', 'editTags', 'setCover', 'runTagSave', 'runTagUndo',
-    'runAlbumCoverWrite', 'renameCaseEntry', 'undoPush', 'snapshot', 'walkHandle', 'scanInto'];
+    'runAlbumCoverWrite', 'renameCaseEntry', 'undoPush', 'snapshot', 'walkHandle', 'scanInto', 'decodeAudioMono', 'tagBpmOne', 'runTagBpm', 'runTagBpmAll'];
   for (const fn of fns) assert.ok(doc.includes('`' + fn + '`'), 'CHANGES.md names ' + fn);
   const files = ['js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js', 'js/albums.js', 'js/names.js', 'js/zip.js'];
   for (const f of files) assert.ok(doc.includes('`' + f + '`'), 'CHANGES.md names ' + f);
@@ -82,4 +82,11 @@ test('limits in CHANGES.md match the code', () => {
   assert.ok(doc.includes('.filedb.json'), 'doc db file name');
   /* tag formats */
   for (const fmt of ['MP3', 'FLAC', 'M4A/MP4', 'Ogg Vorbis/Opus', 'WAV', 'AIFF', 'WMA']) assert.ok(doc.includes(fmt), 'doc tag format ' + fmt);
+  /* Build 94: track 01..99 / 001..999, disc number/total, own BPM analyzer */
+  const bpm = read('js/bpm.js');
+  assert.ok(doc.includes('**01 to 99**') && doc.includes('**001 to 999**') && doc.includes('`1/1`, `1/2`, `2/2`'), 'doc track and disc format');
+  assert.ok(bpm.includes('MIN_BPM = 60, MAX_BPM = 200') && doc.includes('60–200 BPM'), 'doc BPM range');
+  assert.ok(bpm.includes('FPS = 200') && bpm.includes('HARMONICS'), 'BPM analyzer is the own js/bpm.js');
+  const idx = read('index.html');
+  assert.ok(idx.includes('./js/bpm.js?v='), 'index loads js/bpm.js');
 });
