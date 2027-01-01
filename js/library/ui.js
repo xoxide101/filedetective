@@ -26,6 +26,60 @@
   const btn = (label, fn, cls) => el('button', { type: 'button', class: 'btn sm' + (cls ? ' ' + cls : ''), text: label, onclick: fn });
   const say = (msg) => { statusEl.textContent = msg || ''; };
 
+  /* ---------- where an item is: one answer for both views ---------- */
+  const keyOf = (name, size) => name + '\u0001' + size;
+  let known = new Map(), held = new Map();
+
+  function index(all) {
+    const byId = new Map(sources.map((s) => [s.id, s]));
+    const shown = new Map(items.filter((i) => i.hash).map((i) => [i.hash, i]));
+    known = new Map();
+    held = new Map();
+    for (const x of all) {
+      const key = keyOf(x.name, x.size), source = byId.get(x.source);
+      known.set(key, (x.hash && shown.get(x.hash)) || x);
+      if (!held.has(key)) held.set(key, new Set());
+      if (source) held.get(key).add(source);
+    }
+    for (const i of items) {
+      const own = held.get(keyOf(i.name, i.size));
+      if (!i.hash || !own) continue;
+      for (const x of all) if (x.hash === i.hash) for (const s of held.get(keyOf(x.name, x.size))) own.add(s);
+    }
+    window.dispatchEvent(new CustomEvent('fc-lib-index'));
+  }
+
+  /* The same words the file list uses: in "database", or Temp. */
+  function storage(item) {
+    const from = Array.from(held.get(keyOf(item.name, item.size)) || []);
+    const named = from.filter((s) => s.type === 'filedb' && !s.temp).map((s) => s.name.replace(/^File library: /, ''));
+    if (named.length) return { cls: 'ok', text: 'in "' + named.join('", "') + '"' };
+    if (from.some((s) => s.type === 'filedb' || s.type === 'cases')) return { cls: 'temp', text: 'Temp' };
+    return { cls: 'temp', text: 'Not in File library' };
+  }
+  const places = (item) => Array.from(held.get(keyOf(item.name, item.size)) || [], (s) => s.name).join(', ');
+
+  /* The shelf a file in the file list is on. Case files are followed, so one not read yet gets its shelf by name. */
+  function placed(name, size, path) {
+    const item = known.get(keyOf(name, size));
+    const shelf = item ? item.shelf : !/\.(txt|md|html?|xhtml)$/i.test(name) && Core.shelfFor(name, path || name);
+    return shelf ? { shelf, label: shelfLabel(shelf), play: shelf === 'music' || shelf === 'video' } : null;
+  }
+
+  /* Open what the file list is showing: read or play it, or find it on its shelf. */
+  async function openItem(name, size, mode) {
+    await show();
+    await following;
+    const item = known.get(keyOf(name, size));
+    if (!item) return say(name + ' is not in the Library yet. Use Add to Library.');
+    if (mode === 'read') return primary(item);
+    view.shelf = item.shelf;
+    view.group = null;
+    view.query = item.title;
+    box.querySelector('input[type="search"]').value = item.title;
+    render();
+  }
+
   async function reload() {
     const [all, srcs] = await Promise.all([Store.all('items'), Store.all('sources')]);
     sources = srcs;
@@ -37,6 +91,7 @@
     /* Of identical files, show the one being read, then one added here, then one that stays readable after a reload. */
     const passing = new Set(srcs.filter((s) => s.type === 'files' || s.type === 'cases').map((s) => s.id));
     items = Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1));
+    index(all);
     render();
   }
 
@@ -251,13 +306,13 @@
   const asFile = async (item) => new File([await Sources.blobFor(item, true)], item.name, { lastModified: item.mtime || Date.now() });
 
   Core.registerAction({
-    id: 'inspect', label: 'Inspect or extract in FileCraft', order: 50,
+    id: 'inspect', label: 'Show in Files (inspect, convert, extract)', order: 50,
     test: () => true,
     run: async (item) => {
       const file = await asFile(item);
       window.FileCraftPlayer.stop();
       hide();
-      window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { file, name: file.name, lastModified: file.lastModified, fullPath: item.path } }));
+      window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { file, name: file.name, lastModified: file.lastModified, fullPath: item.path, fromLibrary: true } }));
     },
   });
 
@@ -303,9 +358,13 @@
   function itemMenu(item) {
     const state = progress[item.id];
     const facts = [item.author || item.artist, item.series || item.album, item.year, (item.formats || [item.ext]).join(', ').toUpperCase(), item.path,
+      places(item) ? 'Found in: ' + places(item) : '',
       item.copies ? 'Identical copies: ' + item.copies.join(', ') : '']
       .filter(Boolean).join(' · ');
-    const d = dialog(item.title, el('p', { class: 'lib-facts', text: facts }),
+    const where = storage(item);
+    const d = dialog(item.title,
+      el('p', { class: 'lib-tags' }, el('span', { class: 'lib-tag', text: shelfLabel(item.shelf) }), el('span', { class: 'fc-tsave ' + where.cls, text: where.text })),
+      el('p', { class: 'lib-facts', text: facts }),
       el('div', { class: 'lib-actions' }, ...Core.actionsFor(item).map((a) => btn(a.label, () => { d.close(); runAction(a, item); })),
         btn('Move to shelf…', () => { d.close(); moveDialog([item], item.title); }),
         state ? btn(state.done ? 'Mark as unread' : 'Mark as finished', async () => {
@@ -414,7 +473,12 @@
       type: 'button', class: 'lib-open',
       onclick: () => { if (isGroup) { view.group = entry.key; view.limit = PAGE; render(); } else primary(entry); },
     }, cover, el('b', { text: entry.title }), el('small', { text: sub }));
-    return el('div', { class: 'lib-card' + (isGroup ? ' is-group' : '') + (head.shelf === 'music' ? ' square' : '') }, open,
+    const where = !isGroup && storage(entry);
+    if (where) open.append(el('span', { class: 'fc-tsave ' + where.cls, text: where.text, title: 'Found in: ' + places(entry) }));
+    return el('div', {
+      class: 'lib-card' + (isGroup ? ' is-group' : '') + (head.shelf === 'music' ? ' square' : ''),
+      oncontextmenu: isGroup ? null : (e) => { e.preventDefault(); itemMenu(entry); },
+    }, open,
       isGroup ? null : el('button', { type: 'button', class: 'lib-more', title: 'More actions', 'aria-label': 'More actions for ' + entry.title, text: '⋯', onclick: () => itemMenu(entry) }));
   }
 
@@ -490,11 +554,11 @@
     body = el('main', { class: 'lib-body' });
     box = el('div', { class: 'lib', role: 'dialog', 'aria-label': 'Library', hidden: true },
       el('header', { class: 'lib-bar' },
-        btn('✕', hide), el('b', { text: 'Library' }), search, sort,
+        btn('‹ Files', hide), el('b', { text: 'Library' }), search, sort,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
-    box.firstChild.firstChild.setAttribute('aria-label', 'Close library');
+    box.firstChild.firstChild.setAttribute('aria-label', 'Close library, back to files');
     /* Keep drops and keys inside the Library away from the file inspector behind it. */
     let over = 0;
     const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
@@ -599,5 +663,7 @@
     return Core.SHELVES.filter((s) => names.some((n) => Core.canShelve(n, s.id)));
   }
 
-  window.FileCraftLibrary = { show, hide, assign, shelvesFor };
+  window.FileCraftLibrary = { show, hide, assign, shelvesFor, placed, openItem };
+  /* What is already on the shelves, so the file list can say so before the Library is opened. */
+  reload().catch(() => { /* no storage: badges fall back to the file name */ window.dispatchEvent(new CustomEvent('fc-lib-index')); });
 })();

@@ -8,6 +8,14 @@ Open it with the Library button, or add `#library` to the page address. Library 
 
 Files open as case files, and everything in the **File library**, appear in Library mode by themselves: each time it is opened it reads those lists again, so nothing has to be added twice. Removing something there removes it here. This is read-only and never asks for folder permission on its own; a folder that needs it is read when you open one of its files. Loose `.txt`, `.md` and HTML files are left out (add them by hand if wanted). The local server's catalog is included when the File library is set to server mode.
 
+### Where a thing is
+
+The two views say the same things about a file:
+
+- In the file list, a row shows its shelf beside the Temp / in "database" chip, and an open file has **Read** (or **Play**) and **Show on shelf**.
+- On a Library card, a chip says `in "database"`, `Temp` or `Not in File library`. The `⋯` menu (or right-click) adds where it was found, and **Show in Files** goes back to it without adding a second copy.
+- **‹ Files** at the top left closes the Library.
+
 ### Other ways
 
 | Source | How it behaves |
