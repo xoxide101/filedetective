@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 94;
+  const BUILD = 95;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -140,7 +140,7 @@
     lastConv: {},
     urls: [],
     busy: false,
-    treeQ: '', treeType: '', expanded: new Set(), treeBusy: false, treeToken: 0,
+    treeQ: '', treeType: '', treeKinds: new Set(), treeLangs: new Set(), expanded: new Set(), treeBusy: false, treeToken: 0,
     lib: null, dbAdding: null, dbs: [], homeDbBusy: false,
     sel: new Set(), selAnchor: '', flatKeys: [], ctx: null, pendingFocus: '', pendingSelFocus: '', archiving: false, enName: {},
     dialog: null, tempWarned: false,
@@ -1607,8 +1607,44 @@
     }
     return { chip: base.ext, kind: base.kind, family: base.family, rawExt: base.rawExt, mismatch: false, entry: entry || null };
   }
-  function treeFilterActive() { return !!(state.treeQ || state.treeType); }
-  function treeItemMatches(info, name, path) {
+  /* Boolean type and name-language flags (Build 95). FileCraftFlags holds the pure group and match
+     logic; these helpers read the file kind and the name language for one tree row. */
+  function treeItemLang(name) {
+    const N = window.FileCraftNames;
+    if (!N) return '';
+    if (typeof N.langFlag === 'function') return N.langFlag(name);
+    return typeof N.langOf === 'function' ? N.langOf(name) : '';
+  }
+  function langChipHTML(name) {
+    const code = treeItemLang(name);
+    if (!code) return '';
+    const F = window.FileCraftFlags, N = window.FileCraftNames;
+    const label = N && typeof N.langName === 'function' ? N.langName(code) : code;
+    const en = (F ? F.langBucket(code) : code) === 'en';
+    return ' <span class="fc-flag fc-lang' + (en ? ' is-en' : '') + '" title="Name language: ' + esc(label) + '">' + esc(String(code).toUpperCase()) + '</span>';
+  }
+  function fileFlags(info) {
+    const F = window.FileCraftFlags, out = {};
+    if (F) F.addKind(out, info && info.kind);
+    return out;
+  }
+  function flagChipsHTML(flags, where) {
+    const F = window.FileCraftFlags;
+    if (!F || !flags) return '';
+    return F.flagList(flags).map((x) => ' <span class="fc-flag" title="' + esc((where || 'Files') + ': ' + x.label + ' ' + x.count) + '">' + esc(x.label) + ' ' + x.count + '</span>').join('');
+  }
+  function nodeOwnFlags(node) {
+    const F = window.FileCraftFlags;
+    if (!F || !node || !node.loaded) return {};
+    const out = {};
+    for (const f of node.files || []) {
+      const opened = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === f);
+      F.addKind(out, treeFileInfo(f, opened).kind);
+    }
+    return out;
+  }
+  function treeFilterActive() { return !!(state.treeQ || state.treeType || state.treeKinds.size || state.treeLangs.size); }
+  function treeItemMatches(info, name, path, flags) {
     const type = state.treeType;
     if (type) {
       if (type === 'folder') { if (!info.isFolder) return false; }
@@ -1617,6 +1653,9 @@
         if (!(info.rawExt === 'pdf' || (info.entry && info.entry.verdict && info.entry.verdict.ext === 'pdf'))) return false;
       } else if ((info.kind || 'other') !== type) return false;
     }
+    const F = window.FileCraftFlags;
+    if (F && state.treeKinds.size && !F.matchesKind(flags || {}, Array.from(state.treeKinds))) return false;
+    if (F && state.treeLangs.size && !F.matchesLang(treeItemLang(name), Array.from(state.treeLangs))) return false;
     const q = state.treeQ.toLowerCase();
     if (q) return (String(name || '') + ' ' + String(path || '')).toLowerCase().indexOf(q) >= 0;
     return true;
@@ -1628,7 +1667,7 @@
     const on = entry.id === state.active && entry.type === 'folder' && (entry.openPath || '') === node.relPath;
     const d = Math.min(depth, 8);
     const saved = depth === 0 ? savedList(entry) : mapSavedList(entry.savedPaths && entry.savedPaths.get(node.relPath));
-    const meta = savedChipsInline(saved, depth === 0) + esc(folderMetaLine(node)) + ' · ' + esc(node.path);
+    const meta = savedChipsInline(saved, depth === 0) + esc(folderMetaLine(node)) + ' · ' + esc(node.path) + (node.loaded ? flagChipsHTML(nodeOwnFlags(node), 'Files in this folder') : '') + langChipHTML(node.name);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-item-folder fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + d + '">' +
       selBoxHTML(key, node.name, sel) +
@@ -1656,7 +1695,7 @@
     const sel = state.sel.has(key);
     const rel = (node.relPath ? node.relPath + '/' : '') + fileRec.name;
     const saved = mapSavedList(folderEntry.savedFiles && folderEntry.savedFiles.get(rel));
-    const meta = savedChipsInline(saved, false) + Hash.size(fileRec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
+    const meta = savedChipsInline(saved, false) + Hash.size(fileRec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(fileRec.name);
     state.flatKeys.push(key);
     out.push('<li class="fc-item fc-tree-row fc-tree-file' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:' + Math.min(depth, 8) + '">' +
       selBoxHTML(key, fileRec.name, sel) +
@@ -1674,7 +1713,7 @@
     const key = keyRoot(e.id);
     const sel = state.sel.has(key);
     const saved = savedList(e);
-    const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
+    const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (on ? ' on' : '') + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, e.name, sel) +
@@ -1690,7 +1729,7 @@
       const key = keyFolder(item.entry.id, item.node.relPath);
       const sel = state.sel.has(key);
       const saved = item.node.relPath === '' ? savedList(item.entry) : mapSavedList(item.entry.savedPaths && item.entry.savedPaths.get(item.node.relPath));
-      const meta = savedChipsInline(saved, item.node.relPath === '') + esc(folderMetaLine(item.node)) + ' · ' + esc(item.node.path);
+      const meta = savedChipsInline(saved, item.node.relPath === '') + esc(folderMetaLine(item.node)) + ' · ' + esc(item.node.path) + flagChipsHTML(item.flags, 'Files inside') + langChipHTML(item.node.name);
       state.flatKeys.push(key);
       return '<li class="fc-item fc-item-folder fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         selBoxHTML(key, item.node.name, sel) +
@@ -1706,7 +1745,7 @@
       const key = keyRoot(e.id);
       const sel = state.sel.has(key);
       const saved = savedList(e);
-      const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
+      const meta = savedChipsInline(saved, true) + Hash.size(e.size) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(e.name);
       state.flatKeys.push(key);
       return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
         selBoxHTML(key, e.name, sel) +
@@ -1722,7 +1761,7 @@
     const sel = state.sel.has(key);
     const rel = (item.node.relPath ? item.node.relPath + '/' : '') + rec.name;
     const saved = mapSavedList(item.folderEntry.savedFiles && item.folderEntry.savedFiles.get(rel));
-    const meta = savedChipsInline(saved, false) + Hash.size(rec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family);
+    const meta = savedChipsInline(saved, false) + Hash.size(rec.size || 0) + ' · ' + (info.mismatch ? '<span class="fc-mis">mislabeled</span> · ' : '') + esc(info.family) + langChipHTML(rec.name);
     state.flatKeys.push(key);
     return '<li class="fc-item fc-tree-row' + (sel ? ' sel' : '') + '" data-key="' + esc(key) + '" role="treeitem" aria-selected="' + (sel ? 'true' : 'false') + '" style="--d:0">' +
       selBoxHTML(key, rec.name, sel) +
@@ -1734,14 +1773,31 @@
       '</li>';
   }
   function collectTreeMatches(out) {
+    const F = window.FileCraftFlags;
+    const flagMemo = new Map();
+    /* All files inside one folder at any depth, merged into one flag count per kind group. */
+    const nodeFlags = (node) => {
+      if (!node || !node.loaded || !F) return {};
+      if (flagMemo.has(node)) return flagMemo.get(node);
+      const acc = {};
+      for (const f of node.files || []) {
+        const opened = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === f);
+        F.addKind(acc, treeFileInfo(f, opened).kind);
+      }
+      for (const d of node.dirs || []) F.mergeInto(acc, nodeFlags(d));
+      flagMemo.set(node, acc);
+      return acc;
+    };
     const addFile = (folderEntry, node, fileRec, index) => {
       const opened = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
       const info = treeFileInfo(fileRec, opened); info.isFolder = false;
-      if (treeItemMatches(info, fileRec.name, fileRec.path)) out.push({ kind: 'file', folderEntry, node, fileRec, index, info });
+      const flags = fileFlags(info);
+      if (treeItemMatches(info, fileRec.name, fileRec.path, flags)) out.push({ kind: 'file', folderEntry, node, fileRec, index, info, flags });
     };
     const addFolder = (entry, node) => {
       const info = { isFolder: true, kind: 'folder', family: 'Folder', chip: 'DIR', rawExt: '', entry: null };
-      if (treeItemMatches(info, node.name, node.path)) out.push({ kind: 'folder', entry, node, info });
+      const flags = nodeFlags(node);
+      if (treeItemMatches(info, node.name, node.path, flags)) out.push({ kind: 'folder', entry, node, info, flags });
       if (!node.loaded) return;
       for (const d of node.dirs) addFolder(entry, d);
       for (let i = 0; i < node.files.length; i++) addFile(entry, node, node.files[i], i);
@@ -1751,7 +1807,7 @@
       if (e.type === 'folder') addFolder(e, e.node);
       else {
         const info = treeFileInfo({ name: e.name, size: e.size, path: e.name }, e); info.isFolder = false;
-        if (treeItemMatches(info, e.name, e.name)) out.push({ kind: 'rootfile', entry: e, info });
+        if (treeItemMatches(info, e.name, e.name, fileFlags(info))) out.push({ kind: 'rootfile', entry: e, info });
       }
     }
   }
@@ -1776,6 +1832,29 @@
     state.treeType = ($('fc-tree-type') && $('fc-tree-type').value) || '';
     if (treeFilterActive()) loadAllTreeNodes();
     else { state.treeToken++; state.treeBusy = false; renderSidebar(); }
+  }
+  /* Tick boxes for the boolean kind and name-language flags of the Case files filter. */
+  function buildTreeFlagControls() {
+    const F = window.FileCraftFlags;
+    const kinds = $('fc-tree-kinds'), langs = $('fc-tree-langs');
+    if (!F || !kinds || !langs) return;
+    kinds.innerHTML = '<span class="fc-flaglab" title="A folder shows when every ticked kind is inside it at any depth. A file shows when its own kind is ticked.">Inside:</span>' +
+      F.GROUPS.map((g) => '<label class="fc-flagpick"><input type="checkbox" data-tree-kind="' + g.id + '"> ' + esc(g.label) + '</label>').join('');
+    langs.innerHTML = '<span class="fc-flaglab" title="A folder or file shows when its name language is one of the ticked ones. EN = English letters or words.">Name:</span>' +
+      F.LANGS.map((l) => '<label class="fc-flagpick"><input type="checkbox" data-tree-lang="' + l.id + '"> ' + esc(l.label) + '</label>').join('');
+    const onChange = (e) => {
+      const t = e.target;
+      if (!t || !t.dataset) return;
+      if (t.dataset.treeKind) {
+        if (t.checked) state.treeKinds.add(t.dataset.treeKind); else state.treeKinds.delete(t.dataset.treeKind);
+        treeFilterChanged();
+      } else if (t.dataset.treeLang) {
+        if (t.checked) state.treeLangs.add(t.dataset.treeLang); else state.treeLangs.delete(t.dataset.treeLang);
+        treeFilterChanged();
+      }
+    };
+    kinds.addEventListener('change', onChange);
+    langs.addEventListener('change', onChange);
   }
   function renderSidebar() {
     const list = $('fc-list');
@@ -7213,8 +7292,11 @@
     state.tab = 'overview';
     state.expanded = new Set();
     state.treeQ = ''; state.treeType = ''; state.treeBusy = false; state.treeToken++;
+    state.treeKinds.clear(); state.treeLangs.clear();
     if ($('fc-tree-q')) $('fc-tree-q').value = '';
     if ($('fc-tree-type')) $('fc-tree-type').value = '';
+    const flagBoxes = document.querySelectorAll('#fc-tree-kinds input, #fc-tree-langs input');
+    for (const c of flagBoxes) c.checked = false;
     const mainEl = document.querySelector('.fc-main');
     if (mainEl) mainEl.classList.remove('preview-on');
     state.docs.clear();
@@ -7779,6 +7861,7 @@
       }
     }
     if (treeSel) treeSel.addEventListener('change', treeFilterChanged);
+    buildTreeFlagControls();
     const treeQ = $('fc-tree-q');
     if (treeQ) {
       let treeTimer = 0;

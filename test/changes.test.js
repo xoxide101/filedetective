@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8'];
+    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -89,4 +89,17 @@ test('limits in CHANGES.md match the code', () => {
   assert.ok(bpm.includes('FPS = 200') && bpm.includes('HARMONICS'), 'BPM analyzer is the own js/bpm.js');
   const idx = read('index.html');
   assert.ok(idx.includes('./js/bpm.js?v='), 'index loads js/bpm.js');
+});
+
+test('CHANGES.md and code cover the boolean type and name-language flags (Build 95)', () => {
+  const flags = read('js/flags.js');
+  const app = read('js/app.js');
+  const names = read('js/names.js');
+  const idx = read('index.html');
+  assert.ok(doc.includes('| **A9** |') && doc.includes('**Inside**') && doc.includes('**Name**'), 'doc has the A9 flags row');
+  assert.ok(doc.includes('`js/flags.js`') && doc.includes('`langFlag`') && doc.includes('`collectTreeMatches`'), 'doc code map names the flag helpers');
+  assert.ok(flags.includes("id: 'music'") && flags.includes('matchesKind') && flags.includes('matchesLang'), 'flags.js has kind groups and boolean match');
+  assert.ok(names.includes('function langFlag') && names.includes("en: 'English'"), 'names.js has the name language flag');
+  assert.ok(app.includes('treeKinds') && app.includes('treeLangs') && app.includes('buildTreeFlagControls') && app.includes('fc-tree-kinds'), 'app.js wires the tick boxes');
+  assert.ok(idx.includes('./js/flags.js?v=') && idx.includes('id="fc-tree-kinds"') && idx.includes('id="fc-tree-langs"'), 'index has the flag script and rows');
 });
