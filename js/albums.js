@@ -411,6 +411,20 @@
       p += osz;
     }
   }
+  /* Read tags of a File or Blob (Build 97): the first 512 KB first. When that finds no tags and the file is
+     larger (M4A/MP4 with the tag block at the end), read the whole file, up to 256 MB. */
+  const TAG_PREFIX = 512 * 1024, TAG_FULL_MAX = 256 * 1024 * 1024;
+  async function readFileTags(file) {
+    if (!file || typeof file.slice !== 'function') return {};
+    const size = Number(file.size) || 0;
+    let tags = {};
+    try { tags = parseTags(await file.slice(0, Math.min(TAG_PREFIX, size || TAG_PREFIX)).arrayBuffer()); } catch (e) { tags = {}; }
+    if (Object.keys(tags).length) return tags;
+    if (size > TAG_PREFIX && size <= TAG_FULL_MAX) {
+      try { tags = parseTags(await file.slice(0, size).arrayBuffer()); } catch (e) { tags = {}; }
+    }
+    return tags;
+  }
   function parseTags(input) {
     const b = bytesOf(input);
     const raw = {}, totals = {};
@@ -1570,7 +1584,7 @@
   }
 
   const api = {
-    AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
+    AUDIO_EXT, parseTags, readFileTags, TAG_PREFIX, TAG_FULL_MAX, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad, formatTrack, formatDisc,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
     webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, parseAmazon,

@@ -72,6 +72,29 @@ test('editTags writes ID3v2.3 frames into an MP3 and keeps other frames and the 
   assert.equal(out.includes(Buffer.from('Old Title', 'utf8')), false);
 });
 
+test('ID3v2.3 saves year in TYER and ID3v2.4 saves year in TDRC (Build 97)', () => {
+  const audio = Buffer.from([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
+  const r3 = Tw.editTags(audio, { title: 'T', year: '2024' });
+  const b3 = Buffer.from(r3.bytes);
+  assert.equal(b3[3], 3, 'new tag is ID3v2.3');
+  assert.ok(b3.includes(Buffer.from('TYER', 'ascii')), 'ID3v2.3 year frame is TYER');
+  assert.equal(b3.includes(Buffer.from('TDRC', 'ascii')), false, 'ID3v2.3 has no TDRC frame');
+  assert.equal(Albums.parseTags(b3).year, '2024');
+  const oldV4 = Buffer.concat([
+    id3v2Tag(4, [['TIT2', Buffer.concat([Buffer.from([3]), Buffer.from('Old')])], ['TYER', Buffer.from([0].concat(Array.from(Buffer.from('1999'))))]]),
+    audio,
+  ]);
+  const r4 = Tw.editTags(oldV4, { title: 'T', year: '2024' });
+  const b4 = Buffer.from(r4.bytes);
+  assert.equal(b4[3], 4, 'ID3v2.4 stays ID3v2.4');
+  assert.ok(b4.includes(Buffer.from('TDRC', 'ascii')), 'ID3v2.4 year frame is TDRC');
+  assert.equal(b4.includes(Buffer.from('TYER', 'ascii')), false, 'old TYER is removed in ID3v2.4');
+  assert.equal(Albums.parseTags(b4).year, '2024');
+  /* A full date keeps only the 4-digit year in the ID3v2.3 TYER frame. */
+  const d = Buffer.from(Tw.editTags(audio, { title: 'T', year: '2021-05-03' }).bytes);
+  assert.equal(Albums.parseTags(d).year, '2021');
+});
+
 test('editTags removes a field when its value is empty and writes a new tag to a bare MP3', () => {
   const bare = Buffer.from([0xff, 0xfb, 0x90, 0x00, 9, 8, 7, 6]);
   const res = Tw.editTags(bare, { title: 'T', artist: 'A' });

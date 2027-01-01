@@ -20,6 +20,7 @@ const FILES = {
   'real.ogg': { title: 'Real Ogg', artist: 'Test Artist', album: 'Real Album', year: '2020', track: '01/2' },
   'real.m4a': { title: 'Real M4A', artist: 'Test Artist', album: 'Real Album', year: '2020', track: '01/2' },
   'real.wav': { title: 'Real WAV', artist: 'Test Artist', album: 'Real Album', year: '2020', track: '01/2' },
+  'real.opus': { title: 'Real Opus', artist: 'Test Artist', album: 'Real Album', year: '2020', track: '01/2' },
 };
 /* Track 7 of 12 is stored as 07/12 (Build 94 track format). */
 const NEW = { title: 'New Title', artist: 'New Artist', album: 'New Album', albumArtist: 'New AA', track: '07/12', disc: '2/3', year: '2024', genre: 'Rock', bpm: '128', comment: 'note' };
@@ -41,6 +42,13 @@ test('real encoder files: editTags round trip keeps the audio and changes every 
     const got = A.parseTags(res.bytes);
     for (const k of Object.keys(NEW)) assert.equal(got[k], NEW[k], f + ' new ' + k);
     assert.ok(res.bytes.length > 0, f + ' has bytes');
+    if (f === 'real-id3.mp3') {
+      /* Build 97: ID3v2.3 carries the year in TYER, not in the ID3v2.4 frame TDRC. */
+      const b = Buffer.from(res.bytes);
+      assert.ok(b.includes(Buffer.from('TYER', 'ascii')), 'MP3 ID3v2.3 year frame is TYER');
+      assert.equal(b.includes(Buffer.from('TDRC', 'ascii')), false, 'MP3 ID3v2.3 has no TDRC frame');
+    }
+    if (f === 'real.ogg' || f === 'real.opus') assert.equal(res.format, 'Ogg (Vorbis comments)', f + ' uses Ogg comment writing');
   }
 });
 
@@ -113,4 +121,23 @@ test('ffprobe (a separate reader) accepts the edited real files', (t) => {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('readFileTags reads a real M4A with the tag block after 512 KB (moov at end)', async () => {
+  const b = bytes('real-tail.m4a');
+  assert.ok(b.length > 512 * 1024, 'fixture is larger than 512 KB');
+  const fileLike = (str) => ({ size: str.length, slice: (a, c) => ({ arrayBuffer: async () => str.slice(a, c) }) });
+  assert.deepEqual(A.parseTags(b.subarray(0, 512 * 1024)), {}, 'the first 512 KB holds no tags');
+  const got = await A.readFileTags(fileLike(b));
+  assert.equal(got.title, 'Real M4A Tail');
+  assert.equal(got.artist, 'Test Artist');
+  assert.equal(got.album, 'Real Album');
+  assert.equal(got.year, '2020');
+  assert.equal(got.track, '01/2');
+  assert.equal(A.TAG_PREFIX, 512 * 1024);
+  assert.equal(A.TAG_FULL_MAX, 256 * 1024 * 1024);
+  assert.equal((await A.readFileTags(fileLike(bytes('real.flac')))).title, 'Real FLAC');
+  const edited = A.parseTags(Tw.editTags(b, { title: 'New Title', track: '7/12' }).bytes);
+  assert.equal(edited.title, 'New Title');
+  assert.equal(edited.track, '07/12');
 });

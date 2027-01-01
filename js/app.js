@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 96;
+  const BUILD = 97;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1508,17 +1508,25 @@
       dbAddCaseBtnHTML(entry, node) + '</div>';
   }
   /* Tags of the audio files in a folder, shown as a table with columns (read once per folder). */
-  const FOLDER_TAG_COLS = [['title', 'Title'], ['artist', 'Artist'], ['albumArtist', 'Album artist'], ['album', 'Album'], ['track', 'Track'], ['disc', 'Disc'], ['year', 'Year'], ['genre', 'Genre'], ['comment', 'Comment'], ['composer', 'Composer'], ['bpm', 'BPM']];
+  /* Column order for the Audio tags table (Build 97 shows all tag fields). Labels come from FileCraftTagWrite,
+     so the table and the tag editor use one field list. */
+  const FOLDER_TAG_ORDER = ['title', 'artist', 'albumArtist', 'album', 'track', 'disc', 'year', 'genre', 'label', 'catno', 'comment', 'composer', 'bpm', 'copyright', 'titleSort', 'artistSort', 'albumArtistSort', 'albumSort', 'musicbrainzTrackId', 'musicbrainzReleaseId', 'musicbrainzReleaseTrackId', 'musicbrainzReleaseGroupId', 'musicbrainzArtistId', 'musicbrainzAlbumArtistId'];
+  function folderTagCols() {
+    const Tw = window.FileCraftTagWrite;
+    if (!Tw || !Array.isArray(Tw.FIELDS)) return FOLDER_TAG_ORDER.map((k) => [k, k]);
+    return FOLDER_TAG_ORDER.filter((k) => Tw.FIELDS.indexOf(k) >= 0).map((k) => [k, (Tw.FIELD_LABELS && Tw.FIELD_LABELS[k]) || k]);
+  }
   function folderTagsHTML(folderEntry, node) {
-    const list = (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name));
-    if (!list.length) return '';
-    let out = '<div class="fc-tagwrap"><div class="fc-taghead"><b>Audio tags</b> <span class="fc-dim">' + list.length + ' audio file' + (list.length === 1 ? '' : 's') + ' in this folder. Tags are read from the files; nothing is changed.</span></div>';
+    const all = (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name));
+    if (!all.length) return '';
+    const list = all.slice(0, 300), cols = folderTagCols();
+    let out = '<div class="fc-tagwrap"><div class="fc-taghead"><b>Audio tags</b> <span class="fc-dim">' + all.length + ' audio file' + (all.length === 1 ? '' : 's') + ' in this folder' + (all.length > 300 ? ' (showing the first 300)' : '') + '. Tags are read from the files; nothing is changed.</span></div>';
     if (node._tagsBusy) return out + '<div class="fc-fold-note">Reading audio tags…</div></div>';
-    out += '<div class="fc-tagscroll"><table class="fc-tagtable"><thead><tr><th>File</th>' + FOLDER_TAG_COLS.map((c) => '<th>' + c[1] + '</th>').join('') + '<th>Size</th><th>Modified</th></tr></thead><tbody>';
+    out += '<div class="fc-tagscroll"><table class="fc-tagtable"><thead><tr><th>File</th>' + cols.map((c) => '<th>' + c[1] + '</th>').join('') + '<th>Size</th><th>Modified</th></tr></thead><tbody>';
     list.forEach((f) => {
       const t = f.tags || {};
       out += '<tr><td class="fc-tagfile"><button type="button" data-action="folder-file" data-id="' + folderEntry.id + '" data-path="' + esc(node.relPath || '') + '" data-index="' + node.files.indexOf(f) + '" title="Inspect this file">' + esc(f.name) + '</button></td>' +
-        FOLDER_TAG_COLS.map((c) => '<td>' + (t[c[0]] ? esc(t[c[0]]) : '<span class="fc-dim">—</span>') + '</td>').join('') +
+        cols.map((c) => '<td>' + (t[c[0]] ? esc(t[c[0]]) : '<span class="fc-dim">—</span>') + '</td>').join('') +
         '<td>' + esc(Hash.size(f.size || 0)) + '</td><td>' + (f.mtime ? esc(fmtDate(f.mtime)) : '') + '</td></tr>';
     });
     out += '</tbody></table></div></div>';
@@ -1534,7 +1542,7 @@
     (async () => {
       for (const f of list) {
         if (f.tags !== undefined) continue;
-        try { const buf = await f.file.slice(0, 512 * 1024).arrayBuffer(); f.tags = A.parseTags(buf); }
+        try { f.tags = typeof A.readFileTags === 'function' ? await A.readFileTags(f.file) : A.parseTags(await f.file.slice(0, 512 * 1024).arrayBuffer()); }
         catch (e) { f.tags = {}; }
       }
       node._tagsBusy = false;
@@ -2670,8 +2678,7 @@
       if (it.tags !== undefined) { it.filling = false; continue; }
       if (!it.file || typeof it.file.slice !== 'function') { it.tags = {}; it.filling = false; continue; }
       try {
-        const buf = await it.file.slice(0, 1024 * 1024).arrayBuffer();
-        it.tags = A.parseTags(buf);
+        it.tags = typeof A.readFileTags === 'function' ? await A.readFileTags(it.file) : A.parseTags(await it.file.slice(0, 1024 * 1024).arrayBuffer());
       } catch (e) { it.tags = {}; }
       it.guess = A.fileGuessWithContext(A.guessHints({ name: it.name, folder: node.name, tags: it.tags || {} }), it.context || {});
       it.en = albumEnMerge(it.en, it.name, it.guess);
@@ -2691,6 +2698,19 @@
     renderSidebar();
   }
 
+  /* Tags read from the audio file shown in one Album names row (Build 97). */
+  function albumRowTagsHTML(it) {
+    if (!it || it.kind !== 'file') return '';
+    const t = it.tags;
+    if (t === undefined) return '<div class="fc-album-tags"><span class="fc-dim">Tags: reading the file…</span></div>';
+    const Tw = window.FileCraftTagWrite;
+    const lab = (Tw && Tw.FIELD_LABELS) || {};
+    const keys = ['album', 'albumArtist', 'artist', 'year', 'genre', 'track', 'disc', 'label', 'bpm'];
+    const bits = [];
+    for (const k of keys) { const v = t && t[k]; if (v) bits.push('<span class="fc-dim">' + esc(lab[k] || k) + ':</span> ' + esc(v)); }
+    if (!bits.length) return '<div class="fc-album-tags"><span class="fc-pill">Tags</span> <span class="fc-dim">no tags in this file</span></div>';
+    return '<div class="fc-album-tags"><span class="fc-pill">Tags</span> ' + bits.join(' · ') + '</div>';
+  }
   /* Album names dialog for a Case files folder: guesses each subfolder and audio file and looks them up. */
   function albumFolderHTML() {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
@@ -2723,6 +2743,7 @@
       if (isFolder) out += '<div class="fc-album-rowlevel"><label>Inside <select data-album-level="' + i + '" title="' + esc(lvInfo.hint) + '">' + albumLevelOptionsHTML(A, it.stored || 'auto', it.guessed || 'auto') + '</select></label> <span class="fc-dim">— <b>' + esc(lvInfo.label) + '</b>: ' + esc(lvInfo.under) + '</span></div>';
       out += '<div class="fc-album-item-guess">' + (albumName ? nameLab + ': <strong>' + esc(albumName) + '</strong>' + copyBtn(albumName) : '<span class="fc-dim">Not enough name text to guess an album.</span>') + (g.altArtist ? ' <span class="fc-dim">(also written ' + esc(g.altArtist) + ')</span>' : '') +
         (trackName ? '<br>Track name: <strong>' + esc(trackName) + '</strong>' + copyBtn(trackName) : '') + '</div>';
+      out += albumRowTagsHTML(it);
       const enText = albumEnglishText(en);
       const canEn = albumTranslatable(g);
       if (enText) out += '<div class="fc-album-en"><span class="fc-dim">English meaning:</span> ' + esc(enText) + ' <span class="fc-dim">— added in brackets to the name</span></div>';
@@ -3363,7 +3384,7 @@
     for (const rec of list.slice(0, 300)) {
       let tags = rec.tags;
       if (tags === undefined) {
-        try { const buf = await rec.file.slice(0, 512 * 1024).arrayBuffer(); tags = A.parseTags(buf); }
+        try { tags = typeof A.readFileTags === 'function' ? await A.readFileTags(rec.file) : A.parseTags(await rec.file.slice(0, 512 * 1024).arrayBuffer()); }
         catch (e) { tags = {}; }
         rec.tags = tags;
       }
@@ -3687,8 +3708,11 @@
     const t = tagEditorTools(te);
     const f = TE_ALBUM_FIELDS.indexOf(t.allField) >= 0 ? t.allField : 'album';
     let val = Tw.clean(t.allVal);
-    if (val && f === 'disc') val = Tw.formatDisc(val) || val;
-    if (val && f === 'track') val = Tw.formatTrack(val) || val;
+    if (val && f === 'disc') {
+      const d = Tw.formatDisc(val);
+      if (!d) { te.message = 'Disc must be a number like 2 or 2/3 (number/total). The cells are not changed.'; syncTagEditorDialog(); return; }
+      val = d;
+    }
     let n = 0;
     te.files.forEach((it) => {
       it.edits[f] = val;
@@ -4007,10 +4031,12 @@
   }
   let chromaprintLoad = null;
   function loadChromaprint() {
-    /* Chromaprint (AcoustID fingerprint) compiled to WebAssembly: @unimusic/chromaprint 0.1.4 (MIT) from the jsDelivr CDN. It loads only on first use. */
+    /* Chromaprint (AcoustID fingerprint) compiled to WebAssembly: @unimusic/chromaprint 0.1.4 (MIT),
+       vendored in js/vendor/chromaprint/ (index.js, chromaprint.js, chromaprint.wasm). No CDN. It loads only on first use. */
     if (chromaprintLoad) return chromaprintLoad;
     chromaprintLoad = (async () => {
-      const mod = await import('https://cdn.jsdelivr.net/npm/@unimusic/chromaprint@0.1.4/dist/index.js');
+      const url = new URL('./js/vendor/chromaprint/index.js', document.baseURI).href;
+      const mod = await import(url);
       if (typeof mod.processAudioFile !== 'function') throw new Error('The Chromaprint module did not load.');
       return mod.processAudioFile;
     })().catch((e) => { chromaprintLoad = null; throw e; });

@@ -155,6 +155,12 @@
       if (!id) continue;
       const v = clean(tags && tags[k]);
       if (!v) continue;
+      if (k === 'year' && ver !== 4) {
+        /* ID3v2.3 has TYER (4 digits), not TDRC. TDRC is an ID3v2.4 frame. Keep the 4-digit year. */
+        const y = v.match(/\d{4}/);
+        parts.push(id3TextFrame('TYER', y ? y[0] : v.slice(0, 4), ver));
+        continue;
+      }
       parts.push(id === 'COMM' ? id3CommFrame(v, ver) : id3TextFrame(id, v, ver));
     }
     for (const k of Object.keys(ID3_SORT)) { const v = clean(tags && tags[k]); if (v) parts.push(id3TextFrame(ID3_SORT[k], v, ver)); }

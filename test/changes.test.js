@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12'];
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -118,4 +118,19 @@ test('CHANGES.md and code cover folder views, album edit actions, real-file test
   assert.ok(albums.includes('put(k, v, true)') && albums.includes('The ID3 chunk wins over an old LIST INFO chunk'), 'albums.js lets the ID3 chunk win over LIST INFO');
   assert.ok(idx.includes('id="fc-tree-views"') && idx.includes('./js/flags.js?v='), 'index has the folder views row');
   assert.ok(fs.existsSync(path.join(ROOT, 'test', 'real-files.test.js')) && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-id3.mp3')), 'real-file test and fixtures exist');
+});
+
+test('CHANGES.md and code cover ID3v2.3 year, local Chromaprint, Opus, audio columns and Album names tags (Build 97)', () => {
+  const tw = read('js/tagwrite.js'), app = read('js/app.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **D9** |') && doc.includes('`TYER`') && doc.includes('`TDRC`'), 'doc has the D9 TYER row');
+  assert.ok(tw.includes("id3TextFrame('TYER'") && tw.includes("year: 'TDRC'"), 'tagwrite writes TYER in v2.3 and TDRC in v2.4');
+  assert.ok(doc.includes('| **A13** |') && doc.includes('js/vendor/chromaprint/'), 'doc has the A13 Chromaprint row');
+  assert.ok(app.includes('./js/vendor/chromaprint/index.js') && !app.includes('cdn.jsdelivr.net/npm/@unimusic'), 'Chromaprint loads from local vendor files');
+  for (const f of ['index.js', 'chromaprint.js', 'chromaprint.wasm', 'LICENSE.md']) assert.ok(fs.existsSync(path.join(ROOT, 'js', 'vendor', 'chromaprint', f)), 'vendored ' + f);
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real.opus')), 'real Opus fixture exists');
+  assert.ok(doc.includes('| **A14** |') && app.includes('musicbrainzAlbumArtistId') && app.includes('folderTagCols'), 'doc A14 and the audio columns');
+  assert.ok(doc.includes('| **A15** |') && app.includes('albumRowTagsHTML') && app.includes('fc-album-tags'), 'doc A15 and tags in Album names rows');
+  assert.ok(doc.includes('| **A16** |') && read('js/albums.js').includes('function readFileTags') && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-tail.m4a')), 'doc A16 and the full-file tag read fallback');
+  assert.ok(doc.includes('| D9 |') && doc.includes('| A13 |') && doc.includes('| A14 |') && doc.includes('| A15 |') && doc.includes('| A16 |'), 'doc code map rows');
+  assert.ok(idx.includes('./js/app.js?v=97'), 'index loads build 97 assets');
 });
