@@ -1,0 +1,40 @@
+/* Organize music overlay */
+.fc-org { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 14px/1.45 var(--sans); }
+.fc-org[hidden] { display: none; }
+.fc-org-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+.fc-org-head h2 { margin: 0; font: 700 18px/1.2 var(--serif); }
+.fc-org-msg { margin: 0; padding: 6px 16px; min-height: 20px; color: var(--ok); overflow-wrap: anywhere; border-bottom: 1px solid var(--line-2); }
+.fc-org-body { flex: 1; overflow: auto; padding: 12px 16px 40px; }
+.fc-org-body > * { max-width: 900px; margin: 0 auto 12px; }
+.fc-org section, .fc-org-formats { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.fc-org h3 { margin: 0 0 8px; font-size: 14px; }
+.fc-org summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.fc-org-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px auto; }
+.fc-org input:not([type]), .fc-org select { font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); min-width: 0; max-width: 100%; }
+.fc-org-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 6px 0; }
+.fc-org-grid label, .fc-org-wide { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--dim); margin: 6px 0; }
+.fc-org-wide input, .fc-org-wide select { width: 100%; box-sizing: border-box; }
+.fc-org-wide input { font-family: var(--mono); font-size: 13px; }
+.fc-org-check { display: flex; align-items: baseline; gap: 6px; margin: 4px 0; }
+.fc-org-ex { margin: 4px 0; font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.fc-org-help { margin: 4px 0; font-size: 12.5px; color: var(--dim); }
+.fc-org-roles label, .fc-org-rel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line-2); }
+.fc-org-roles label span, .fc-org-rel label span { min-width: 0; overflow-wrap: anywhere; }
+.fc-org-roles label.sub { padding-left: 20px; }
+.fc-org-roles select, .fc-org-rel select { flex: 0 0 auto; max-width: 48%; }
+.fc-org-rel small, .fc-org-list small { color: var(--dim); }
+.fc-org-roles, .fc-org-rel { max-height: 300px; overflow: auto; }
+.fc-org-list { list-style: none; margin: 8px 0; padding: 0; max-height: 45vh; overflow: auto; border: 1px solid var(--line-2); border-radius: 8px; }
+.fc-org-list li { display: flex; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line-2); }
+.fc-org-list li > b { flex: 0 0 48px; font-size: 11.5px; text-transform: uppercase; color: var(--amber-2); }
+.fc-org-list li.ok > b, .fc-org-list li.skip > b { color: var(--dim); }
+.fc-org-list li.conflict { background: var(--bad-bg); }
+.fc-org-list li.conflict > b { color: var(--bad); }
+.fc-org-list li.unsure { background: var(--warn-bg); }
+.fc-org-list div { display: flex; flex-direction: column; min-width: 0; font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+.fc-org-list .to { color: var(--ok); }
+@media (max-width: 560px) {
+  .fc-org-body { padding: 8px 8px 40px; }
+  .fc-org-roles label, .fc-org-rel label { flex-wrap: wrap; }
+  .fc-org-roles select, .fc-org-rel select { max-width: 100%; }
+}

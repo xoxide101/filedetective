@@ -114,6 +114,9 @@ html.lib-open-page { overflow: hidden; }
 .lib-spine:hover, .lib-spine:focus-visible { transform: translateY(-6px); outline: 2px solid var(--amber); }
 .lib-case { width: min(520px, calc(100vw - 24px)); }
 .lib-case .lib-tabs { padding: 4px 0; }
+.lib-sources ul { margin: 6px 0; padding-left: 18px; }
+.lib-sources li { margin: 4px 0; }
+.lib-sources summary { cursor: pointer; }
 .lib-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 300px; perspective: 900px; overflow: hidden; }
 .lib-face { flex: none; background: center / 100% 100% no-repeat; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
 .lib-wrap { display: flex; }
@@ -123,6 +126,24 @@ html.lib-open-page { overflow: hidden; }
 .lib-thumb { display: flex; flex-direction: column; gap: 4px; width: 104px; height: auto; white-space: normal; }
 .lib-thumb img { width: 100%; height: 104px; object-fit: contain; }
 .lib-found p { flex-basis: 100%; }
+.lib-find .lib-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.lib-find .lib-fields label { flex: 1 1 130px; min-width: 0; }
+.lib-find input[type="text"], .lib-find input[type="url"] { width: 100%; min-width: 0; }
+.lib-picks { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.lib-dialog .lib-picks label.lib-check { margin: 2px 0; align-items: center; }
+.lib-results { margin: 8px 0; max-height: 360px; overflow: auto; }
+.lib-group h5 { margin: 6px 0 4px; }
+.lib-tiles { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.lib-tiles .lib-thumb[hidden], .lib-group[hidden], .lib-filters[hidden] { display: none; }
+.lib-noimg { display: flex; align-items: center; justify-content: center; width: 100%; height: 104px; }
+.lib-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.lib-filters label { min-width: 0; }
+.lib-filters select { max-width: 100%; }
+.lib-problems { margin: 4px 0; padding-left: 18px; }
+.lib-problems:empty { display: none; }
+.lib-thumb small { overflow-wrap: anywhere; }
+.lib-address { display: flex; flex-wrap: wrap; gap: 8px; }
+.lib-address input { flex: 1 1 200px; }
 .lib.is-drop::after { content: "Drop to add to the Library"; position: absolute; inset: 8px; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 24px; border: 2px dashed var(--amber); border-radius: var(--radius); color: var(--amber); font-size: 16px; font-weight: 600; pointer-events: none; }
 .lib-copies { position: absolute; top: 4px; left: 4px; padding: 1px 6px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line-2); color: var(--ink-2); font-size: 11px; font-style: normal; }
 .lib-crumb h2 { flex: 1; min-width: 0; }

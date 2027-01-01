@@ -10,7 +10,7 @@
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
-  const BUILD = 108;
+  const BUILD = 110;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1731,6 +1731,7 @@
       '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + (audioN ? '<span class="fc-pill dim" title="Audio files in this folder">' + audioN + ' audio</span>' : '') + folderLevelChipHTML(entry, node) +
       '<button class="btn sm" type="button" data-action="album-folder" data-id="' + entry.id + '" title="Guess the album name and artist of each folder and audio file here, look them up on MusicBrainz, iTunes or Discogs, and compare the names and years.">Album names…</button>' +
       '<button class="btn sm" type="button" data-action="tag-edit" data-id="' + entry.id + '" title="Edit the audio tags in this folder in a table, save them into the audio files, use masks and functions, and look up tracks on AcoustID.">Tag editor…</button>' +
+      '<button class="btn sm" type="button" data-action="organize" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Sort and rename the music in this folder into your layout. Preview first; you can undo.">Organize…</button>' +
       dbAddCaseBtnHTML(entry, node) + LIB_ADD_BTN + '</div>';
   }
   /* Tags of the audio files in a folder, shown as a table with columns (read once per folder). */
@@ -3662,7 +3663,7 @@
     }
     if (r.step === 'confirm') {
       const on = r.rows.filter((x) => x.on);
-      let out = '<p><strong>Change ' + on.length + ' name' + (on.length === 1 ? '' : 's') + ' on disk in "' + esc(r.folderName) + '"?</strong></p><p class="fc-dim">This renames the folders and files on your disk. FileCraft cannot undo this rename.</p><ul class="fc-rename-confirm">';
+      let out = '<p><strong>Change ' + on.length + ' name' + (on.length === 1 ? '' : 's') + ' on disk in "' + esc(r.folderName) + '"?</strong></p><p class="fc-dim">This renames the folders and files on your disk. You can undo it on the result screen, until you close that screen.</p><ul class="fc-rename-confirm">';
       on.forEach((x) => { out += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
       out += '</ul>';
       return out;
@@ -3670,7 +3671,8 @@
     if (r.step === 'busy') { const n = albumRenameCount(r); return '<p>Renaming ' + n + ' item' + (n === 1 ? '' : 's') + ' on disk…</p>'; }
     if (r.step === 'done') {
       const res = r.result || { done: [], errors: [] };
-      let out = '<p><strong>' + res.done.length + ' renamed</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not renamed.' : '.') + '</p>';
+      let out = r.undone ? '<p><strong>Undone: ' + res.done.length + ' put back</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not put back.' : '.') + '</p>'
+        : '<p><strong>' + res.done.length + ' renamed</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not renamed.' : '.') + '</p>';
       if (res.done.length) { out += '<ul class="fc-rename-done">'; res.done.forEach((x) => { out += '<li>✓ ' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; }); out += '</ul>'; }
       if (res.errors.length) { out += '<ul class="fc-rename-err">'; res.errors.forEach((x) => { out += '<li>✗ ' + esc(x) + '</li>'; }); out += '</ul>'; }
       return out;
@@ -3689,7 +3691,10 @@
     if (r.step === 'pick') cfg.buttons = [{ label: 'Cancel', act: closeAlbumRenameDialog }, { label: 'Next: confirm (' + n + ')', primary: true, act: albumRenameNext }];
     else if (r.step === 'confirm') cfg.buttons = [{ label: 'Back', act: albumRenameBack }, { label: 'Yes, rename ' + n + ' item' + (n === 1 ? '' : 's'), primary: true, act: albumRenameRun }];
     else if (r.step === 'busy') cfg.buttons = [{ label: 'Renaming…' }];
-    else cfg.buttons = [{ label: 'Close', primary: true, act: closeAlbumRenameDialog }];
+    else {
+      cfg.buttons = [{ label: 'Close', primary: true, act: closeAlbumRenameDialog }];
+      if (!r.undone && r.result && r.result.done.length) cfg.buttons.unshift({ label: 'Undo rename', act: albumRenameUndo });
+    }
     r.cfg = cfg;
     openDialog(cfg);
   }
@@ -3734,6 +3739,16 @@
     const dir = r.node && r.node.handle;
     const on = r.rows.filter((x) => x.on).map((x) => ({ oldName: x.oldName, newName: x.newName, kind: x.kind }));
     if (!dir || !on.length) { r.step = 'pick'; renderAlbumRename(); toast('Nothing was renamed.'); return; }
+    await albumRenameApply(r, on);
+  }
+  async function albumRenameUndo() {
+    const r = state.albumRename;
+    if (!r || r.step !== 'done' || r.undone || !r.result || !r.result.done.length) return;
+    r.undone = true;
+    await albumRenameApply(r, r.result.done.map((x) => ({ oldName: x.newName, newName: x.oldName, kind: x.kind })));
+  }
+  async function albumRenameApply(r, on) {
+    const A = window.FileCraftAlbums, dir = r.node.handle;
     r.step = 'busy';
     renderAlbumRename();
     let result = { done: [], errors: [] };
@@ -3834,7 +3849,7 @@
     }
     if (r.step === 'confirm') {
       const on = r.rows.filter((x) => x.on);
-      let out = '<p><strong>Move ' + on.length + ' file' + (on.length === 1 ? '' : 's') + ' into the layout in "' + esc(r.baseName) + '"?</strong></p><p class="fc-dim">FileCraft makes the new folders and moves the files on your disk. Folders that are already there stay where they are. Old folders that become empty stay on disk. A file is never overwritten: if a file with the new name is already there, that file is not moved. FileCraft cannot undo this move.</p><ul class="fc-rename-confirm">';
+      let out = '<p><strong>Move ' + on.length + ' file' + (on.length === 1 ? '' : 's') + ' into the layout in "' + esc(r.baseName) + '"?</strong></p><p class="fc-dim">FileCraft makes the new folders and moves the files on your disk. Folders that are already there stay where they are. Old folders that become empty stay on disk. A file is never overwritten: if a file with the new name is already there, that file is not moved. You can undo the move on the result screen, until you close that screen.</p><ul class="fc-rename-confirm">';
       on.forEach((x) => { out += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
       out += '</ul>';
       return out;
@@ -3842,7 +3857,8 @@
     if (r.step === 'busy') { const n = albumMoveCount(r); return '<p>Moving ' + n + ' file' + (n === 1 ? '' : 's') + ' into the layout…</p>'; }
     if (r.step === 'done') {
       const res = r.result || { done: [], errors: [] };
-      let out = '<p><strong>' + res.done.length + ' moved</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not moved.' : '.') + '</p>';
+      let out = r.undone ? '<p><strong>Undone: ' + res.done.length + ' moved back</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not moved back.' : '.') + ' Folders made by the move stay on disk.</p>'
+        : '<p><strong>' + res.done.length + ' moved</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not moved.' : '.') + '</p>';
       if (res.done.length) { out += '<ul class="fc-rename-done">'; res.done.forEach((x) => { out += '<li>✓ ' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; }); out += '</ul>'; }
       if (res.errors.length) { out += '<ul class="fc-rename-err">'; res.errors.forEach((x) => { out += '<li>✗ ' + esc(x) + '</li>'; }); out += '</ul>'; }
       return out;
@@ -3861,7 +3877,10 @@
     else if (r.step === 'pick') cfg.buttons = [{ label: 'Back', act: albumMoveBack }, { label: 'Next: confirm (' + n + ')', primary: true, act: albumMoveNext }];
     else if (r.step === 'confirm') cfg.buttons = [{ label: 'Back', act: albumMoveBack }, { label: 'Yes, move ' + n + ' file' + (n === 1 ? '' : 's'), primary: true, act: albumMoveRun }];
     else if (r.step === 'busy') cfg.buttons = [{ label: 'Moving…' }];
-    else cfg.buttons = [{ label: 'Close', primary: true, act: closeAlbumMove }];
+    else {
+      cfg.buttons = [{ label: 'Close', primary: true, act: closeAlbumMove }];
+      if (!r.undone && r.result && r.result.done.length) cfg.buttons.unshift({ label: 'Undo move', act: albumMoveUndo });
+    }
     r.cfg = cfg;
     openDialog(cfg);
   }
@@ -3940,6 +3959,16 @@
       r.result = { done: [], errors: ['FileCraft does not have edit access to "' + r.baseName + '". Allow edit access when the browser asks, then try again. Nothing changed.'] };
       r.step = 'done'; renderAlbumMove(); return;
     }
+    await albumMoveApply(r, dir, on);
+  }
+  async function albumMoveUndo() {
+    const r = state.albumMove;
+    if (!r || r.step !== 'done' || r.undone || !r.result || !r.result.done.length) return;
+    r.undone = true;
+    await albumMoveApply(r, r.base.handle, r.result.done.map((x) => ({ oldName: x.newName, newName: x.oldName })));
+  }
+  async function albumMoveApply(r, dir, on) {
+    const Tw = window.FileCraftTagWrite;
     r.step = 'busy'; r.msg = ''; renderAlbumMove();
     const done = [], errors = [];
     for (const x of on) {
@@ -4123,7 +4152,7 @@
     { label: 'Music / Lossless or Lossy / Compilations / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Compilations/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Lossless or Lossy / Soundtracks / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Soundtracks/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Lossless or Lossy / Various Artists / (Year) Album / Track - Title', mask: 'Music/%quality%/Various Artists/(%year%) %album%/$num(%track%,2) - %title%' },
-    { label: 'Music / Lossless or Lossy / Record Labels / Label / (Year) Album / Track - Title', mask: 'Music/%quality%/Record Labels/%label%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Music Labels / Label / (Year) Album / Track - Title', mask: 'Music/%quality%/Music Labels/%label%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Live Recordings / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Live Recordings/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Demos / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Demos/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Bootlegs / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Bootlegs/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
@@ -4575,14 +4604,15 @@
     const mask = String(tagEditorTools(te).nameMask || '').trim();
     te.toolsOpen = true;
     if (!mask) { te.message = 'Type a mask for the new names first, for example %albumartist% - $num(%track%,2) - %title%.'; syncTagEditorDialog(); return; }
-    const rows = [];
+    const rows = [], skipped = [];
     te.files.forEach((it, i) => {
       const ext = (it.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0];
       const nn = Tw.namesFromMask(mask, teMerged(it), ext);
       if (nn && nn !== it.name) rows.push({ oldName: it.name, newName: nn, kind: 'file', on: true, index: i });
+      else if (!nn) skipped.push(it.name);
     });
     if (!rows.length) { te.message = 'No file name would change with this mask. Check that the tag cells have the values named in the mask.'; syncTagEditorDialog(); return; }
-    te.renames = { rows: rows, mask: mask, step: 'confirm', result: null, cfg: null };
+    te.renames = { rows: rows, skipped: skipped, mask: mask, step: 'confirm', result: null, cfg: null };
     renderTagRename();
   }
   function renderTagRename() {
@@ -4592,8 +4622,15 @@
     if (r.step === 'confirm') {
       const hasFolders = r.rows.some((x) => x.newName.indexOf('/') >= 0);
       html = '<p><strong>Rename or move ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>.' + (hasFolders ? ' A / in the mask makes folders: FileCraft makes the folders and moves the files into them.' : '') + ' FileCraft renames the files on your disk. You can undo this move with Undo last in the tag editor (in this browser). Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
-      r.rows.forEach((x) => { html += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
+      const seen = {};
+      r.rows.forEach((x) => {
+        const key = x.newName.toLowerCase();
+        html += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong>' + (seen[key] ? ' <span class="fc-pill dim">same name as another file: stays as it is</span>' : '') + '</li>';
+        seen[key] = true;
+      });
       html += '</ul>';
+      const skip = r.skipped || [];
+      if (skip.length) html += '<p class="fc-dim">Left as they are, because the tags give no file name: ' + skip.map(esc).join(', ') + '.</p>';
       buttons = [{ label: 'Back to tag editor', act: closeTagRename }, { label: 'Yes, rename ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's'), primary: true, act: runTagRename }];
     } else if (r.step === 'busy') { html = '<p>Renaming ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk…</p>'; buttons = [{ label: 'Renaming…' }]; }
     else {
@@ -5364,7 +5401,9 @@
     const groups = [];
     for (const g of map.values()) {
       if (g.length < 2) continue;
-      g.sort((a, b) => (Number(b.lossless) - Number(a.lossless)) || (b.size - a.size) || a.name.localeCompare(b.name));
+      /* Among equal copies keep the original: names like "x (copy)", "x - Copy" or "x (1)" sort after "x". */
+      const marked = (n) => Number(/(?:[\s\-_(]copy\)?(?: ?\(\d+\))?| \(\d{1,2}\))(?=\.[^.]*$|$)/i.test(n));
+      g.sort((a, b) => (Number(b.lossless) - Number(a.lossless)) || (b.size - a.size) || (marked(a.name) - marked(b.name)) || a.name.localeCompare(b.name));
       groups.push(g);
     }
     if (state.tagEditor !== te || te.dups !== d) return;

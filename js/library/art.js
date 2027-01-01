@@ -89,7 +89,25 @@
     ['ABDGCraft (book skins)', () => 'https://github.com/xoxide101/abdgcraft'],
   ];
 
-  const model = { FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults };
+  /* Book cover, spine and binding sources: links out only. Each was opened and its terms read before it was listed. */
+  const FREE = 'free/public domain', CHECK = 'check licence', REF = 'paid/reference only';
+  const BOOK_LINKS = [
+    ['Public Domain Image Archive', 'https://pdimagearchive.org/', FREE],
+    ['British Library: Book Covers', 'https://www.flickr.com/photos/britishlibrary/albums/72157639959761466', FREE],
+    ['Library of Congress: Art of the Book', 'https://www.loc.gov/free-to-use/art-of-the-book/', FREE],
+    ['Library of Congress: Classic Children\u2019s Books', 'https://www.loc.gov/free-to-use/classic-childrens-books/', FREE],
+    ['Public Domain Review: Art of Book Covers', 'https://publicdomainreview.org/collection/the-art-of-book-covers-1820-1914/', CHECK],
+    ['NYPL Digital Collections: book covers', 'https://digitalcollections.nypl.org/search/index?filters%5Bgenre%5D%5B%5D=Book+covers', CHECK],
+    ['Century Library: book covers', 'https://centurylibrary.com/product-category/patterns-textures/book-covers/', CHECK],
+    ['Stanford: Beautiful Books', 'https://exhibits.stanford.edu/beautifulbooks', CHECK],
+    ['BookScans: vintage paperbacks', 'https://bookscans.com/', REF],
+    ['Book Cover Archive', 'https://bookcoverarchive.com/', REF],
+    ['Letterform Archive Online', 'https://oa.letterformarchive.org/', REF],
+    ['Hyacinth Bindery: cover and spine SVGs', 'https://www.hyacinthbindery.com/', REF],
+  ];
+  const bookLinks = (item) => (item.shelf === 'music' || item.shelf === 'video' ? [] : BOOK_LINKS);
+
+  const model = { FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftArtModel = model;
   if (typeof document === 'undefined') return;
@@ -320,7 +338,6 @@
     const stage = el('div', 'lib-stage');
     const status = el('p', 'lib-facts');
     status.setAttribute('role', 'status');
-    const online = el('div', 'lib-found');
     let view = 'front', turn = 30;
     const say = (t) => { status.textContent = t || ''; };
     const guard = async (fn) => { try { await fn(); } catch (e) { say((e && e.message) || String(e)); } };
@@ -376,36 +393,6 @@
     }
 
     const target = () => (FACES.includes(view) ? view : 'front');
-    async function use(result) {
-      say('Fetching the picture…');
-      const res = await fetch(result.image, { referrerPolicy: 'no-referrer' });
-      if (!res.ok) throw new Error('The picture could not be fetched (HTTP ' + res.status + ').');
-      const where = target();
-      await set(item, where, await res.blob(), result.credit);
-      draw();
-      say('Used as the ' + where + '. ' + result.credit);
-    }
-
-    function search(finder) {
-      online.replaceChildren(
-        el('p', 'lib-facts', 'This sends “' + (finder.query || words(item)) + '” to ' + finder.sends + '. Nothing else is sent, and nothing happens until you press Search.'),
-        button('Search', () => guard(async () => {
-          say('Searching…');
-          const results = await finder.run();
-          say(results.length ? 'Pick a picture to use it as the ' + target() + '. Check its licence before you share it.' : 'Nothing found.');
-          online.replaceChildren(...results.map((r) => {
-            const b = button('', () => guard(() => use(r)), 'lib-thumb');
-            const img = el('img');
-            img.alt = r.label;
-            img.referrerPolicy = 'no-referrer';
-            img.loading = 'lazy';
-            img.src = r.thumb;
-            b.append(img, el('small', null, r.label));
-            b.title = r.credit;
-            return b;
-          }));
-        }), 'primary'));
-    }
 
     const actions = el('div', 'lib-actions');
     actions.append(
@@ -414,8 +401,13 @@
       button('Remove my picture', () => guard(async () => { const where = target(); await set(item, where, null); draw(); say('Removed your ' + where + ' picture.'); })),
       button('Export for ABDGCraft', () => guard(() => exportArt(item))));
 
-    const find = el('div', 'lib-actions');
-    find.append(el('span', 'lib-facts', 'Find online:'), ...finders(item).map((f) => button(f.label, () => search(f))));
+    const finder = root.FileCraftFind.panel({
+      item, say, target,
+      use: async (blob, credit) => { await set(item, target(), blob, credit); draw(); },
+    });
+    const find = el('details', 'lib-sources');
+    find.append(el('summary', null, 'Find artwork'), finder.node);
+    root.FileCraftFind.listen(d, () => finder);
     const links = el('p', 'lib-facts', 'Clip art and art makers: ');
     for (const [label, href] of LINKS) {
       const a = el('a', null, label);
@@ -425,10 +417,27 @@
       links.append(a, ' ');
     }
 
+    const sources = [];
+    if (bookLinks(item).length) {
+      const box = el('details', 'lib-sources');
+      const list = el('ul');
+      for (const [label, url, terms] of bookLinks(item)) {
+        const a = el('a', null, label);
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        const li = el('li');
+        li.append(a, el('span', 'lib-facts', ' · ' + terms));
+        list.append(li);
+      }
+      box.append(el('summary', null, 'Book cover and binding sources'), list);
+      sources.push(box);
+    }
+
     const foot = el('div', 'lib-dialog-foot');
     foot.append(button('Close', () => d.close()));
     d.append(el('h3', null, item.title), el('p', 'lib-facts', g.label + ' · ' + g.w + ' × ' + g.h + ' mm · spine ' + g.spine + ' mm'),
-      tabs, stage, actions, status, find, online, links, foot);
+      tabs, stage, actions, status, find, links, ...sources, foot);
     d.addEventListener('close', () => d.remove());
     (document.querySelector('.lib') || document.body).append(d);
     draw();
@@ -437,5 +446,5 @@
 
   Core.registerAction({ id: 'art', label: 'Covers and spine', order: 40, test: () => true, run: async (item) => openCase(item) });
 
-  root.FileCraftArt = { get, set, setWrap, geom, paint, spine, open: openCase };
+  root.FileCraftArt = { get, set, setWrap, geom, paint, spine, finders, open: openCase };
 })(typeof window !== 'undefined' ? window : globalThis);

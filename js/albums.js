@@ -1415,7 +1415,7 @@
      artist, album, record number, year) and the release type (EP, Single, Compilation). */
   const LEVELS = [
     { id: 'auto', label: 'Auto (guess)', short: 'Auto', group: '', under: 'guessed from the folder name', hint: 'Guess the level from the folder name.' },
-    { id: 'structure', label: 'Layout folder (keep)', short: 'Keep', group: 'Structure', under: 'the folders and tracks to organize', keep: true, hint: 'A folder of your layout (Music, Lossless, Lossy, Discographies, Albums, Compilations, Soundtracks, Various Artists, Record Labels, Other, Live Recordings, Demos, Bootlegs, Radio Shows, Unsorted, or a name in your layout folder names). FileCraft keeps its name and sorts the music under it.' },
+    { id: 'structure', label: 'Layout folder (keep)', short: 'Keep', group: 'Structure', under: 'the folders and tracks to organize', keep: true, hint: 'A folder of your layout (Music, Lossless, Lossy, Discographies, Albums, Compilations, Soundtracks, Various Artists, Record Labels, Music Labels, Other, Live Recordings, Demos, Bootlegs, Radio Shows, Unsorted, or a name in your layout folder names). FileCraft keeps its name and sorts the music under it.' },
     { id: 'label', label: 'Record label', short: 'Label', group: 'Above the releases', under: 'discographies of artists and records', hint: 'A record label. Discographies (artists) or records are inside. The label fills the Label part of the names below.' },
     { id: 'discography', label: 'Discography (artist)', short: 'Discography', group: 'Above the releases', under: 'albums, EPs, compilations and singles of one artist', hint: 'One artist, also under a label. Albums, EPs, compilations and singles are inside. The artist fills the Artist part of the names below.' },
     { id: 'album', label: 'Album', short: 'Album', group: 'Releases', under: 'tracks or media folders (record, CD, 8-track)', hint: 'One album. Track files or media folders are inside. Album, artist, record number and year go into the track names below.' },
@@ -1441,7 +1441,7 @@
   function mediaLabel(id) { return levelInfo(id).media || ''; }
   /* Level guessed from a folder name alone: Discography, Compilation, EP, Single, or a media word (CD, vinyl, 8-track, cassette).
      Also Japanese words: シングル, ミニアルバム, コンピレーション, ベストアルバム, エンディングテーマ and 主題歌 (single), ディスク, アナログ, カセット. */
-  const STRUCTURE_NAMES = ['Music', 'Lossless', 'Lossy', 'Discographies', 'Albums', 'Compilations', 'Soundtracks', 'Various Artists', 'Record Labels', 'Other', 'Live Recordings', 'Demos', 'Bootlegs', 'Radio Shows', 'Unsorted'];
+  const STRUCTURE_NAMES = ['Music', 'Lossless', 'Lossy', 'Discographies', 'Albums', 'Compilations', 'Soundtracks', 'Various Artists', 'Record Labels', 'Music Labels', 'Other', 'Live Recordings', 'Demos', 'Bootlegs', 'Radio Shows', 'Unsorted'];
   const STRUCTURE_RE = new RegExp('^(?:' + STRUCTURE_NAMES.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')$', 'i');
   /* Your own layout folder names: plain strings. Trim, collapse spaces, drop empty names, skip duplicate names (by case)
      and keep at most 60. */
@@ -1683,8 +1683,23 @@
     }
     return true;
   }
+  async function hasExactName(dir, name) {
+    if (typeof dir.values !== 'function') return true;
+    for await (const h of dir.values()) if (h && h.name === name) return true;
+    return false;
+  }
   async function renameOneEntry(dir, oldName, newName, kind) {
-    if (!(await entryMissing(dir, newName))) throw new Error('a ' + (kind === 'folder' ? 'folder' : 'file') + ' named "' + newName + '" already exists there.');
+    if (!(await entryMissing(dir, newName))) {
+      /* On Windows and macOS a name that differs only in capitals finds the entry itself: go through a temporary name. */
+      if (oldName !== newName && oldName.toLowerCase() === newName.toLowerCase() && !(await hasExactName(dir, newName))) {
+        const tmp = '.fc-case-' + Date.now().toString(36) + '-' + oldName.slice(-40);
+        await renameOneEntry(dir, oldName, tmp, kind);
+        try { await renameOneEntry(dir, tmp, newName, kind); }
+        catch (e) { try { await renameOneEntry(dir, tmp, oldName, kind); } catch (e2) { /* the temporary name stays */ } throw e; }
+        return;
+      }
+      throw new Error('a ' + (kind === 'folder' ? 'folder' : 'file') + ' named "' + newName + '" already exists there.');
+    }
     if (kind === 'folder') {
       const dh = await dir.getDirectoryHandle(oldName);
       let moved = false;

@@ -1272,7 +1272,9 @@
     const f = tokenField(name);
     if (!f) return '';
     if (f === 'track' || f === 'disc') return tagNum(t[f]);
-    return clean(t[f]).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ');
+    /* No album artist: use the artist (as foobar2000 does), so the artist folder does not drop out of a path. */
+    const v = f === 'albumArtist' ? clean(t.albumArtist) || clean(t.artist) : clean(t[f]);
+    return v.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ');
   }
   function maskTokenExpand(s, t, e0) { return String(s).replace(/%([^%]+)%/g, (all, name) => maskTokenText(name, t, e0)); }
   function maskSplitArgs(inner) {
@@ -1295,7 +1297,7 @@
     let out = '', i = 0, guard = 0;
     while (i < m.length && guard++ < 4000) {
       if (m[i] === '$') {
-        const mt = /^\$(if2|ifnot|ifgt|ifeq|if)\s*\(/i.exec(m.slice(i));
+        const mt = /^\$(if2|ifnot|ifgt|ifeq|if|upper|lower|title|left|replace)\s*\(/i.exec(m.slice(i));
         if (mt) {
           const fn = mt[1].toLowerCase();
           let p = i + mt[0].length, lvl = 1, start = p;
@@ -1306,6 +1308,15 @@
             let res = '';
             if (fn === 'if2') {
               for (const a of args) { const v = val(a).trim(); if (v) { res = v; break; } }
+            } else if (fn === 'upper') res = val(args[0]).toUpperCase();
+            else if (fn === 'lower') res = val(args[0]).toLowerCase();
+            else if (fn === 'title') res = titleCase(val(args[0]));
+            else if (fn === 'left') res = val(args[0]).slice(0, Math.max(0, parseInt(val(args[1]), 10) || 0));
+            else if (fn === 'replace') {
+              /* Spaces are part of the searched and replacement text, so these two are not trimmed. */
+              const raw = (s) => maskTokenExpand(maskFunctions(String(s == null ? '' : s), t, e0), t, e0);
+              const find = raw(args[1]);
+              res = find ? val(args[0]).split(find).join(raw(args[2]).replace(/[\\/]/g, '-')) : val(args[0]);
             } else {
               const a0 = val(args[0]).trim();
               if (fn === 'if' || fn === 'ifnot') {
@@ -1347,11 +1358,11 @@
     /* Empty brackets from an empty token (for example a missing year) go away, so "(%year%) - Album" becomes "Album". */
     m = m.replace(/\(\s*\)|\[\s*\]/g, ' ').replace(/\s+/g, ' ');
     /* A / in the mask makes subfolders: each part is a folder name and the last part is the file name. */
-    const segs = [];
-    for (const part of m.split('/')) {
-      const seg = safeName(part.replace(/^[\s\-_.]+|[\s\-_.]+$/g, ''));
-      if (seg) segs.push(seg);
-    }
+    const parts = m.split('/').map((p) => safeName(p.replace(/^[\s\-_.]+|[\s\-_.]+$/g, '')));
+    /* Nothing left for the file name: no new name, else a folder name would become the file name.
+       A mask without an extension is a folder path, and a mask written with a / at its end keeps its last folder part. */
+    if (ext && !parts[parts.length - 1] && !/\/\s*$/.test(str(mask))) return '';
+    const segs = parts.filter(Boolean);
     if (!segs.length) return '';
     const e = str(ext || '');
     let dot = '';
@@ -1403,6 +1414,29 @@
     }
     return buf;
   }
+  /* True when the folder lists an entry spelled exactly like name. A folder that cannot be listed counts as true. */
+  async function hasExactName(dir, name) {
+    if (typeof dir.values !== 'function') return true;
+    for await (const h of dir.values()) if (h && h.name === name) return true;
+    return false;
+  }
+  async function moveHandle(sdir, oldName, ddir, newName) {
+    const fh = await sdir.getFileHandle(oldName, { create: false });
+    if (fh && typeof fh.move === 'function') {
+      try { await fh.move(ddir, newName); return; } catch (e) { /* copy below */ }
+    }
+    const file = await fh.getFile();
+    const dest = await ddir.getFileHandle(newName, { create: true });
+    try {
+      const w = await dest.createWritable();
+      await w.write(await file.arrayBuffer());
+      await w.close();
+    } catch (e) {
+      try { await ddir.removeEntry(newName); } catch (e2) { /* ignore */ }
+      throw e;
+    }
+    await sdir.removeEntry(oldName);
+  }
   /* Move a file inside a folder tree (File System Access handles). oldRel and newRel are paths from dir, with / between folders.
      It makes the folders of newRel and does not overwrite a file that is already there. */
   async function moveFileInDir(dir, oldRel, newRel) {
@@ -1419,22 +1453,65 @@
     for (const seg of dp) ddir = await ddir.getDirectoryHandle(seg, { create: true });
     let exists = true;
     try { await ddir.getFileHandle(newName, { create: false }); } catch (e) { exists = false; }
-    if (exists) throw new Error('A file named "' + newName + '" is already in that folder.');
-    const fh = await sdir.getFileHandle(oldName, { create: false });
-    if (fh && typeof fh.move === 'function') {
-      try { await fh.move(ddir, newName); return { moved: true }; } catch (e) { /* copy below */ }
+    if (exists) {
+      /* On Windows and macOS a name that differs only in capitals finds the file itself: go through a temporary name. */
+      if (src.toLowerCase() !== dst.toLowerCase() || await hasExactName(ddir, newName)) throw new Error('A file named "' + newName + '" is already in that folder.');
+      if (oldName === newName) return { moved: false, same: true };
+      const tmp = '.fc-case-' + Date.now().toString(36) + '-' + oldName.slice(-40);
+      await moveHandle(sdir, oldName, sdir, tmp);
+      try { await moveHandle(sdir, tmp, sdir, newName); }
+      catch (e) { try { await moveHandle(sdir, tmp, sdir, oldName); } catch (e2) { /* the temporary name stays */ } throw e; }
+      return { moved: true };
     }
-    const file = await fh.getFile();
-    const dest = await ddir.getFileHandle(newName, { create: true });
-    const w = await dest.createWritable();
-    await w.write(await file.arrayBuffer());
-    await w.close();
-    await sdir.removeEntry(oldName);
+    await moveHandle(sdir, oldName, ddir, newName);
     return { moved: true };
+  }
+
+  /* Move a file from one folder tree into another (for example a picked folder into the music root). It does not overwrite. */
+  async function moveFileBetween(srcDir, oldRel, dstDir, newRel) {
+    const sp = String(oldRel || '').split('/').filter(Boolean), dp = String(newRel || '').split('/').filter(Boolean);
+    if (!srcDir || !dstDir || !sp.length || !dp.length) throw new Error('The new path is empty.');
+    const oldName = sp.pop(), newName = dp.pop();
+    let sdir = srcDir;
+    for (const seg of sp) sdir = await sdir.getDirectoryHandle(seg, { create: false });
+    let ddir = dstDir;
+    for (const seg of dp) ddir = await ddir.getDirectoryHandle(seg, { create: true });
+    let exists = true;
+    try { await ddir.getFileHandle(newName, { create: false }); } catch (e) { exists = false; }
+    if (exists) throw new Error('A file named "' + newName + '" is already in that folder.');
+    await moveHandle(sdir, oldName, ddir, newName);
+    return { moved: true };
+  }
+  /* Remove folders a move left empty, deepest first. A folder with anything in it, or listed in keep, stays.
+     Returns the removed paths. */
+  async function removeEmptyDirs(dir, paths, keep) {
+    const all = {};
+    for (const p of paths || []) {
+      const segs = String(p || '').split('/').filter(Boolean);
+      while (segs.length) { all[segs.join('/')] = segs.length; segs.pop(); }
+    }
+    for (const p of keep || []) {
+      const segs = String(p || '').split('/').filter(Boolean);
+      while (segs.length) { delete all[segs.join('/')]; segs.pop(); }
+    }
+    const removed = [];
+    for (const rel of Object.keys(all).sort((a, b) => all[b] - all[a])) {
+      try {
+        const segs = rel.split('/'), name = segs.pop();
+        let parent = dir;
+        for (const seg of segs) parent = await parent.getDirectoryHandle(seg);
+        const child = await parent.getDirectoryHandle(name);
+        let empty = true;
+        for await (const h of child.values()) { if (h) { empty = false; break; } }
+        if (empty) { await parent.removeEntry(name); removed.push(rel); }
+      } catch (e) { /* already gone or not empty */ }
+    }
+    return removed;
   }
 
   const api = {
     FIELDS, ALL_FIELDS, FIELD_LABELS,
+    moveFileBetween, removeEmptyDirs,
     clean, cleanAll, formatOf, editTags,
     splitNumTotal, formatTrack, formatDisc, tagNum,
     writeId3, writeFlac, writeMp4, writeOgg,

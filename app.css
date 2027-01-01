@@ -470,7 +470,7 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
   .fc-dropzone { padding: 26px 14px 22px; }
   .fc-dropzone h2 { font-size: 23px; }
   .fc-verdict { flex-wrap: wrap; padding: 12px; }
-  .fc-vflags { flex-direction: row; align-items: center; width: 100%; }
+  .fc-vflags { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; }
   .fc-row { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 7px 0; }
   .fc-tab { padding: 8px 10px; }
   .fc-addmore { margin-left: 0; }

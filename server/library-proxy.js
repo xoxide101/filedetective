@@ -92,4 +92,4 @@ function byteRange(header, size) {
   return start > end || start >= size ? { invalid: true } : { start, end };
 }
 
-module.exports = { relay, byteRange };
+module.exports = { relay, byteRange, assertAllowed };

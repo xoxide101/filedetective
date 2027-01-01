@@ -192,7 +192,7 @@ test('CHANGES.md and code cover Discogs release details, retry countdown and cov
   assert.ok(app.includes("coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero')") && app.includes("coverSlotHTML(() => coverUrlForRec(fileRec), 'fc-cov-row')"), 'covers on folder header and track rows');
   assert.ok(app.includes('function retryText(') && app.includes('onRetry: onRetryCover'), 'UI passes the retry countdown callback');
   assert.ok(css.includes('.fc-covs.fc-cov-hero') && css.includes('.fc-covthumb'), 'cover thumbnail CSS');
-  assert.ok(/id="fc-build">Build 10[1-9]</.test(idx), 'index is Build 101 or later');
+  assert.ok(/id="fc-build">Build 1(0[1-9]|[1-9]\d)</.test(idx), 'index is Build 101 or later');
 });
 
 test('CHANGES.md and code cover picker Details and the folder cover scan limit (Build 102)', () => {
@@ -203,7 +203,7 @@ test('CHANGES.md and code cover picker Details and the folder cover scan limit (
   assert.ok(!app.includes('ALBUM_EXTS.test(f.name))).slice(0, 300)'), 'folder cover does not scan 300 audio files');
   assert.ok(app.includes('function albumDetailsBack(') && app.includes('data-from="pick"') && app.includes("btn.dataset.from === 'pick'"), 'Details in pick dialog returns to picker');
   assert.ok(app.includes("label: d.fromPick && state.albumPick ? 'Back to results' : 'Close'"), 'Back to results label');
-  assert.ok(/id="fc-build">Build 10[2-9]</.test(idx), 'index is Build 102 or later');
+  assert.ok(/id="fc-build">Build 1(0[2-9]|[1-9]\d)</.test(idx), 'index is Build 102 or later');
 });
 
 test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, scan more covers, layouts and structure folders (Build 103)', () => {
@@ -220,7 +220,7 @@ test('CHANGES.md and code cover backdrop, token buttons, MusicBrainz details, sc
   assert.ok(app.includes('TAG_LAYOUTS_KEY') && app.includes('tagLayoutsAll') && app.includes('tagLayoutOptionsHTML') && app.includes('te-layout-save') && app.includes('te-layout-del') && app.includes('fc-te-layout-name'), 'saved naming layouts');
   assert.ok(tw.includes('function cleanLayouts(') && tw.includes('cleanLayouts,'), 'cleanLayouts in tagwrite.js');
   assert.ok(css.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more'), 'Scan more cover files CSS');
-  assert.ok(/id="fc-build">Build 10[3-9]</.test(idx), 'index is Build 103 or later');
+  assert.ok(/id="fc-build">Build 1(0[3-9]|[1-9]\d)</.test(idx), 'index is Build 103 or later');
 });
 
 test('CHANGES.md and code cover move into layout and layout folder names (Build 104)', () => {
@@ -234,15 +234,15 @@ test('CHANGES.md and code cover move into layout and layout folder names (Build 
   assert.ok(app.includes('moveFileInDir(dir, x.oldName, x.newName)'), 'Move into layout uses moveFileInDir');
   assert.ok(app.includes('resolveLevels(chain, albumLevelsAll(), layoutNamesAll())') && app.includes('guessLevel(d.name, layoutNamesAll())'), 'dialog passes the custom names');
   assert.ok(css.includes('.fc-layout-name-list') && css.includes('.fc-move-dup'), 'Build 104 CSS');
-  assert.ok(/id="fc-build">Build 10[4-9]</.test(idx), 'index is Build 104 or later');
+  assert.ok(/id="fc-build">Build 1(0[4-9]|[1-9]\d)</.test(idx), 'index is Build 104 or later');
 });
 
 test('the Library flow of Build 106: Back closes the reader, albums play through, search works on a selection', () => {
   const reader = read('js/reader/reader.js'), ui = read('js/library/ui.js'), idx = read('index.html');
   assert.ok(reader.includes("addEventListener('popstate'"), 'Back closes the reader');
   assert.ok(ui.includes('Play album') && ui.includes('function search_('), 'album play and search from a selection');
-  assert.ok(/id="fc-build">Build 10[6-9]</.test(idx), 'index is Build 106 or later');
-  assert.ok(/const BUILD = 10[6-9];/.test(read('js/app.js')), 'app.js writes the same number into the header');
+  assert.ok(/id="fc-build">Build 1(0[6-9]|[1-9]\d)</.test(idx), 'index is Build 106 or later');
+  assert.ok(/const BUILD = 1(0[6-9]|[1-9]\d);/.test(read('js/app.js')), 'app.js writes the same number into the header');
 });
 
 test('File details has a Read tab, and the Library view previews the selected item without running its content', () => {
@@ -260,7 +260,7 @@ test('CHANGES.md and code cover test files for all extensions (Build 105)', () =
   assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
   assert.ok(app.includes('addFiles(files, { byNameOnly: true })') && app.includes('opts.byNameOnly') && doc.includes('`byNameOnly`'), 'test files add by name only');
   assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
-  assert.ok(idx.includes('id="fc-types-make-all"') && /\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
+  assert.ok(idx.includes('id="fc-types-make-all"') && /\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 1(0[5-9]|[1-9]\d)</.test(idx), 'index Build 105 or later');
   assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'testfiles.js')), 'testfiles.js exists');
 });
@@ -272,7 +272,7 @@ test('CHANGES.md and code cover name-only samples and real ZIP package parts (Bu
   assert.ok(tf.includes('function contentTypesXml(') && tf.includes('function rootRels(') && tf.includes('PPT_THEME') && tf.includes('OEBPS/toc.ncx') && tf.includes('mergedimage.png'), 'valid ZIP package parts');
   assert.ok(app.includes("'Make test files (' + c.total + ')'") && app.includes("t.how === 'name'") && app.includes('>Sample</button>'), 'Extension list counts all 682 and has Sample buttons');
   assert.ok(app.includes('makeTypeTestFiles(Types.types)') && app.includes('test files and samples'), 'Make all makes all 682 samples');
-  assert.ok(/\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 10[5-8]</.test(idx) && idx.includes('>Make test files (682)<'), 'index Build 107');
+  assert.ok(/\.\/js\/testfiles\.js\?v=10[5-8]/.test(idx) && /id="fc-build">Build 1(0[7-9]|[1-9]\d)</.test(idx) && idx.includes('>Make test files (682)<'), 'index Build 107 or later');
 });
 
 test('CHANGES.md and code cover item counts per folder, tree and album (Build 108)', () => {
@@ -282,7 +282,7 @@ test('CHANGES.md and code cover item counts per folder, tree and album (Build 10
   assert.ok(app.includes('Counts.describe(c)') && app.includes('fcCounts') && app.includes('fc-fold-cnt') && app.includes('dirCountText') && app.includes('Counts.short(dc)'), 'app folder and album counts');
   assert.ok(app.includes('treeFolders += 1 + c.treeFolders') && app.includes('if (ch.fcCounts) child.fcCounts = ch.fcCounts') && app.includes('if (root.fcCounts) node.fcCounts = root.fcCounts'), 'folder counts keep nested folders and picked-tree counts');
   assert.ok(ui.includes('Counts.treeOnly(c)') && ui.includes('Counts.albumCount(tracks.length, c)') && ui.includes('lib-counts'), 'library counts');
-  assert.ok(idx.includes('./js/counts.js?v=108') && /id="fc-build">Build 10[89]</.test(idx) && /js\/library\/ui\.js\?v=1[1-9]/.test(idx), 'index Build 108');
+  assert.ok(idx.includes('./js/counts.js?v=108') && /id="fc-build">Build 1(0[89]|[1-9]\d)</.test(idx) && /js\/library\/ui\.js\?v=1[1-9]/.test(idx), 'index Build 108');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'counts.js')) && fs.existsSync(path.join(ROOT, 'test', 'counts.test.js')), 'counts files exist');
   assert.ok(read('README.md').includes('item counts') && doc.includes('N items'), 'docs mention item counts');
 });
