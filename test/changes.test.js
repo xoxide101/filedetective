@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16'];
+    'D9', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12', 'A13', 'A14', 'A15', 'A16', 'A17', 'A18'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -132,5 +132,15 @@ test('CHANGES.md and code cover ID3v2.3 year, local Chromaprint, Opus, audio col
   assert.ok(doc.includes('| **A15** |') && app.includes('albumRowTagsHTML') && app.includes('fc-album-tags'), 'doc A15 and tags in Album names rows');
   assert.ok(doc.includes('| **A16** |') && read('js/albums.js').includes('function readFileTags') && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-tail.m4a')), 'doc A16 and the full-file tag read fallback');
   assert.ok(doc.includes('| D9 |') && doc.includes('| A13 |') && doc.includes('| A14 |') && doc.includes('| A15 |') && doc.includes('| A16 |'), 'doc code map rows');
-  assert.ok(idx.includes('./js/app.js?v=97'), 'index loads build 97 assets');
+  assert.ok(idx.includes('./js/app.js?v=98'), 'index loads the current build assets');
+});
+
+test('CHANGES.md and code cover the LAN example and PDF eval fixes (Build 98)', () => {
+  const app = read('js/app.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **A17** |') && doc.includes('| **A18** |'), 'doc has the Build 98 rows');
+  assert.ok(!/(?:192\.168\.\d|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.)/.test(app), 'no private LAN address in app.js');
+  assert.ok(app.includes('fileserver') && read('README.md').includes('fileserver'), 'generic example server name');
+  assert.ok(/getDocument\(\{[^}]*isEvalSupported: false/.test(app), 'browser PDF calls turn eval off');
+  assert.ok(idx.includes('id="fc-build">Build 98<') && idx.includes('./js/app.js?v=98'), 'index is Build 98');
+  assert.ok(doc.includes('| A17 |') && doc.includes('| A18 |'), 'doc code map rows');
 });

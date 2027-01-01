@@ -15,7 +15,7 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 97** · 198 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 98** · 201 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -1295,10 +1295,10 @@ Build 62 shows the English (converted) name and the full folder path in the repo
 - **Full path.** The **Full path** row (Overview and the Preview footer, with
   **Location** = its folder) shows the full path of the file. Files opened from the
   File library carry their real path: the library folder path plus the file path
-  inside it, for example `\\192.168.43.8\folder\folder\sub\file.mkv` (backslashes
+  inside it, for example `\\fileserver\folder\folder\sub\file.mkv` (backslashes
   for Windows paths, slashes for others). Browsers do not tell FileCraft the folder
   of files added by name (Add file…, Add folder…, drag and drop), so the row has
-  **Set folder…**: type the folder once, for example `\\192.168.43.8\folder\folder`
+  **Set folder…**: type the folder once, for example `\\fileserver\folder\folder`
   or `C:\Users\You\Downloads`, and FileCraft shows `<folder>\<file name>`. The
   setting is saved in this browser (localStorage `fc-base-path`), applies to every
   case file added by name, and a picked folder name is not repeated when it equals

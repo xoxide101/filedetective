@@ -2282,7 +2282,7 @@
   }
 
   /* ---------- file actions ---------- */
-  /* Full path of a library file: the library root path (for example \\\\192.168.43.8\\folder\\folder) plus the file path inside it. */
+  /* Full path of a library file: the library root path (for example \\\\fileserver\\folder\\folder) plus the file path inside it. */
   function joinFullPath(root, rel) {
     const b = String(root || '').replace(/[\\/]+$/, '');
     const r = String(rel || '').replace(/^[\\/]+/, '');

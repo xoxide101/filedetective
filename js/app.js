@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 97;
+  const BUILD = 98;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2055,8 +2055,8 @@
     };
     const cfg = {
       title: 'Folder path on this computer',
-      sub: 'The browser does not tell FileCraft the folder of files you add by name. Type the folder here and Full path shows it, for example \\\\192.168.43.8\\folder\\folder or C:\\Users\\You\\Downloads.',
-      html: '<label class="fc-base-lab">Folder path<input type="text" id="fc-base-input" maxlength="400" placeholder="\\\\192.168.43.8\\folder\\folder" autocomplete="off" spellcheck="false" value="' + esc(cur) + '"></label>' +
+      sub: 'The browser does not tell FileCraft the folder of files you add by name. Type the folder here and Full path shows it, for example \\\\fileserver\\folder\\folder or C:\\Users\\You\\Downloads.',
+      html: '<label class="fc-base-lab">Folder path<input type="text" id="fc-base-input" maxlength="400" placeholder="\\\\fileserver\\folder\\folder" autocomplete="off" spellcheck="false" value="' + esc(cur) + '"></label>' +
         '<p class="fc-lib-hint">Saved in this browser only. Files opened from the File library show their own full path. Leave the box empty to clear it.</p>',
       msg: '',
       buttons: [
@@ -5100,7 +5100,7 @@
     if (enHtml) out += dlRow('English name', enHtml);
     const fullNow = fullPathOf(entry);
     out += dlRow('Full path', '<span class="fc-fullpath">' + esc(fullNow) + '</span>' + copyBtn(fullNow) +
-      (entry.fullPath ? '' : ' <button class="fc-mini" type="button" data-action="base-path" title="The browser does not tell FileCraft the folder of files you add by name. Set the folder path here, for example \\\\192.168.43.8\\folder\\folder.">' + (baseFolderPath() ? 'Change folder…' : 'Set folder…') + '</button>'));
+      (entry.fullPath ? '' : ' <button class="fc-mini" type="button" data-action="base-path" title="The browser does not tell FileCraft the folder of files you add by name. Set the folder path here, for example \\\\fileserver\\folder\\folder.">' + (baseFolderPath() ? 'Change folder…' : 'Set folder…') + '</button>'));
     out += dlRow('Size', Hash.size(entry.size) + ' <span class="fc-dim">(' + entry.size.toLocaleString('en-US') + ' bytes)</span>');
     out += dlRow('Detected type', '<strong>' + esc(v.family) + '</strong>');
     out += dlRow('MIME type', '<code>' + esc(v.mime) + '</code>');
@@ -5676,7 +5676,7 @@
     try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', window.location.href).href; } catch (e) { /* default worker path */ }
     let rec = state.pdf.get(entry.id);
     if (!rec) {
-      const doc = await lib.getDocument({ data: entry.bytes.slice() }).promise;
+      const doc = await lib.getDocument({ data: entry.bytes.slice(), isEvalSupported: false }).promise;
       rec = { doc, page: 1 };
       state.pdf.set(entry.id, rec);
     }
@@ -5826,7 +5826,7 @@
           const lib = window.pdfjsLib;
           if (!lib) throw new Error('The PDF reader (pdf.js) did not load.');
           try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', window.location.href).href; } catch (err) { /* default worker path */ }
-          const doc = await lib.getDocument({ data: data.slice() }).promise;
+          const doc = await lib.getDocument({ data: data.slice(), isEvalSupported: false }).promise;
           const st = { page: 1 };
           const draw = async () => {
             note.textContent = 'Page ' + st.page + ' of ' + doc.numPages + ' · ' + Hash.size(data.length);
