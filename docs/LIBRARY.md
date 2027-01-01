@@ -1,0 +1,67 @@
+# Library mode
+
+Open it with the Library button, or add `#library` to the page address. Library mode shelves music, movies and TV, books, comics, magazines and newspapers, and opens them in its own reader or player. It works offline and never writes to your files or to another app's library.
+
+## Adding things
+
+| Source | How it behaves |
+|---|---|
+| Add folder | Uses the browser's folder picker. The folder is remembered; the browser may ask again before reading it. |
+| Add files | Fallback for browsers without a folder picker. The list is remembered, but the files must be chosen again after a reload. |
+| This computer's FileCraft catalog | Uses the local server's libraries (see [CATALOG.md](CATALOG.md)). |
+
+PDF and text files are shelved by folder name: put magazines under a `Magazines` folder and newspapers under `Newspapers`.
+
+Calibre `metadata.opf` and covers, `ComicInfo.xml` and Kodi `.nfo` files are read automatically. An iTunes or Apple Music library XML can be imported from **Sources**. Calibre's `metadata.db` is not read.
+
+### Library servers
+
+**Sources → Connect a library server** reaches OPDS (Calibre content server, Komga, Kavita), Jellyfin, Plex and Audiobookshelf. Nothing is contacted until you enter an address. Credentials stay in this browser. Where the server refuses browser requests, tick the option to relay through the local FileCraft server (same origin only, loopback only, read-only).
+
+## Reader
+
+| Format | Notes |
+|---|---|
+| EPUB, FB2, MOBI, AZW, PRC | Paged, with contents, bookmarks and saved position. |
+| PDF | Contents from the outline, fit and zoom. Scripts are not evaluated. |
+| CBZ, CBT | Fit, zoom, two pages and right-to-left. |
+| HTML, TXT, Markdown | Shown as sanitised text pages. |
+
+Not supported: CBR, CB7, DjVu, KF8-only AZW3, HUFF/CDIC-compressed MOBI and ZIP64 archives. DRM or password protected files are reported as unsupported; FileCraft does not try to open them.
+
+## Music and video
+
+Playback uses the browser's own codecs. A file the browser cannot play says so, and can be saved to open in a desktop player.
+
+## Covers, spines and backs
+
+Every item has a front, a spine and a back, used by the **Spines** shelf and by **⋯ → Covers and spine** (single faces, full wrap, or standing and turnable). Missing faces are drawn from the title.
+
+Art is taken, in this order, from:
+
+1. Pictures you load in the case view, including one full wrap that is cut into back, spine and front.
+2. Pictures next to the item: `Title.spine.jpg`, `Title.back.jpg`, or `spine.jpg` and `back.jpg` in its folder.
+3. Pictures inside an EPUB or CBZ.
+
+Online search is optional: Cover Art Archive (music), Open Library (books) and Openverse. Each shows what will be sent before you press **Search**. Check a picture's licence before sharing it.
+
+**Export for ABDGCraft** saves a ZIP with `name.front.jpg`, `name.spine.jpg`, `name.back.jpg` and `name.json` (title and size in millimetres). Page counts are not detected, so spine thickness is a typical value for the kind of item.
+
+## Adding actions
+
+What can be done with an item is a small registry, so another app can be added without changing the Library:
+
+```js
+FileCraftLibCore.registerAction({
+  id: 'my-app', label: 'Send to My App', order: 80,
+  test: (item) => item.shelf === 'comics',
+  run: async (item) => { const blob = await FileCraftLibSources.blobFor(item, true); /* … */ },
+});
+```
+
+Art can be handed back with `FileCraftArt.set(item, 'back', blob, credit)`.
+
+## Limits
+
+- Jellyfin, Plex and Audiobookshelf support has not been tried against real servers, and OPDS only against a test stand-in.
+- The back cover embedded in a music file's tags is not read.

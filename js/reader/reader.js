@@ -1,0 +1,582 @@
+/* Full-screen reader: paged EPUB, FB2, MOBI, HTML and text; PDF; CBZ/CBT.
+   Book content is untrusted: it is sanitised, then shown in a frame that cannot run
+   scripts and whose CSP blocks every network request.
+   API: window.FileCraftReader = { open, close } */
+(function (root) {
+  'use strict';
+
+  const A = () => root.FileCraftArchive;
+  const IMAGE = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;
+  const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', svg: 'image/svg+xml' };
+  const ARCHIVE_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const extOf = (n) => (/\.([^./\\]+)$/.exec(n || '') || ['', ''])[1].toLowerCase();
+
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const k in attrs || {}) {
+      if (k.startsWith('on')) n.addEventListener(k.slice(2), attrs[k]);
+      else if (k === 'text') n.textContent = attrs[k];
+      else if (attrs[k] !== false && attrs[k] != null) n.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+    }
+    for (const c of kids) if (c != null) n.append(c);
+    return n;
+  }
+
+  function dataUrl(bytes, type) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(new Blob([bytes], { type }));
+    });
+  }
+
+  function decodeText(bytes) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, 300));
+    const m = /(?:encoding|charset)\s*=\s*["']?([\w-]+)/i.exec(head);
+    if (m) { try { return new TextDecoder(m[1]).decode(bytes); } catch (e) { /* unknown label */ } }
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) { return new TextDecoder('windows-1252').decode(bytes); }
+  }
+
+  /* ---------- sanitising ---------- */
+  const DROP = 'script,iframe,frame,frameset,object,embed,applet,form,input,button,select,textarea,meta,link,base,noscript,template,audio,video,source,track,portal';
+
+  /* Returns safe body HTML. `image(src)` maps a book-local image to a data: URL. */
+  async function clean(html, image) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll(DROP).forEach((n) => n.remove());
+    const styles = Array.from(doc.querySelectorAll('style')).map((s) => { const t = s.textContent; s.remove(); return t; });
+    const all = Array.from(doc.body.querySelectorAll('*'));
+    for (const n of all) {
+      const tag = n.localName;
+      let src = '';
+      if (tag === 'img') src = n.getAttribute('src') || n.getAttribute('recindex') || '';
+      if (tag === 'image') src = n.getAttribute('xlink:href') || n.getAttribute('href') || '';
+      for (const a of Array.from(n.attributes)) {
+        const name = a.name.toLowerCase();
+        if (name.startsWith('on') || name === 'srcset' || name === 'srcdoc' || name === 'href' || name === 'xlink:href' || name === 'src' || name === 'action' || name === 'formaction' || name === 'background' || name === 'poster') n.removeAttribute(a.name);
+      }
+      if (src) {
+        const url = /^data:image\//i.test(src) ? src : await image(src);
+        if (url) n.setAttribute(tag === 'img' ? 'src' : 'href', url);
+        else if (tag === 'img') n.remove();
+      }
+    }
+    return { body: doc.body.innerHTML, css: styles.join('\n') };
+  }
+
+  /* ---------- reflowable sources: { sections:[{title, load()}], toc:[{title, section, anchor}] } ---------- */
+  function resolvePath(base, href) {
+    const parts = base.split('/').slice(0, -1);
+    let clean_ = String(href).split('#')[0].split('?')[0];
+    try { clean_ = decodeURIComponent(clean_); } catch (e) { /* literal % */ }
+    for (const p of clean_.split('/')) {
+      if (p === '..') parts.pop();
+      else if (p && p !== '.') parts.push(p);
+    }
+    return parts.join('/');
+  }
+
+  async function epubSource(blob) {
+    const z = await A().zip(blob);
+    const byName = new Map(z.entries.map((e) => [e.name, e]));
+    const read = async (name) => { const e = byName.get(name); if (!e) throw new Error('The book is missing ' + name + '.'); return z.read(e); };
+    const text = async (name) => decodeText(await read(name));
+    const xml = async (name) => new DOMParser().parseFromString(await text(name), 'application/xml');
+    const byTag = (d, t) => Array.from(d.getElementsByTagNameNS('*', t));
+
+    if (byName.has('META-INF/rights.xml')) throw new (A().DrmError)();
+    if (byName.has('META-INF/encryption.xml')) {
+      const enc = await xml('META-INF/encryption.xml');
+      const drm = byTag(enc, 'EncryptionMethod').some((m) => !/obfuscation|RC/i.test(m.getAttribute('Algorithm') || ''));
+      if (drm) throw new (A().DrmError)();
+    }
+    const rootfile = byTag(await xml('META-INF/container.xml'), 'rootfile')[0];
+    if (!rootfile) throw new Error('This EPUB has no package document.');
+    const opfPath = rootfile.getAttribute('full-path');
+    const opf = await xml(opfPath);
+    const manifest = new Map();
+    for (const it of byTag(opf, 'item')) {
+      manifest.set(it.getAttribute('id'), { path: resolvePath(opfPath, it.getAttribute('href')), type: it.getAttribute('media-type') || '', props: it.getAttribute('properties') || '' });
+    }
+    const spine = byTag(opf, 'itemref').map((r) => manifest.get(r.getAttribute('idref'))).filter((x) => x && byName.has(x.path));
+    if (!spine.length) throw new Error('This EPUB has no readable chapters.');
+    const index = new Map(spine.map((s, i) => [s.path, i]));
+
+    const toc = [];
+    const addToc = (title, base, href, depth) => {
+      const path = resolvePath(base, href);
+      if (title && index.has(path)) toc.push({ title: title.trim().replace(/\s+/g, ' '), section: index.get(path), anchor: String(href).split('#')[1] || '', depth });
+    };
+    const items = Array.from(manifest.values());
+    const nav = items.find((x) => /\bnav\b/.test(x.props));
+    const ncx = items.find((x) => x.type === 'application/x-dtbncx+xml');
+    if (nav && byName.has(nav.path)) {
+      const d = new DOMParser().parseFromString(await text(nav.path), 'text/html');
+      const list = Array.from(d.querySelectorAll('nav')).find((n) => /toc/.test(n.getAttribute('epub:type') || '')) || d.querySelector('nav');
+      if (list) list.querySelectorAll('a[href]').forEach((a) => {
+        let depth = -1;
+        for (let n = a; n && n !== list; n = n.parentElement) if (n.localName === 'ol') depth++;
+        addToc(a.textContent, nav.path, a.getAttribute('href'), Math.max(0, depth));
+      });
+    }
+    if (!toc.length && ncx && byName.has(ncx.path)) {
+      for (const p of byTag(await xml(ncx.path), 'navPoint')) {
+        const label = byTag(p, 'text')[0], content = byTag(p, 'content')[0];
+        let depth = 0;
+        for (let n = p.parentElement; n && n.localName === 'navPoint'; n = n.parentElement) depth++;
+        if (label && content) addToc(label.textContent, ncx.path, content.getAttribute('src'), depth);
+      }
+    }
+
+    const sections = spine.map((s) => ({
+      size: byName.get(s.path).size,
+      async load() {
+        const raw = await text(s.path);
+        const image = async (src) => {
+          if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return '';
+          const p = resolvePath(s.path, src), e = byName.get(p);
+          return e ? dataUrl(await z.read(e), MIME[extOf(p)] || 'image/jpeg') : '';
+        };
+        /* Self-closing tags such as <a/> must not swallow the rest of the chapter in the HTML parser. */
+        const out = await clean(raw.replace(/<(a|div|span|p|title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>'), image);
+        const doc = new DOMParser().parseFromString(raw, 'text/html');
+        for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
+          const p = resolvePath(s.path, l.getAttribute('href'));
+          if (byName.has(p)) out.css += '\n' + await text(p);
+        }
+        return out;
+      },
+    }));
+    return { sections, toc };
+  }
+
+  async function fb2Source(blob, name) {
+    let bytes;
+    if (/\.(fbz|zip)$/i.test(name)) {
+      const z = await A().zip(blob);
+      const e = z.entries.find((x) => /\.fb2$/i.test(x.name));
+      if (!e) throw new Error('There is no FB2 book in this archive.');
+      bytes = await z.read(e);
+    } else bytes = new Uint8Array(await blob.arrayBuffer());
+    const d = new DOMParser().parseFromString(decodeText(bytes), 'application/xml');
+    const tags = (n, t) => Array.from(n.getElementsByTagNameNS('*', t));
+    if (tags(d, 'parsererror').length || !tags(d, 'body').length) throw new Error('This FB2 file is not readable.');
+    const binaries = new Map(tags(d, 'binary').map((b) => [b.getAttribute('id'), 'data:' + (MIME[extOf(b.getAttribute('id'))] || b.getAttribute('content-type') || 'image/jpeg') + ';base64,' + b.textContent.replace(/\s+/g, '')]));
+    const HTML = { p: 'p', emphasis: 'em', strong: 'strong', title: 'h2', subtitle: 'h3', epigraph: 'blockquote', cite: 'blockquote', poem: 'div', stanza: 'div', v: 'div', 'empty-line': 'br', table: 'table', tr: 'tr', td: 'td', th: 'th', sub: 'sub', sup: 'sup', code: 'code', strikethrough: 's', 'text-author': 'cite', section: 'section' };
+    const convert = (node, into) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) into.append(c.textContent);
+        else if (c.nodeType === 1) {
+          if (c.localName === 'image') {
+            const href = Array.from(c.attributes).find((a) => a.localName === 'href');
+            const url = href && binaries.get(href.value.replace(/^#/, ''));
+            if (url && /^data:image\//.test(url)) into.append(el('img', { src: url }));
+            continue;
+          }
+          const out = document.createElement(HTML[c.localName] || 'span');
+          convert(c, out);
+          into.append(out);
+        }
+      }
+      return into;
+    };
+    const blocks = [];
+    for (const body of tags(d, 'body')) {
+      const kids = Array.from(body.children);
+      const secs = kids.filter((k) => k.localName === 'section');
+      const head = kids.filter((k) => k.localName !== 'section');
+      if (head.length) blocks.push(head);
+      for (const s of secs) blocks.push([s]);
+    }
+    const toc = [];
+    const sections = blocks.map((nodes, i) => {
+      const title = nodes.map((n) => (n.localName === 'title' ? n : Array.from(n.children).find((c) => c.localName === 'title'))).find(Boolean);
+      if (title) toc.push({ title: title.textContent.trim().replace(/\s+/g, ' '), section: i, anchor: '', depth: 0 });
+      return {
+        async load() {
+          const box = el('div');
+          for (const n of nodes) convert({ childNodes: [n] }, box);
+          return { body: box.innerHTML, css: '' };
+        },
+      };
+    });
+    return { sections, toc };
+  }
+
+  async function mobiSource(blob) {
+    const book = await A().mobi(blob);
+    const chunks = book.html.split(/<mbp:pagebreak\s*\/?>/i).filter((c) => c.replace(/<[^>]*>/g, '').trim() || /<img/i.test(c));
+    const toc = [];
+    chunks.forEach((c, i) => {
+      const h = /<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(c);
+      if (h) toc.push({ title: h[1].replace(/<[^>]*>/g, '').trim(), section: i, anchor: '', depth: 0 });
+    });
+    const image = async (src) => {
+      const bytes = book.images[Number(src) - 1];
+      return bytes ? dataUrl(bytes, bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x47 ? 'image/gif' : 'image/jpeg') : '';
+    };
+    return { sections: chunks.map((c) => ({ size: c.length, load: () => clean(c, image) })), toc };
+  }
+
+  /* Split long plain text or HTML so pagination stays fast. */
+  function chunkText(text, size) {
+    const out = [];
+    for (let i = 0; i < text.length;) {
+      let end = Math.min(text.length, i + size);
+      if (end < text.length) { const nl = text.lastIndexOf('\n', end); if (nl > i + size / 2) end = nl + 1; }
+      out.push(text.slice(i, end));
+      i = end;
+    }
+    return out.length ? out : [''];
+  }
+  const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  async function textSource(blob, isHtml) {
+    if (blob.size > 30 * 1024 * 1024) throw new Error('This text file is too large for the reader.');
+    const text = decodeText(new Uint8Array(await blob.arrayBuffer()));
+    if (isHtml) {
+      const toc = [];
+      return { sections: [{ load: () => clean(text, async () => '') }], toc };
+    }
+    return { sections: chunkText(text, 60000).map((c) => ({ size: c.length, load: async () => ({ body: '<div class="plain">' + escapeHtml(c) + '</div>', css: '' }) })), toc: [] };
+  }
+
+  /* ---------- paged sources: { count, render(i, boxW, boxH, fit, zoom) -> element, toc } ---------- */
+  function imagePages(entries, read) {
+    const urls = new Map();
+    return {
+      count: entries.length, toc: [],
+      async render(i) {
+        let url = urls.get(i);
+        if (!url) {
+          url = URL.createObjectURL(new Blob([await read(entries[i])], { type: MIME[extOf(entries[i].name)] }));
+          urls.set(i, url);
+          for (const [k, u] of urls) if (Math.abs(k - i) > 4) { URL.revokeObjectURL(u); urls.delete(k); }
+        }
+        const img = el('img', { src: url, alt: 'Page ' + (i + 1), draggable: 'false' });
+        try { await img.decode(); } catch (e) { return el('div', { class: 'rd-bad', text: 'Page ' + (i + 1) + ' cannot be shown.' }); }
+        return img;
+      },
+      destroy() { for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); },
+    };
+  }
+
+  async function comicSource(blob, name) {
+    const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    let arc;
+    if (head[0] === 0x50 && head[1] === 0x4b) arc = await A().zip(blob);
+    else if (head[0] === 0x52 && head[1] === 0x61 && head[2] === 0x72) throw new Error('This comic is a RAR archive (CBR). RAR comics are not supported yet.');
+    else if (head[0] === 0x37 && head[1] === 0x7a) throw new Error('This comic is a 7-Zip archive (CB7). CB7 comics are not supported yet.');
+    else if (/\.cbt$/i.test(name)) arc = await A().tar(blob);
+    else throw new Error('This is not a readable comic archive.');
+    const pages = arc.entries.filter((e) => IMAGE.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name)).sort((a, b) => ARCHIVE_ORDER.compare(a.name, b.name));
+    if (!pages.length) throw new Error('No pictures were found in this comic.');
+    const src = imagePages(pages, (e) => arc.read(e));
+    const info = arc.entries.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
+    if (info && root.FileCraftLibImports) src.rtl = root.FileCraftLibImports.comicInfo(decodeText(await arc.read(info))).rtl;
+    return src;
+  }
+
+  async function pdfSource(blob) {
+    const lib = root.pdfjsLib;
+    if (!lib) throw new Error('The PDF reader (pdf.js) did not load.');
+    try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', location.href).href; } catch (e) { /* default */ }
+    let doc;
+    try { doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise; }
+    catch (e) {
+      if (e && e.name === 'PasswordException') throw new Error('This PDF is password or DRM protected. FileCraft does not open protected files.');
+      throw e;
+    }
+    const toc = [];
+    const walk = async (list, depth) => {
+      for (const o of list || []) {
+        if (toc.length > 500) return;
+        try {
+          const dest = typeof o.dest === 'string' ? await doc.getDestination(o.dest) : o.dest;
+          if (dest) toc.push({ title: o.title, section: await doc.getPageIndex(dest[0]), depth });
+        } catch (e) { /* broken outline entry */ }
+        await walk(o.items, depth + 1);
+      }
+    };
+    await walk(await doc.getOutline(), 0);
+    return {
+      count: doc.numPages, toc,
+      async render(i, boxW, boxH, fit, zoom) {
+        const page = await doc.getPage(i + 1);
+        const base = page.getViewport({ scale: 1 });
+        const scale = (fit === 'width' ? boxW / base.width : fit === 'actual' ? 96 / 72 : Math.min(boxW / base.width, boxH / base.height)) * zoom;
+        const dpr = Math.min(2, root.devicePixelRatio || 1);
+        const vp = page.getViewport({ scale: scale * dpr });
+        const canvas = el('canvas', { width: Math.ceil(vp.width), height: Math.ceil(vp.height) });
+        canvas.style.width = Math.floor(vp.width / dpr) + 'px';
+        canvas.style.height = Math.floor(vp.height / dpr) + 'px';
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        return canvas;
+      },
+      destroy() { doc.destroy(); },
+    };
+  }
+
+  async function openSource(name, blob) {
+    const n = name.toLowerCase(), x = extOf(n);
+    if (x === 'epub') return epubSource(blob);
+    if (x === 'fb2' || x === 'fbz' || n.endsWith('.fb2.zip')) return fb2Source(blob, n);
+    if (['mobi', 'azw', 'azw3', 'prc'].includes(x)) return mobiSource(blob);
+    if (x === 'pdf') return pdfSource(blob);
+    if (['cbz', 'cbt', 'cbr', 'cb7'].includes(x)) return comicSource(blob, n);
+    if (['html', 'htm', 'xhtml'].includes(x)) return textSource(blob, true);
+    if (x === 'txt' || x === 'md') return textSource(blob, false);
+    throw new Error('.' + x + ' files are not supported by the reader yet.');
+  }
+
+  /* ---------- the window ---------- */
+  let current = null;
+
+  function close() {
+    if (!current) return;
+    const c = current;
+    current = null;
+    c.save();
+    if (c.source && c.source.destroy) c.source.destroy();
+    window.removeEventListener('keydown', c.onKey, true);
+    window.removeEventListener('resize', c.onResize);
+    c.box.remove();
+    if (c.opts.onClose) c.opts.onClose();
+  }
+
+  async function open(opts) {
+    close();
+    const saved = opts.state || {};
+    const prefs = Object.assign({ size: 100, fit: 'page', zoom: 1, spread: false, rtl: null }, saved.prefs);
+    const pos = Object.assign({ section: 0, frac: 0 }, saved.pos);
+    const bookmarks = (saved.bookmarks || []).slice();
+    const status = el('span', { class: 'rd-status', text: 'Opening…' });
+    const stage = el('div', { class: 'rd-stage' });
+    const side = el('aside', { class: 'rd-side', hidden: true });
+    const tools = el('div', { class: 'rd-tools' });
+    const slider = el('input', { type: 'range', class: 'rd-slider', min: '0', max: '1000', value: '0', 'aria-label': 'Position' });
+    const btn = (label, title, fn) => el('button', { type: 'button', class: 'btn sm', title, 'aria-label': title, text: label, onclick: fn });
+    const box = el('div', { class: 'rd', role: 'dialog', 'aria-label': 'Reader' },
+      el('header', { class: 'rd-bar' }, btn('✕', 'Close reader', close), el('b', { class: 'rd-title', text: opts.title || opts.name }), tools),
+      el('div', { class: 'rd-mid' }, side, stage),
+      el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status));
+    document.body.append(box);
+
+    const c = current = { opts, box, source: null, fraction: saved.fraction || 0 };
+    let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve();
+
+    c.save = () => {
+      if (!source || !opts.onSave) return;
+      opts.onSave({ pos: Object.assign({}, pos), bookmarks: bookmarks.slice(), prefs: Object.assign({}, prefs), fraction: c.fraction, done: c.fraction >= 0.995 });
+    };
+    const isPaged = () => source.count != null;
+    const rtl = () => (prefs.rtl == null ? !!((source && source.rtl) || opts.rtl) : prefs.rtl);
+    const queue = (fn) => (busy = busy.then(() => (current === c ? fn() : null)).catch(fail));
+
+    function fail(e) {
+      stage.textContent = '';
+      stage.append(el('div', { class: 'rd-error', role: 'alert', text: (e && e.message) || String(e) }));
+      status.textContent = '';
+    }
+
+    function report() {
+      const n = isPaged() ? source.count : source.sections.length;
+      if (isPaged()) {
+        const shown = prefs.spread && pos.section > 0 && pos.section + 1 < n ? 2 : 1;
+        c.fraction = n > 1 ? Math.min(1, (pos.section + shown - 1) / (n - 1)) : 1;
+        status.textContent = (pos.section + 1) + (shown === 2 ? '–' + (pos.section + 2) : '') + ' / ' + n;
+      } else {
+        c.fraction = Math.min(1, (pos.section + (pages > 1 ? page / (pages - 1) : 1) * (1 - 0.001)) / n);
+        if (pos.section === n - 1 && page === pages - 1) c.fraction = 1;
+        status.textContent = (n > 1 ? 'Part ' + (pos.section + 1) + '/' + n + ' · ' : '') + 'page ' + (page + 1) + '/' + pages;
+      }
+      slider.value = String(Math.round(c.fraction * 1000));
+      c.save();
+    }
+
+    async function showPages() {
+      const n = source.count;
+      pos.section = Math.max(0, Math.min(n - 1, pos.section));
+      /* In a spread the cover stands alone and pairs start on the second page. */
+      if (prefs.spread && pos.section > 0 && pos.section % 2 === 0) pos.section--;
+      const ids = [pos.section];
+      if (prefs.spread && pos.section > 0 && pos.section + 1 < n) ids.push(pos.section + 1);
+      const w = stage.clientWidth / ids.length, h = stage.clientHeight;
+      const nodes = [];
+      for (const i of ids) nodes.push(await source.render(i, w, h, prefs.fit, prefs.zoom));
+      if (current !== c) return;
+      const wrap = el('div', { class: 'rd-pages fit-' + prefs.fit + (ids.length > 1 ? ' two' : '') });
+      wrap.style.setProperty('--zoom', prefs.zoom);
+      wrap.style.setProperty('--page-w', Math.floor(w) + 'px');
+      wrap.style.setProperty('--page-h', h + 'px');
+      wrap.append(...(rtl() ? nodes.reverse() : nodes));
+      stage.replaceChildren(wrap);
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
+      report();
+    }
+
+    function layoutFrame() {
+      const d = frame.contentDocument;
+      const w = stage.clientWidth, h = stage.clientHeight;
+      const gap = 48;
+      const cols = prefs.spread && w > 700 ? 2 : 1;
+      const width = Math.min(w - gap, cols * 680 + (cols - 1) * gap);
+      const b = d.body.style;
+      b.width = width + 'px';
+      b.height = (h - 32) + 'px';
+      b.columnWidth = Math.floor((width - (cols - 1) * gap) / cols) + 'px';
+      b.columnGap = gap + 'px';
+      b.fontSize = prefs.size + '%';
+      b.marginLeft = Math.floor((w - width) / 2) + 'px';
+      d.documentElement.style.setProperty('--page-h', (h - 40) + 'px');
+      c.step = width + gap;
+      b.transform = 'none';
+      pages = Math.max(1, Math.round((d.body.scrollWidth + gap) / c.step));
+    }
+    function showColumn() {
+      page = Math.max(0, Math.min(pages - 1, page));
+      frame.contentDocument.body.style.transform = 'translateX(' + (-page * c.step) + 'px)';
+      pos.frac = pages > 1 ? page / (pages - 1) : 0;
+      report();
+    }
+    async function showSection(at) {
+      pos.section = Math.max(0, Math.min(source.sections.length - 1, pos.section));
+      if (loaded !== pos.section) {
+        const html = await source.sections[pos.section].load();
+        if (current !== c) return;
+        const theme = getComputedStyle(box);
+        const srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
+          '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">' +
+          '<style>' + html.css.replace(/<\/style/gi, '') + '</style>' +
+          '<style>html{overflow:hidden;margin:0;background:' + theme.backgroundColor + '}' +
+          'body{margin:0;padding:0;margin-top:16px;column-fill:auto;font-family:Georgia,serif;line-height:1.55;overflow-wrap:break-word;color:' + theme.color + ';position:static}' +
+          'img,svg,table{max-width:100%!important;max-height:var(--page-h)!important;height:auto;break-inside:avoid}' +
+          'pre,.plain{white-space:pre-wrap}</style></head><body>' + html.body + '</body></html>';
+        frame = el('iframe', { sandbox: 'allow-same-origin', title: 'Book page', tabindex: '-1' });
+        const ready = new Promise((r) => frame.addEventListener('load', r, { once: true }));
+        frame.srcdoc = srcdoc;
+        stage.replaceChildren(frame,
+          el('button', { type: 'button', class: 'rd-tap left', 'aria-label': 'Previous page', onclick: () => turn(-1) }),
+          el('button', { type: 'button', class: 'rd-tap right', 'aria-label': 'Next page', onclick: () => turn(1) }));
+        await ready;
+        if (current !== c) return;
+        loaded = pos.section;
+      }
+      layoutFrame();
+      if (at && at.anchor) {
+        const t = frame.contentDocument.getElementById(at.anchor);
+        page = t ? Math.floor((t.getBoundingClientRect().left - frame.contentDocument.body.getBoundingClientRect().left) / c.step) : 0;
+      } else page = Math.round(pos.frac * (pages - 1));
+      showColumn();
+    }
+
+    const show = (at) => (isPaged() ? showPages() : showSection(at));
+    const go = (section, frac, anchor) => queue(() => { pos.section = section; pos.frac = frac || 0; return show({ anchor }); });
+    function turn(dir) {
+      if (!source) return;
+      queue(() => {
+        if (isPaged()) {
+          const step = prefs.spread && (pos.section > 0 || dir < 0) ? 2 : 1;
+          const next = pos.section + dir * step;
+          if (next >= source.count) return null;
+          pos.section = Math.max(0, next);
+          return showPages();
+        }
+        if (page + dir >= 0 && page + dir < pages) { page += dir; return showColumn(); }
+        if (pos.section + dir < 0 || pos.section + dir >= source.sections.length) return null;
+        pos.section += dir;
+        pos.frac = dir > 0 ? 0 : 1;
+        return showSection();
+      });
+    }
+    const redraw = () => queue(() => show());
+
+    function panel(title, rows, empty) {
+      side.replaceChildren(el('h3', { text: title }));
+      if (!rows.length) side.append(el('p', { class: 'rd-none', text: empty }));
+      else side.append(...rows);
+      side.hidden = false;
+    }
+    let openPanel = '';
+    function togglePanel(which) {
+      if (openPanel === which && !side.hidden) { side.hidden = true; openPanel = ''; redraw(); return; }
+      openPanel = which;
+      const jump = (label, fn, depth) => { const b = el('button', { type: 'button', class: 'rd-item', text: label, onclick: fn }); b.style.paddingLeft = (8 + (depth || 0) * 14) + 'px'; return b; };
+      if (which === 'toc') {
+        panel('Contents', source.toc.map((t) => jump(t.title, () => go(t.section, 0, t.anchor), t.depth)), 'This file has no table of contents.');
+      } else {
+        const rows = bookmarks.map((m, i) => el('div', { class: 'rd-mark' }, jump(m.label, () => go(m.section, m.frac)),
+          btn('✕', 'Delete bookmark', () => { bookmarks.splice(i, 1); c.save(); openPanel = ''; togglePanel('marks'); })));
+        const add = btn('+ Bookmark this page', 'Add bookmark', () => {
+          bookmarks.push({ section: pos.section, frac: pos.frac, label: status.textContent + ' · ' + Math.round(c.fraction * 100) + '%' });
+          c.save(); openPanel = ''; togglePanel('marks');
+        });
+        panel('Bookmarks', [add, ...rows], '');
+      }
+      redraw();
+    }
+
+    c.onKey = (e) => {
+      if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.key !== 'Escape') return;
+      const map = { ArrowRight: rtl() ? -1 : 1, ArrowLeft: rtl() ? 1 : -1, PageDown: 1, PageUp: -1, ' ': 1 };
+      if (e.key === 'Escape') close();
+      else if (map[e.key] && source) turn(map[e.key]);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    let timer = 0;
+    c.onResize = () => { clearTimeout(timer); timer = setTimeout(() => { if (source) redraw(); }, 150); };
+    window.addEventListener('keydown', c.onKey, true);
+    window.addEventListener('resize', c.onResize);
+    let touch = null;
+    stage.addEventListener('touchstart', (e) => { touch = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (touch == null || stage.scrollWidth > stage.clientWidth + 2) return;
+      const dx = e.changedTouches[0].clientX - touch;
+      if (Math.abs(dx) > 50) turn((dx < 0 ? 1 : -1) * (rtl() ? -1 : 1));
+    }, { passive: true });
+
+    try {
+      source = await openSource(opts.name, opts.blob);
+      if (current !== c) { if (source.destroy) source.destroy(); return; }
+      c.source = source;
+    } catch (e) { fail(e); return; }
+
+    tools.append(btn('Contents', 'Table of contents', () => togglePanel('toc')), btn('Bookmarks', 'Bookmarks', () => togglePanel('marks')));
+    const toggle = (label, key, value) => {
+      const b = btn(label, label, () => { prefs[key] = !value(); b.setAttribute('aria-pressed', String(value())); redraw(); });
+      b.setAttribute('aria-pressed', String(value()));
+      return b;
+    };
+    if (isPaged()) {
+      const fit = el('select', { 'aria-label': 'Fit', onchange: (e) => { prefs.fit = e.target.value; redraw(); } },
+        el('option', { value: 'page', text: 'Fit page' }), el('option', { value: 'width', text: 'Fit width' }), el('option', { value: 'actual', text: 'Actual size' }));
+      fit.value = prefs.fit;
+      tools.append(fit,
+        btn('−', 'Zoom out', () => { prefs.zoom = Math.max(0.4, prefs.zoom / 1.2); redraw(); }),
+        btn('+', 'Zoom in', () => { prefs.zoom = Math.min(5, prefs.zoom * 1.2); redraw(); }),
+        toggle('Two pages', 'spread', () => prefs.spread), toggle('Right to left', 'rtl', rtl));
+    } else {
+      tools.append(
+        btn('A−', 'Smaller text', () => { prefs.size = Math.max(70, prefs.size - 10); redraw(); }),
+        btn('A+', 'Larger text', () => { prefs.size = Math.min(220, prefs.size + 10); redraw(); }),
+        toggle('Two pages', 'spread', () => prefs.spread));
+    }
+    slider.addEventListener('change', () => {
+      const f = Number(slider.value) / 1000;
+      if (isPaged()) go(Math.round(f * (source.count - 1)), 0);
+      else {
+        const x = Math.min(source.sections.length - 0.001, f * source.sections.length);
+        go(Math.floor(x), x % 1);
+      }
+    });
+    await queue(() => show());
+  }
+
+  root.FileCraftReader = { open, close, openSource, clean };
+})(window);

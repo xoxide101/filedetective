@@ -1,0 +1,190 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const Core = require('../js/library/core');
+const Imports = require('../js/library/imports');
+const Archive = require('../js/reader/archive');
+const Zip = require('../js/zip');
+const Art = require('../js/library/art');
+
+test('art: sidecar front, spine and back are found, and folder-wide names only when the folder holds one title', () => {
+  const files = new Map(['dune.epub', 'dune.front.jpg', 'dune-back.png', 'binder.jpg', 'back.jpg'].map((n) => [n, n]));
+  assert.deepEqual(Art.sidecars(files, 'dune', true), { front: 'dune.front.jpg', spine: 'binder.jpg', back: 'dune-back.png' });
+  assert.deepEqual(Art.sidecars(files, 'emma', false), {});
+});
+
+test('art: spine thickness and wrap cuts follow the book model', () => {
+  assert.equal(Art.geom({ shelf: 'books', pages: 400 }).spine, 25);
+  assert.equal(Art.geom({ shelf: 'music' }).spine, 10);
+  const g = Art.geom({ shelf: 'books' });
+  const [a, b] = Art.wrapCuts(g);
+  assert.ok(Math.abs(a - (1 - b)) < 1e-9 && b > a);
+});
+
+test('art: online answers keep only usable pictures and their credit', () => {
+  const found = Art.openverseResults({ results: [{ thumbnail: 'javascript:alert(1)' }, { thumbnail: 'https://api.openverse.org/t/1', title: 'Moon', creator: 'A', license: 'by', license_version: '4.0' }] });
+  assert.equal(found.length, 1);
+  assert.match(found[0].credit, /Moon · A · CC by 4\.0/);
+  assert.equal(Art.openLibraryResults({ docs: [{ cover_i: 'x"' }, { cover_i: 7, title: 'Dune' }] })[0].image, 'https://covers.openlibrary.org/b/id/7-L.jpg');
+});
+const { startServer } = require('../server/server');
+
+const item = (name, dir, extra) => Core.makeItem(Object.assign({ id: dir + name, name, path: dir + name }, extra));
+
+test('shelves follow the file type, and folders decide for PDF and text', () => {
+  assert.equal(Core.shelfFor('a.flac', 'x/a.flac'), 'music');
+  assert.equal(Core.shelfFor('a.mkv', 'x/a.mkv'), 'video');
+  assert.equal(Core.shelfFor('a.cbr', 'x/a.cbr'), 'comics');
+  assert.equal(Core.shelfFor('a.pdf', 'Magazines/a.pdf'), 'magazines');
+  assert.equal(Core.shelfFor('a.pdf', 'Newspapers/a.pdf'), 'newspapers');
+  assert.equal(Core.shelfFor('a.pdf', 'Docs/a.pdf'), 'books');
+  assert.equal(Core.shelfFor('a.exe', 'x/a.exe'), '');
+});
+
+test('names give series, numbers and dates', () => {
+  const ep = item('The.Show.S02E05.Pilot.720p.mkv', 'TV/');
+  assert.deepEqual([ep.series, ep.season, ep.index, ep.title], ['The Show', 2, 5, 'S02E05 Pilot']);
+  const comic = item('Saga 007 (2013).cbz', 'Comics/');
+  assert.deepEqual([comic.series, comic.index, comic.year], ['Saga', 7, '2013']);
+  const book = item('Ann Author - Big Saga 02 - The Middle.epub', 'Books/');
+  assert.deepEqual([book.author, book.series, book.index, book.title], ['Ann Author', 'Big Saga', 2, 'The Middle']);
+  const paper = item('Daily Bugle 2024-03-09.pdf', 'Newspapers/');
+  assert.deepEqual([paper.series, paper.date], ['Daily Bugle', '2024-03-09']);
+  const mag = item('Maker Monthly March 2023.pdf', 'Magazines/');
+  assert.deepEqual([mag.series, mag.date], ['Maker Monthly', '2023-03']);
+});
+
+test('series group in reading order and offer the next one', () => {
+  const list = ['Saga 10.cbz', 'Saga 2.cbz', 'Saga 1.cbz', 'Lone.cbz'].map((n) => item(n, 'Comics/'));
+  const g = Core.group(list, 'title');
+  assert.equal(g.length, 2);
+  assert.deepEqual(g.find((x) => x.group).items.map((x) => x.index), [1, 2, 10]);
+  assert.equal(Core.nextInSeries(list, list[1]).name, 'Saga 10.cbz');
+  assert.equal(Core.nextInSeries(list, list[0]), null);
+  const progress = { [list[0].id]: { fraction: 0.5, at: 1 }, [list[1].id]: { fraction: 1, done: true, at: 2 } };
+  assert.deepEqual(Core.continueList(list, progress).map((x) => x.name), ['Saga 10.cbz']);
+});
+
+test('Calibre folders show one card per book', () => {
+  const list = ['b.mobi', 'b.epub'].map((n) => item(n, 'Cal/Author/Book/'));
+  const merged = Core.mergeFormats(list, new Set(['Cal/Author/Book']));
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].ext, 'epub');
+  assert.deepEqual(merged[0].formats, ['epub', 'mobi']);
+});
+
+test('reads Calibre OPF, ComicInfo, Kodi nfo and iTunes XML', () => {
+  const opf = Imports.opf('<package><metadata xmlns:dc="x"><dc:title>Dune &amp; Sand</dc:title><dc:creator opf:role="aut">F. H.</dc:creator><dc:date>1965-08-01</dc:date><meta name="calibre:series" content="Dune"/><meta name="calibre:series_index" content="1.0"/></metadata></package>');
+  assert.deepEqual(opf, { title: 'Dune & Sand', author: 'F. H.', series: 'Dune', index: 1, year: '1965' });
+  const ci = Imports.comicInfo('<ComicInfo><Series>Akira</Series><Number>3</Number><Manga>YesAndRightToLeft</Manga></ComicInfo>');
+  const fb = Imports.fb2('<FictionBook><description><title-info><author><first-name>Ann</first-name><last-name>Lee</last-name></author><book-title>Tide</book-title><sequence name="Sea" number="2"/></title-info></description></FictionBook>');
+  assert.deepEqual([fb.title, fb.author, fb.series, fb.index], ['Tide', 'Ann Lee', 'Sea', 2]);
+  assert.deepEqual([ci.series, ci.index, ci.rtl], ['Akira', 3, true]);
+  const nfo = Imports.nfo('<episodedetails><title>One</title><showtitle>S</showtitle><season>1</season><episode>2</episode></episodedetails>');
+  assert.deepEqual([nfo.series, nfo.season, nfo.index], ['S', 1, 2]);
+  const tracks = Imports.itunes('<plist><dict><key>Tracks</key><dict><key>1</key><dict><key>Name</key><string>Song</string><key>Location</key><string>file:///C:/Music/Band/My%20Album/01.mp3</string></dict></dict></dict></plist>');
+  assert.equal(tracks[0].path, '/C:/Music/Band/My Album/01.mp3');
+  const matched = Imports.matchByPath([{ id: 'x', path: 'Band/My Album/01.mp3' }], tracks);
+  assert.equal(matched.get('x').title, 'Song');
+});
+
+test('XML entities declared in a DTD are not expanded', () => {
+  const d = Imports.parseXml('<!DOCTYPE a [<!ENTITY boom "BOOM">]><a>&boom;</a>');
+  assert.ok(!JSON.stringify(d).includes('"BOOM"'));
+});
+
+test('OPDS keeps downloadable books and drops script links', () => {
+  const page = Imports.opds('<feed><link rel="next" href="?p=2"/>' +
+    '<entry><title>B</title><link rel="http://opds-spec.org/acquisition" type="application/x-mobipocket-ebook" href="/b.mobi"/><link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/b.epub"/></entry>' +
+    '<entry><title>Bad</title><link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="javascript:alert(1)"/></entry>' +
+    '<entry><title>Shelf</title><link type="application/atom+xml" href="sub"/></entry></feed>', 'http://books.example/opds/');
+  assert.equal(page.books[0].url, 'http://books.example/b.epub');
+  assert.equal(page.books[1].url, '');
+  assert.equal(page.folders[0].url, 'http://books.example/opds/sub');
+  assert.equal(page.next, 'http://books.example/opds/?p=2');
+});
+
+test('reads ZIP and TAR containers', async () => {
+  const made = await Zip.make([{ name: 'p/01.txt', data: new TextEncoder().encode('hello '.repeat(50)) }]);
+  const blob = made instanceof Blob ? made : new Blob([made]);
+  const zip = await Archive.zip(blob);
+  assert.equal(zip.entries[0].name, 'p/01.txt');
+  assert.equal(new TextDecoder().decode(await zip.read(zip.entries[0])), 'hello '.repeat(50));
+
+  const tarBytes = Buffer.alloc(2048);
+  tarBytes.write('a.txt', 0);
+  tarBytes.write('00000000002\0', 124);
+  tarBytes.write('0', 156);
+  tarBytes.write('hi', 512);
+  const tar = await Archive.tar(new Blob([tarBytes]));
+  assert.equal(new TextDecoder().decode(await tar.read(tar.entries[0])), 'hi');
+});
+
+function mobiFile(text, encryption) {
+  const r0 = Buffer.alloc(16);
+  r0.writeUInt16BE(1, 0);
+  r0.writeUInt16BE(1, 8);
+  r0.writeUInt16BE(encryption, 12);
+  const header = Buffer.alloc(78 + 16 + 2);
+  header.write('BOOKMOBI', 60);
+  header.writeUInt16BE(2, 76);
+  header.writeUInt32BE(header.length, 78);
+  header.writeUInt32BE(header.length + r0.length, 86);
+  return new Blob([header, r0, Buffer.from(text)]);
+}
+
+test('opens unprotected MOBI and refuses DRM', async () => {
+  assert.equal((await Archive.mobi(mobiFile('<p>Hi</p>', 0))).html, '<p>Hi</p>');
+  await assert.rejects(Archive.mobi(mobiFile('x', 2)), Archive.DrmError);
+  assert.equal(new TextDecoder().decode(Archive.palmDocDecompress(Uint8Array.from([97, 98, 99, 0x80, 0x18, 0xe1]))), 'abcabc a');
+});
+
+test('server: raw files can be sought, and the relay only serves its own page', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-lib-'));
+  const s = await startServer({ port: 0, dataDir: path.join(root, 'data') });
+  const base = s.url.replace(/\/$/, '');
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/hop') { res.writeHead(302, { Location: '/feed' }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(req.method + ' ' + (req.headers.authorization || '') + ' ' + (req.headers.cookie || 'nocookie'));
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  try {
+    const json = async (url, init) => (await fetch(base + url, init)).json();
+    const lib = (await json('/api/libraries', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Up', upload: true }) })).library;
+    await json('/api/libraries/' + lib.id + '/files?path=a.txt', { method: 'PUT', body: '0123456789' });
+    await json('/api/libraries/' + lib.id + '/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    let rows = [];
+    for (let i = 0; !rows.length && i < 100; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      rows = (await json('/api/search?q=&library=' + lib.id)).rows;
+    }
+    const id = rows[0].id;
+    const part = await fetch(base + '/api/files/' + id + '/raw', { headers: { range: 'bytes=2-4' } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-range'), 'bytes 2-4/10');
+    assert.equal(await part.text(), '234');
+    assert.equal((await fetch(base + '/api/files/' + id + '/raw', { headers: { range: 'bytes=20-' } })).status, 416);
+
+    const target = 'http://127.0.0.1:' + upstream.address().port + '/hop';
+    const relay = (headers, url) => fetch(base + '/api/library-proxy', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, headers), body: JSON.stringify({ url: url || target, headers: { Authorization: 'Basic abc', Cookie: 'secret=1' } }) });
+    const mine = { 'x-filecraft-library': '1' };
+    const ok = await relay(mine);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(await ok.text(), 'GET Basic abc nocookie');
+    assert.equal((await relay({})).status, 403);
+    assert.equal((await relay(Object.assign({ origin: 'https://other.example' }, mine))).status, 403);
+    assert.equal((await relay(mine, 'file:///etc/passwd')).status, 400);
+    assert.equal((await relay(mine, 'http://169.254.169.254/latest')).status, 400);
+  } finally {
+    upstream.close();
+    await s.close();
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+});

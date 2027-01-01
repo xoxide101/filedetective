@@ -1,0 +1,480 @@
+/* Library sources: folders, chosen files, the local FileCraft server and other
+   library servers. Every source is read-only. API: window.FileCraftLibSources */
+(function (root) {
+  'use strict';
+
+  const Core = root.FileCraftLibCore;
+  const Imports = root.FileCraftLibImports;
+  const Store = root.FileCraftLibStore;
+
+  const MAX_ITEMS = 60000;
+  const TAG_HEAD = 512 * 1024;
+  const IMAGE = /\.(jpe?g|png|webp|gif)$/i;
+  const ITUNES = /^(itunes( music)?( library)?|library)\.xml$/i;
+
+  const memoryFiles = new Map(); // sourceId -> Map(path -> File), for chosen files
+  const sessionHandles = new Map(); // sourceId -> directory handle
+
+  const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
+  const stateKey = (item) => (item.remoteId != null ? item.source + ':' + item.remoteId : String(item.path || item.name).toLowerCase() + '|' + (item.size || 0));
+
+  /* ---------- entries: one shape for every kind of source ---------- */
+  function fileEntry(path, file) {
+    return {
+      path, name: file.name, size: file.size, mtime: file.lastModified || 0,
+      blob: async () => file,
+      head: async (n) => new Uint8Array(await file.slice(0, n).arrayBuffer()),
+    };
+  }
+
+  async function walkHandle(dir, prefix, out, onProgress) {
+    for await (const handle of dir.values()) {
+      if (out.length >= MAX_ITEMS) return;
+      if (handle.name.startsWith('.') || handle.name === '$RECYCLE.BIN' || handle.name === 'node_modules') continue;
+      const path = prefix + handle.name;
+      if (handle.kind === 'directory') {
+        try { await walkHandle(handle, path + '/', out, onProgress); } catch (e) { /* unreadable folder */ }
+      } else if (Core.shelfFor(handle.name, path) || IMAGE.test(handle.name) || /\.(opf|nfo|xml)$/i.test(handle.name)) {
+        try { out.push(fileEntry(path, await handle.getFile())); } catch (e) { continue; }
+        if (out.length % 200 === 0) onProgress('Found ' + out.length + ' files…');
+      }
+    }
+  }
+
+  async function serverEntries(onProgress) {
+    const out = [];
+    let health;
+    try { health = await (await fetch('/api/health')).json(); } catch (e) { health = null; }
+    if (!health) throw new Error('The FileCraft server is not running. Start it with "npm start" and open the page from it.');
+    for (let offset = 0; offset < MAX_ITEMS;) {
+      const res = await fetch('/api/search?sort=name&limit=100&offset=' + offset);
+      if (!res.ok) throw new Error('The server search failed (' + res.status + ').');
+      const data = await res.json();
+      for (const r of data.rows) {
+        const url = '/api/files/' + r.id + '/raw';
+        out.push({
+          path: (r.libraryName || 'server') + '/' + r.relPath, name: r.name, size: r.size, mtime: r.mtimeMs, url,
+          blob: async () => { const x = await fetch(url); if (!x.ok) throw new Error('The server could not read this file.'); return x.blob(); },
+          head: async (n) => new Uint8Array(await (await fetch(url + '?head=' + n)).arrayBuffer()),
+        });
+      }
+      offset += data.rows.length;
+      onProgress('Read ' + offset + ' of ' + data.total + ' catalog entries…');
+      if (!data.rows.length || offset >= data.total) break;
+    }
+    return out;
+  }
+
+  const text = async (entry) => {
+    const b = await entry.blob();
+    return b.size > 40 * 1024 * 1024 ? '' : b.text();
+  };
+
+  /* ---------- scan: entries -> library items, reading other apps' metadata ---------- */
+  async function buildItems(sourceId, entries, onProgress) {
+    const byDir = new Map();
+    for (const e of entries) {
+      const d = dirOf(e.path);
+      if (!byDir.has(d)) byDir.set(d, new Map());
+      byDir.get(d).set(e.name.toLowerCase(), e);
+    }
+    const calibreDirs = new Set();
+    const items = [];
+    const cache = new Map();
+    const meta = async (entry, parse) => {
+      if (!cache.has(entry)) {
+        try { cache.set(entry, parse(await text(entry))); } catch (e) { cache.set(entry, {}); }
+      }
+      return cache.get(entry);
+    };
+    const media = entries.filter((e) => Core.shelfFor(e.name, e.path));
+    let done = 0;
+    for (const e of media) {
+      if (++done % 50 === 0) onProgress('Reading details ' + done + ' of ' + media.length + '…');
+      const dir = dirOf(e.path);
+      const files = byDir.get(dir);
+      const stem = Core.stem(e.name).toLowerCase();
+      const item = Core.makeItem({ id: sourceId + '\u0001' + e.path, source: sourceId, path: e.path, name: e.name, size: e.size, mtime: e.mtime, added: e.mtime, url: e.url });
+      const sidecar = ['-poster', '-cover', ''].map((s) => ['.jpg', '.jpeg', '.png', '.webp'].map((x) => files.get(stem + s + x)).find(Boolean)).find(Boolean)
+        || ['cover.jpg', 'poster.jpg', 'folder.jpg', 'cover.png', 'poster.png', 'folder.png'].map((n) => files.get(n)).find(Boolean);
+      if (sidecar) { item.coverPath = sidecar.path; if (sidecar.url) item.coverUrl = sidecar.url; }
+      if (root.FileCraftArtModel) {
+        const shared = item.shelf === 'music' || new Set(Array.from(files.values()).filter((f) => Core.shelfFor(f.name, f.path)).map((f) => Core.stem(f.name).toLowerCase())).size === 1;
+        const found = root.FileCraftArtModel.sidecars(files, stem, shared);
+        if (found.front) { item.coverPath = found.front.path; if (found.front.url) item.coverUrl = found.front.url; }
+        for (const face of ['spine', 'back']) if (found[face]) item.art = Object.assign({}, item.art, { [face]: { path: found[face].path, url: found[face].url || '' } });
+      }
+
+      if (item.shelf === 'music') {
+        if (root.FileCraftAlbums) {
+          try {
+            let tags = root.FileCraftAlbums.parseTags(await e.head(TAG_HEAD));
+            if (!tags.title && !tags.album && e.size > TAG_HEAD && e.size < 30 * 1024 * 1024) tags = root.FileCraftAlbums.parseTags(await e.head(e.size));
+            Core.applyMeta(item, { title: tags.title, artist: tags.artist, albumArtist: tags.albumArtist, album: tags.album, year: tags.year, index: parseInt(tags.track, 10) || null, disc: parseInt(tags.disc, 10) || null });
+          } catch (err) { /* keep the file name */ }
+        }
+        if (!item.album) item.album = e.path.split('/').slice(-2, -1)[0] || '';
+      } else if (item.shelf === 'video') {
+        const videos = Array.from(files.keys()).filter((n) => Core.VIDEO.test(n)).length;
+        const nfo = files.get(stem + '.nfo') || (videos === 1 ? files.get('movie.nfo') : null);
+        if (nfo) Core.applyMeta(item, await meta(nfo, Imports.nfo));
+        const parent = byDir.get(dirOf(dir.slice(0, -1)));
+        const show = files.get('tvshow.nfo') || (parent && parent.get('tvshow.nfo'));
+        if (show && item.season != null) Core.applyMeta(item, { series: (await meta(show, Imports.nfo)).title || '' });
+      } else {
+        const opf = files.get('metadata.opf');
+        if (item.ext === 'fb2') {
+          try {
+            const bytes = await e.head(64 * 1024);
+            const declared = /encoding=["']([\w-]+)["']/.exec(new TextDecoder().decode(bytes.subarray(0, 200)));
+            Core.applyMeta(item, Imports.fb2(new TextDecoder(declared ? declared[1] : 'utf-8').decode(bytes)));
+          } catch (err) { /* unknown encoding: keep the file name */ }
+        }
+        if (opf) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, await meta(opf, Imports.opf)); }
+        const info = files.get('comicinfo.xml');
+        if (info && item.shelf === 'comics') {
+          const m = await meta(info, Imports.comicInfo);
+          Core.applyMeta(item, { series: m.series, author: m.author, rtl: m.rtl });
+        }
+        if ((item.ext === 'cbz') && root.FileCraftArchive) {
+          try {
+            const zip = await root.FileCraftArchive.zip(await e.blob());
+            const inner = zip.entries.find((x) => /(^|\/)comicinfo\.xml$/i.test(x.name));
+            if (inner) Core.applyMeta(item, Imports.comicInfo(new TextDecoder().decode(await zip.read(inner))));
+          } catch (err) { /* damaged archive: list it by name */ }
+        }
+      }
+      items.push(item);
+    }
+
+    for (const e of entries) {
+      if (!ITUNES.test(e.name)) continue;
+      try {
+        const xml = await text(e);
+        if (xml.indexOf('<plist') !== -1) applyItunes(items, xml);
+      } catch (err) { /* not an iTunes library */ }
+    }
+    return Core.mergeFormats(items, calibreDirs);
+  }
+
+  function applyItunes(items, xml) {
+    const matched = Imports.matchByPath(items.filter((i) => i.shelf === 'music'), Imports.itunes(xml));
+    for (const item of items) {
+      const r = matched.get(item.id);
+      if (r) Core.applyMeta(item, { title: r.title, artist: r.artist, albumArtist: r.albumArtist, album: r.album, index: r.index, disc: r.disc, year: r.year });
+    }
+    return matched.size;
+  }
+
+  async function replaceItems(source, items) {
+    const old = (await Store.all('items')).filter((i) => i.source === source.id);
+    const keep = new Map(items.map((i) => [i.id, i]));
+    for (const o of old) {
+      const next = keep.get(o.id);
+      if (next) next.added = o.added;
+      if (!next || next.size !== o.size || next.mtime !== o.mtime || next.coverPath !== o.coverPath) await Store.del('covers', o.id);
+      if (!next) await Store.del('items', o.id);
+    }
+    await Store.putItems(items);
+    source.count = items.length;
+    source.scannedAt = Date.now();
+    await Store.put('sources', source.id, source);
+  }
+
+  /* ---------- adding and rescanning ---------- */
+  const canPickFolders = () => typeof root.showDirectoryPicker === 'function';
+
+  async function scanHandle(source, handle, onProgress) {
+    const entries = [];
+    await walkHandle(handle, handle.name + '/', entries, onProgress);
+    await replaceItems(source, await buildItems(source.id, entries, onProgress));
+    return source;
+  }
+
+  async function addFolder(onProgress) {
+    const handle = await root.showDirectoryPicker({ mode: 'read' });
+    const sources = await Store.all('sources');
+    let source = null;
+    for (const s of sources) {
+      if (s.type === 'folder' && s.handle && s.handle.isSameEntry && await s.handle.isSameEntry(handle)) source = s;
+    }
+    source = source || { id: newId(), type: 'folder', name: handle.name, handle };
+    sessionHandles.set(source.id, handle);
+    return scanHandle(source, handle, onProgress);
+  }
+
+  /* Fallback where folders cannot be remembered: the browser hands over File objects. */
+  async function addFiles(fileList, onProgress) {
+    const files = Array.from(fileList);
+    if (!files.length) return null;
+    const first = files[0].webkitRelativePath || '';
+    const name = first ? first.split('/')[0] : files.length + ' chosen files';
+    const sources = await Store.all('sources');
+    const source = sources.find((s) => s.type === 'files' && first && s.name === name) || { id: newId(), type: 'files', name };
+    const entries = files.map((f) => fileEntry(f.webkitRelativePath || f.name, f));
+    memoryFiles.set(source.id, new Map(files.map((f) => [f.webkitRelativePath || f.name, f])));
+    await replaceItems(source, await buildItems(source.id, entries, onProgress));
+    return source;
+  }
+
+  async function addServer(onProgress) {
+    const entries = await serverEntries(onProgress);
+    const sources = await Store.all('sources');
+    const source = sources.find((s) => s.type === 'server') || { id: 'server', type: 'server', name: 'This FileCraft server' };
+    await replaceItems(source, await buildItems(source.id, entries, onProgress));
+    return source;
+  }
+
+  /* ---------- other library servers (only ever the address the user typed) ---------- */
+  function authHeaders(config, url) {
+    const h = {};
+    /* Credentials go to the configured origin only, never to a link found in a feed. */
+    try { if (new URL(url).origin !== new URL(config.url).origin) return h; } catch (e) { return h; }
+    if (config.type === 'opds' && config.username) {
+      const bytes = new TextEncoder().encode(config.username + ':' + (config.password || ''));
+      h.Authorization = 'Basic ' + btoa(String.fromCharCode(...bytes));
+    }
+    if (config.type === 'audiobookshelf') h.Authorization = 'Bearer ' + config.token;
+    if (config.type === 'jellyfin' || config.type === 'plex' || config.type === 'audiobookshelf') h.Accept = 'application/json';
+    return h;
+  }
+
+  async function remoteFetch(config, url) {
+    const headers = authHeaders(config, url);
+    let res;
+    if (config.viaProxy) {
+      res = await fetch('/api/library-proxy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FileCraft-Library': '1' }, body: JSON.stringify({ url, headers }) });
+    } else {
+      try { res = await fetch(url, { headers, credentials: 'omit', referrerPolicy: 'no-referrer' }); }
+      catch (e) { throw new Error('The browser could not reach that server. If the address is right, open FileCraft from its local server and tick "Relay through this computer".'); }
+    }
+    if (!res.ok) throw new Error('The library server answered ' + res.status + (res.status === 401 ? ' (check the user name, password or key)' : '') + '.');
+    return res;
+  }
+
+  async function remoteRecords(config, onProgress) {
+    const base = config.url.replace(/\/+$/, '');
+    const json = async (url) => (await remoteFetch(config, url)).json();
+    if (config.type === 'opds') {
+      const origin = new URL(config.url).origin;
+      const queue = [config.url];
+      const seen = new Set();
+      const books = new Map();
+      while (queue.length && seen.size < 300 && books.size < 10000) {
+        const url = queue.shift();
+        if (!url || seen.has(url) || new URL(url).origin !== origin) continue;
+        seen.add(url);
+        const page = Imports.opds(await (await remoteFetch(config, url)).text(), url);
+        for (const b of page.books) books.set(b.remoteId, b);
+        queue.push(page.next, ...page.folders.map((f) => f.url));
+        onProgress('Read ' + books.size + ' books from ' + seen.size + ' catalog pages…');
+      }
+      return Array.from(books.values()).map((b) => Object.assign(b, { shelf: '' }));
+    }
+    if (config.type === 'jellyfin') {
+      return Imports.jellyfin(await json(base + '/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Audio,Book&Fields=Path&Limit=' + MAX_ITEMS + '&api_key=' + encodeURIComponent(config.token)), base, config.token);
+    }
+    if (config.type === 'plex') {
+      const t = 'X-Plex-Token=' + encodeURIComponent(config.token);
+      const sections = ((await json(base + '/library/sections?' + t)).MediaContainer || {}).Directory || [];
+      const out = [];
+      for (const s of sections) {
+        const type = s.type === 'show' ? '&type=4' : s.type === 'artist' ? '&type=10' : s.type === 'movie' ? '' : null;
+        if (type === null) continue;
+        onProgress('Reading ' + s.title + '…');
+        out.push(...Imports.plex(await json(base + '/library/sections/' + encodeURIComponent(s.key) + '/all?' + t + type), base, config.token));
+      }
+      return out;
+    }
+    if (config.type === 'audiobookshelf') {
+      const out = [];
+      const libs = (await json(base + '/api/libraries')).libraries || [];
+      for (const lib of libs) {
+        const list = (await json(base + '/api/libraries/' + encodeURIComponent(lib.id) + '/items?limit=0')).results || [];
+        let n = 0;
+        for (const x of list.slice(0, 3000)) {
+          onProgress('Reading ' + lib.name + ' ' + (++n) + ' of ' + list.length + '…');
+          out.push(...Imports.audiobookshelf({ results: [await json(base + '/api/items/' + encodeURIComponent(x.id) + '?expanded=1')] }, base, config.token));
+        }
+      }
+      return out;
+    }
+    throw new Error('Unknown server type.');
+  }
+
+  async function addRemote(config, onProgress, existing) {
+    const url = new URL(config.url);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('The address must start with http:// or https://.');
+    const source = existing || { id: newId(), type: 'remote', name: config.name || config.type + ' · ' + url.host };
+    source.config = config;
+    const records = await remoteRecords(config, onProgress);
+    const items = records.slice(0, MAX_ITEMS).map((r) => {
+      const name = (r.title || 'Untitled') + (r.ext ? '.' + r.ext : '');
+      const item = Core.makeItem({ id: source.id + '\u0001' + r.remoteId, source: source.id, remoteId: r.remoteId, name, path: name, shelf: r.shelf || Core.shelfFor(name, name) || 'books', added: Date.now() });
+      const known = Object.assign({}, r);
+      delete known.shelf;
+      Core.applyMeta(item, known);
+      return item;
+    });
+    await replaceItems(source, items);
+    return source;
+  }
+
+  /* Rescan one source. Returns false when the user has to choose the files again. */
+  async function rescan(source, onProgress) {
+    if (source.type === 'server') { await addServer(onProgress); return true; }
+    if (source.type === 'remote') { await addRemote(source.config, onProgress, source); return true; }
+    if (source.type === 'folder') {
+      const handle = await folderHandle(source, true);
+      await scanHandle(source, handle, onProgress);
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- opening a scanned file again ---------- */
+  async function folderHandle(source, ask) {
+    const handle = sessionHandles.get(source.id) || source.handle;
+    if (!handle) throw new Error('Add the folder "' + source.name + '" again.');
+    if (handle.queryPermission && (await handle.queryPermission({ mode: 'read' })) !== 'granted') {
+      if (!ask || (await handle.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('FileCraft needs your permission to read "' + source.name + '" again.');
+    }
+    return handle;
+  }
+
+  /* The bytes of a file in a local source. `ask` is true after a click, so the
+     browser may show its permission prompt. */
+  async function localFile(source, path, ask) {
+    if (source.type === 'files') {
+      const f = memoryFiles.get(source.id) && memoryFiles.get(source.id).get(path);
+      if (!f) throw new Error('Choose "' + source.name + '" again (Sources → Choose again). This browser cannot keep access after a reload.');
+      return f;
+    }
+    let dir = await folderHandle(source, ask);
+    const parts = path.split('/').slice(1);
+    const name = parts.pop();
+    for (const p of parts) dir = await dir.getDirectoryHandle(p);
+    return (await dir.getFileHandle(name)).getFile();
+  }
+
+  async function blobFor(item, ask) {
+    const source = await Store.get('sources', item.source);
+    if (!source) throw new Error('This source was removed.');
+    if (source.type === 'folder' || source.type === 'files') return localFile(source, item.path, ask);
+    const res = source.type === 'remote' ? await remoteFetch(source.config, item.url) : await fetch(item.url);
+    if (!res.ok) throw new Error('The server could not read this file.');
+    return res.blob();
+  }
+
+  /* A URL a media element can play. Call revoke() when finished. */
+  async function mediaUrl(item) {
+    const source = await Store.get('sources', item.source);
+    const direct = source && (source.type === 'server' || (source.type === 'remote' && !Object.keys(authHeaders(source.config, item.url)).some((k) => k === 'Authorization') && !source.config.viaProxy));
+    if (direct) return { url: item.url, revoke() {} };
+    const url = URL.createObjectURL(await blobFor(item, true));
+    return { url, revoke: () => URL.revokeObjectURL(url) };
+  }
+
+  /* ---------- covers ---------- */
+  async function shrink(blob) {
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, 320 / bmp.width);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * scale));
+    c.height = Math.max(1, Math.round(bmp.height * scale));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.82));
+  }
+
+  async function embeddedCover(item) {
+    if (item.shelf === 'music') {
+      if (!root.FileCraftTagWrite) return null;
+      const file = await blobFor(item, false);
+      if (file.size > 60 * 1024 * 1024) return null;
+      const r = root.FileCraftTagWrite.readCover(new Uint8Array(await file.arrayBuffer()));
+      return r && r.cover ? new Blob([r.cover.bytes], { type: r.cover.mime }) : null;
+    }
+    const A = root.FileCraftArchive;
+    if (item.ext === 'cbz' || item.ext === 'epub') {
+      const zip = await A.zip(await blobFor(item, false));
+      const images = zip.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
+      let pick = images[0];
+      if (item.ext === 'epub') pick = images.find((e) => /cover/i.test(e.name)) || images[0];
+      return pick ? new Blob([await zip.read(pick)]) : null;
+    }
+    if (item.ext === 'mobi' || item.ext === 'azw' || item.ext === 'azw3') {
+      const book = await A.mobi(await blobFor(item, false));
+      return book.images[0] ? new Blob([book.images[0]]) : null;
+    }
+    if (item.ext === 'fb2') {
+      const file = await blobFor(item, false);
+      const xml = await file.text();
+      const ref = /<coverpage>[\s\S]*?href="#([^"]+)"/.exec(xml);
+      if (!ref) return null;
+      const bin = new RegExp('<binary[^>]*id="' + ref[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*>([^<]+)</binary>').exec(xml);
+      return bin ? new Blob([Uint8Array.from(atob(bin[1].replace(/\s+/g, '')), (c) => c.charCodeAt(0))]) : null;
+    }
+    if (item.ext === 'pdf' && root.pdfjsLib) {
+      const file = await blobFor(item, false);
+      if (file.size > 80 * 1024 * 1024) return null;
+      root.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', location.href).href;
+      const doc = await root.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+      try {
+        const page = await doc.getPage(1);
+        const vp = page.getViewport({ scale: 320 / page.getViewport({ scale: 1 }).width });
+        const c = document.createElement('canvas');
+        c.width = vp.width; c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        return await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.82));
+      } finally { doc.destroy(); }
+    }
+    return null;
+  }
+
+  /* Spine or back art found beside the file, or inside an EPUB/comic archive. Never prompts for permission. */
+  async function artFile(item, face) {
+    const source = await Store.get('sources', item.source);
+    if (!source) return null;
+    const side = item.art && item.art[face];
+    if (side) {
+      if (!side.url) return localFile(source, side.path, false);
+      return (source.type === 'remote' ? await remoteFetch(source.config, side.url) : await fetch(side.url)).blob();
+    }
+    if ((item.ext === 'cbz' || item.ext === 'epub') && (source.type === 'folder' || source.type === 'files')) {
+      const zip = await root.FileCraftArchive.zip(await blobFor(item, false));
+      const named = new RegExp('(^|[/_. -])' + (face === 'back' ? 'back([_ -]?cover)?' : 'spine') + '\\.(jpe?g|png|webp|gif)$', 'i');
+      const hit = zip.entries.find((e) => named.test(e.name) && !e.name.startsWith('__MACOSX'));
+      if (hit) return new Blob([await zip.read(hit)]);
+    }
+    return null;
+  }
+
+  /* Cached thumbnail, or null. Never prompts for permission. A front the person chose wins. */
+  async function coverFor(item) {
+    const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
+    if (own) return own.blob;
+    const cached = await Store.get('covers', item.id);
+    if (cached !== undefined) return cached || null;
+    let blob = null;
+    try {
+      const source = await Store.get('sources', item.source);
+      if (item.coverUrl) blob = await (source.type === 'remote' ? await remoteFetch(source.config, item.coverUrl) : await fetch(item.coverUrl)).blob();
+      else if (item.coverPath) blob = await localFile(source, item.coverPath, false);
+      else if (source.type === 'folder' || source.type === 'files') blob = await embeddedCover(item);
+      if (blob) blob = await shrink(blob);
+    } catch (e) {
+      if (/permission|again/i.test(e.message)) return null; // try again once access returns
+      blob = null;
+    }
+    await Store.put('covers', item.id, blob || false);
+    return blob;
+  }
+
+  root.FileCraftLibSources = {
+    canPickFolders, addFolder, addFiles, addServer, addRemote, rescan, applyItunes, buildItems,
+    blobFor, mediaUrl, coverFor, artFile, stateKey,
+    forget: (id) => { memoryFiles.delete(id); sessionHandles.delete(id); return Store.removeSource(id); },
+  };
+})(window);
