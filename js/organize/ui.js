@@ -12,7 +12,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const canPick = () => typeof window.showDirectoryPicker === 'function';
 
-  const S = { src: null, root: null, type: 'mixed', into: false, roles: {}, categories: {}, plan: null, busy: false, cfgCat: 'discographies', journal: null, changesOnly: true };
+  const S = { src: null, root: null, type: 'mixed', into: false, roles: {}, categories: {}, plan: null, busy: false, cfgCat: 'discographies', changesOnly: true };
   let store = loadStore();
   let el = null;
 
@@ -23,7 +23,7 @@
   }
   function saveStore() { try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch (e) { say('Settings could not be saved in this browser.'); } }
 
-  /* ---------- remembered music folder and undo journal ---------- */
+  /* ---------- remembered music folder ---------- */
   function idb(mode, fn) {
     return new Promise((resolve, reject) => {
       const open = indexedDB.open(DB_NAME, 1);
@@ -220,11 +220,11 @@
         await Tw.moveFileBetween(job[s.fromDir], s.from, job[s.toDir], s.to);
         done.push(s);
       } catch (e) { job.errors.push(s.label + ': ' + e.message); }
-      if (done.length % 25 === 1) await kvSet('journal', job);
+      if (done.length % 25 === 1 && job.run) await job.run.save();
       if ((done.length + job.errors.length) % 20 === 0) say('Moving files: ' + done.length + ' of ' + steps.length + '…');
     }
     for (const key of ['src', 'dst']) await Tw.removeEmptyDirs(job[key], done.filter((s) => s.fromDir === key).map((s) => dirsOfPath(s.from).join('/')), job.keep);
-    await kvSet('journal', job);
+    if (job.run) await job.run.save();
   }
   async function apply() {
     if (!S.plan || S.busy || !S.src.handle) return;
@@ -232,10 +232,15 @@
     if (!rows.length) return;
     const src = S.src.handle, dst = S.plan.into ? S.root : S.src.handle;
     if (!(await allowWrite(src)) || !(await allowWrite(dst))) { say('Edit access was not allowed. Nothing was moved.'); return; }
-    if (!window.confirm('Move or rename ' + rows.length + ' files' + (S.plan.into ? ' into “' + dst.name + '”' : ' inside “' + src.name + '”') + '?\n\nNo file is overwritten. You can undo this with “Undo last run”.')) return;
+    const U = window.FileCraftUndo;
+    if (!window.confirm('Move or rename ' + rows.length + ' files' + (S.plan.into ? ' into “' + dst.name + '”' : ' inside “' + src.name + '”') + '?\n\nNo file is overwritten. ' + (U ? U.note() : 'There is no undo record in this page.'))) return;
     S.busy = true;
-    const job = { when: Date.now(), src, dst, phases: [], errors: [], keep: S.plan.into ? Org.skeleton(store.config) : [] };
+    const job = { when: Date.now(), src, dst, phases: [], errors: [], keep: S.plan.into ? Org.skeleton(store.config) : [], run: null };
     try {
+      if (U) {
+        job.run = await U.begin({ kind: 'organize', source: 'organize', label: 'Organize music', dirName: src.name, src, dst, phases: job.phases, keep: job.keep });
+        await job.run.save();
+      }
       const sources = new Set(rows.filter((r) => r.inRoot).map((r) => r.from.toLowerCase()));
       const tmp = '.fc-organize-' + job.when.toString(36);
       const first = [], second = [];
@@ -249,13 +254,12 @@
       if (first.length) await runPhase(job, first);
       const held = new Set(job.phases[0] && first.length ? job.phases[0].map((s) => s.to) : []);
       await runPhase(job, second.filter((s) => !s.from.startsWith(tmp + '/') || held.has(s.from)));
-      S.journal = job;
       const moved = job.phases[job.phases.length - 1].length;
       say(moved + ' files moved or renamed.' + (job.errors.length ? ' ' + job.errors.length + ' failed: ' + job.errors.slice(0, 5).join(' · ') : ''));
     } catch (e) {
-      S.journal = job;
       say('Stopped: ' + e.message + ' Press “Undo last run” to put files back.');
     }
+    if (job.run) await job.run.end();
     S.plan = null;
     await rescan();
     S.busy = false;
@@ -268,25 +272,17 @@
     catch (e) { S.src = null; }
   }
   async function undo() {
-    const Tw = window.FileCraftTagWrite;
-    const job = S.journal || await kvGet('journal');
-    if (!job || S.busy) { if (!job) say('There is nothing to undo.'); return; }
-    if (!(await allowWrite(job.src)) || !(await allowWrite(job.dst))) { say('Edit access was not allowed.'); return; }
-    const total = job.phases.reduce((n, p) => n + p.length, 0);
-    if (!window.confirm('Undo the run from ' + new Date(job.when).toLocaleString() + '? Files go back to their old names and folders.')) return;
+    const U = window.FileCraftUndo;
+    if (S.busy || !U) return;
+    await U.ready;
+    const job = (await U.list()).find((e) => e.kind === 'organize' && !e.undone);
+    if (!job) { say('There is nothing to undo.'); return; }
+    if (!(await U.allow(job))) { say('Edit access was not allowed.'); return; }
+    if (!window.confirm('Undo the run from ' + new Date(job.when).toLocaleString() + ' in “' + job.dirName + '”? Files go back to their old names and folders.')) return;
     S.busy = true;
-    const errors = [];
-    let back = 0;
-    for (const phase of job.phases.slice().reverse()) {
-      for (const s of phase.slice().reverse()) {
-        try { await Tw.moveFileBetween(job[s.toDir], s.to, job[s.fromDir], s.from); back++; }
-        catch (e) { errors.push(s.from + ': ' + e.message); }
-      }
-      for (const key of ['src', 'dst']) await Tw.removeEmptyDirs(job[key], phase.filter((s) => s.toDir === key).map((s) => dirsOfPath(s.to).join('/')), job.keep);
-    }
-    S.journal = null;
-    await idb('readwrite', (st) => st.delete('journal')).catch(() => null);
-    say(errors.length ? errors.length + ' of ' + total + ' steps could not be undone: ' + errors.slice(0, 5).join(' · ') : 'Undone. ' + (back ? 'Files are back where they were.' : 'Nothing had been moved.'));
+    const total = U.count(job);
+    const r = await U.undo(job.id);
+    say(r.errors.length ? r.errors.length + ' of ' + total + ' steps could not be undone: ' + r.errors.slice(0, 5).join(' · ') : 'Undone. ' + (r.done.length ? 'Files are back where they were.' : 'Nothing had been moved.'));
     S.plan = null;
     await rescan();
     S.busy = false;

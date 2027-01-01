@@ -949,7 +949,7 @@
         await refreshFilesModal();
         toast('Renamed folder database file to ' + out.dbFile + '.');
       } else if (action === 'delete') {
-        if (!window.confirm('Delete this folder database file from the folder? The source and its indexed files stay.')) return;
+        if (!window.confirm('Delete this folder database file from the folder? The source and its indexed files stay. This cannot be undone here; “Save file” can write a new one.')) return;
         await window.FileCraftBrowser.deleteFolderFile(libId, db);
         if (db === L.db) await refreshLibraries();
         await refreshFilesModal();
@@ -1737,6 +1737,7 @@
       else if (!picked.length) txt = 'No ticked names change. Tick a name in the table above to rename it.';
       else txt = (bits.length ? bits.join(', and ') + '.' : 'No ticked names change.') + ' ' + actRows.length + ' of ' + rows.length + ' name' + (rows.length === 1 ? '' : 's') + ' ' + (actRows.length === 1 ? 'is' : 'are') + ' ticked.';
       if (c.notes && c.notes.length) txt += ' ' + c.notes.join(' ');
+      if (picked.length && bits.length && window.FileCraftUndo) txt += ' ' + window.FileCraftUndo.note() + (zipRows.length ? ' ZIP archives over ' + Math.round(window.FileCraftUndo.ZIP_BACKUP_MAX / 1048576) + ' MB get their old names back, but not byte-for-byte.' : '');
       sum.textContent = txt;
     }
     const btn = document.querySelector('[data-action="lib-clean-run"]');
@@ -1796,6 +1797,7 @@
         : (zipCount ? 'Rewrote ' + zipCount + ' ZIP archive' + (zipCount === 1 ? '' : 's') + ' in ' + name + '.' : 'No names changed in ' + name + '.');
       if (entriesRenamed) msg += ' Changed ' + entriesRenamed + ' name' + (entriesRenamed === 1 ? '' : 's') + ' inside the archives.';
       if (errors.length) msg += ' ' + errors.length + ' not changed: ' + errors[0];
+      if (res.undoId) msg += res.undoSaved ? ' To undo: Undo history (top bar).' : ' To undo: Undo history, before you reload this page.';
       toast(msg);
     } catch (e) {
       c.busy = false;
@@ -3889,6 +3891,12 @@
   function initCatalog() {
     document.addEventListener('click', onActionClick);
     window.addEventListener('fc-library-open', openLibrary);
+    window.addEventListener('fc-undone', (e) => {
+      const k = e.detail && e.detail.kind;
+      if (!L.open || (k !== 'clean' && k !== 'dbfile') || e.detail.db !== L.db) return;
+      L.activeWasBusy = false;
+      refreshLibraries().then(loadActive).catch(() => {});
+    });
     document.addEventListener('click', (e) => {
       if (L.storeMode !== 'browser' || !L.open) return;
       const a = e.target.closest && e.target.closest('#fc-lib-export, #fc-lib-export-csv');

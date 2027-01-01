@@ -716,6 +716,9 @@
     const done = [], errors = [], used = new Set();
     let nameChanged = 0, foldersRenamed = 0, entriesRenamed = 0, zipCount = 0;
     let savedDone = 0, savedAt = Date.now();
+    /* Every change is written to the Undo history as it happens. */
+    const Undo = window.FileCraftUndo;
+    const run = Undo ? await Undo.begin({ kind: 'clean', source: 'clean', label: 'Clean names in "' + lib.name + '"', dirName: handle.name || lib.name, dirHandle: handle, db: db.slug, libId: lib.id }) : null;
     const folderMap = new Map(); /* scan-time folder rel -> its new rel after this clean */
     const mapRel = (rel) => {
       const s = String(rel || '');
@@ -792,6 +795,7 @@
         used.add(wantRel.toLowerCase());
         foldersRenamed++;
         done.push({ oldRel: oldRel0, newRel: wantRel, kind: 'folder', id: frec.id });
+        if (run) await run.add({ t: 'folder', oldRel: curOld, newRel: wantRel });
       } catch (e) {
         errors.push(oldRel0 + ': ' + (e && e.message ? e.message : String(e)));
       }
@@ -883,6 +887,7 @@
           used.add(newRel.toLowerCase());
           nameChanged++;
           done.push({ oldRel: oldRel0, newRel: newRel, id: rec.id });
+          if (run) await run.add({ t: 'file', oldRel: oldRel, newRel: newRel });
           continue;
         }
         const oldBytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
@@ -919,6 +924,7 @@
           entriesRenamed += n; zipCount++;
           if (newBase !== oldBase) nameChanged++;
           done.push({ oldRel: oldRel0, newRel: newRel, id: rec.id, entries: n });
+          if (run) await run.add({ t: 'file', oldRel: oldRel, newRel: newRel, afterSize: rebuilt.length, zip: Array.from(entryMap).filter((x) => x[0] !== x[1]).map((x) => ({ oldName: x[0], newName: x[1] })), backup: oldBytes.length <= zipBackupMax() ? oldBytes : null });
           continue;
         }
         throw new Error('nothing to rename.');
@@ -926,12 +932,45 @@
         errors.push(oldRel + ': ' + (e && e.message ? e.message : String(e)));
       }
     }
+    const kept = run ? await run.end() : null;
     if (done.length) {
       lib.updatedAt = Date.now();
       await autoSaveFolderFiles(db);
       await putDb(db);
     }
-    return { ok: true, renamed: done.length, foldersRenamed, nameChanged, entriesRenamed, zipCount, changed: done, errors, library: libOut(db, lib) };
+    return { ok: true, renamed: done.length, foldersRenamed, nameChanged, entriesRenamed, zipCount, changed: done, errors, undoId: kept ? kept.id : '', undoSaved: kept ? kept.saved : false, library: libOut(db, lib) };
+  }
+  function zipBackupMax() { return (window.FileCraftUndo && window.FileCraftUndo.ZIP_BACKUP_MAX) || 0; }
+  /* After an undo, move the stored paths back so the source keeps what it knows about each file. */
+  async function restoreNames(dbSlug, libId, steps) {
+    const { db } = await resolveDb(dbSlug);
+    const lib = db.libraries.find((l) => l.id === Number(libId));
+    if (!lib) return false;
+    const base = (p) => p.slice(p.lastIndexOf('/') + 1);
+    for (const s of steps) {
+      const from = s.oldName, to = s.newName;
+      const swap = (rel) => rel === from ? to : (s.kind === 'folder' && String(rel).indexOf(from + '/') === 0 ? to + rel.slice(from.length) : rel);
+      for (const f of db.files) {
+        if (f.libraryId !== lib.id) continue;
+        const np = swap(f.relPath);
+        f.folderRel = swap(f.folderRel || '');
+        if (np === f.relPath) continue;
+        f.relPath = np; f.name = base(np);
+        f.ext = f.name.indexOf('.') > 0 ? f.name.slice(f.name.lastIndexOf('.') + 1).toLowerCase() : '';
+        if (s.kind !== 'folder') f.mtimeMs = Date.now();
+      }
+      if (s.kind !== 'folder') continue;
+      for (const fo of db.folders) {
+        if (fo.libraryId !== lib.id) continue;
+        fo.parentRel = swap(fo.parentRel || '');
+        const np = swap(fo.relPath);
+        if (np !== fo.relPath) { fo.relPath = np; fo.name = base(np); }
+      }
+    }
+    lib.updatedAt = Date.now();
+    await autoSaveFolderFiles(db);
+    await putDb(db);
+    return true;
   }
 
   async function readBytesFrom(db, lib, relPath) {
@@ -1645,7 +1684,7 @@
     if (!ok) throw err(409, lib.dbError || 'Could not write the database file.');
     return libOut(db, lib);
   }
-  async function renameFolderFile(libId, newName, dbSlug) {
+  async function renameFolderFile(libId, newName, dbSlug, noRecord) {
     const { db, lib, handle } = await folderFileCtx(libId, dbSlug);
     if (!handle) throw err(409, 'This folder has no folder file link. Use Add folder to make one.');
     let clean = String(newName || '').trim().replace(/^.*[\\/]/, '');
@@ -1659,6 +1698,7 @@
     if (!ok) { lib.dbFile = old; throw err(409, lib.dbError || 'Could not write the new database file.'); }
     if (old && typeof handle.removeEntry === 'function') { try { await handle.removeEntry(old); } catch (e) { /* old file is gone or cannot be removed */ } }
     await putDb(db);
+    if (!noRecord && old && window.FileCraftUndo) await window.FileCraftUndo.record({ kind: 'dbfile', source: 'dbfile', label: 'Rename the folder database file', dirName: handle.name || lib.name, dirHandle: handle, db: db.slug, libId: lib.id }, [{ oldName: old, newName: clean }]);
     return libOut(db, lib);
   }
   async function deleteFolderFile(libId, dbSlug) {
@@ -2188,7 +2228,8 @@
     setDefault: (s) => dbChange(() => setDefault(s)),
     importDatabase: (t) => dbChange(() => importDatabase(t)),
     saveFolderFile: (id, s) => dbChange(() => saveFolderFile(id, s)),
-    renameFolderFile: (id, n, s) => dbChange(() => renameFolderFile(id, n, s)),
+    renameFolderFile: (id, n, s, noRecord) => dbChange(() => renameFolderFile(id, n, s, noRecord)),
+    restoreNames: (slug, id, steps) => dbChange(() => restoreNames(slug, id, steps)),
     deleteFolderFile: (id, s) => dbChange(() => deleteFolderFile(id, s)),
     loadFolderFile: (id, s) => dbChange(() => loadFolderFile(id, s)),
     tempList, tempPut, tempUpdate, tempDelete, tempClear,

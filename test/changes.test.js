@@ -29,7 +29,7 @@ test('CHANGES.md lists every disk write function and file', () => {
   }
 });
 
-test('only the four listed files write to a folder handle', () => {
+test('only the five listed files write to a folder handle', () => {
   const dir = path.join(ROOT, 'js');
   const writers = [];
   const walk = (d) => {
@@ -42,7 +42,7 @@ test('only the four listed files write to a folder handle', () => {
     }
   };
   walk(dir);
-  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js']);
+  assert.deepEqual(writers.sort(), ['js/albums.js', 'js/app.js', 'js/catalog-browser.js', 'js/tagwrite.js', 'js/undolog.js']);
   for (const w of writers) assert.ok(doc.includes('`' + w + '`'), 'CHANGES.md names writer ' + w);
 });
 
@@ -58,10 +58,11 @@ test('limits in CHANGES.md match the code', () => {
   /* tag editor: 300 files */
   assert.ok(app.includes('list.slice(0, 300)'), 'code limit 300 tag editor files');
   assert.ok(doc.includes('**300**'), 'doc limit 300 tag editor files');
-  /* undo: 30 steps */
-  assert.ok(app.includes('list.slice(-30)'), 'code limit 30 undo steps');
-  assert.ok(doc.includes('**30**'), 'doc limit 30 undo steps');
-  assert.ok(app.includes("filecraft-undo") && doc.includes('filecraft-undo'), 'undo store name');
+  /* undo history: 100 entries, ZIP copies up to 64 MB */
+  const undolog = read('js/undolog.js');
+  assert.ok(undolog.includes('KEEP = 100') && doc.includes('**100**'), 'undo history limit');
+  assert.ok(undolog.includes('ZIP_BACKUP_MAX = 64 * 1024 * 1024') && doc.includes('**64 MB**'), 'undo ZIP copy limit');
+  assert.ok(undolog.includes("'filecraft-history'") && doc.includes('filecraft-history'), 'undo store name');
   /* zip: 200 MB per entry, 512 MB total */
   assert.ok(/MAX_ENTRY\s*=\s*200\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_ENTRY 200 MB');
   assert.ok(/MAX_TOTAL\s*=\s*512\s*\*\s*1024\s*\*\s*1024/.test(zip), 'code MAX_TOTAL 512 MB');
@@ -295,7 +296,7 @@ test('CHANGES.md and code cover folder covers, search hit counts and card count 
   assert.ok(app.includes("Tw.imageInfo(buf, '')") && acss.includes('.fc-cov-pick.on') && acss.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more { display: inline-flex; }'), 'folder image files as covers and candidate CSS');
   assert.ok(hist.includes('function dirCounts(') && hist.includes('function folderHits(') && app.includes('folderCounts: H.dirCounts') && app.includes('folderHits(fInput, q') && app.includes('fc-hist-cnt') && app.includes('history-folder-open'), 'history search hit counts');
   assert.ok(css.includes('.lib-card.is-group .lib-open small { white-space: normal;') && ui.includes('lib-search-count') && ui.includes('sub.title = sub.textContent'), 'library card count wrap and search count');
-  assert.ok(idx.includes('./js/covers.js?v=113') && /id="fc-build">Build 11[34]</.test(idx) && /js\/library\/ui\.js\?v=1[5-9]/.test(idx) && idx.includes('./js/library/library.css?v=17'), 'index Build 113 or later');
+  assert.ok(idx.includes('./js/covers.js?v=113') && /id="fc-build">Build 11[3-9]</.test(idx) && /js\/library\/ui\.js\?v=1[5-9]/.test(idx) && idx.includes('./js/library/library.css?v=17'), 'index Build 113 or later');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'covers.js')) && fs.existsSync(path.join(ROOT, 'test', 'covers.test.js')), 'covers files exist');
   assert.ok(read('README.md').includes('folder cover thumbnails') && doc.includes('fc.folderCovers.v1'), 'docs mention folder covers');
 });
@@ -305,6 +306,6 @@ test('CHANGES.md and code cover name search hits for non-text files (Build 114)'
   assert.ok(doc.includes('| **A31** |') && doc.includes('| A31 |') && doc.includes('name hit'), 'doc A31 and code map');
   assert.ok(cat.includes('/* Build 114: every scanned file is a name hit') && cat.includes("{ text: '', nameOnly: true }") && cat.includes('tooBig: true'), 'histFolderScan name-only docs');
   assert.ok(app.includes("r.nameOnly && !r.inText ? ' · name only' : ''"), 'app shows name only on non-text hits');
-  assert.ok(idx.includes('./js/catalog-browser.js?v=114') && /id="fc-build">Build 114</.test(idx), 'index Build 114');
+  assert.ok(/\.\/js\/catalog-browser\.js\?v=11[4-9]/.test(idx) && /id="fc-build">Build 11[4-9]</.test(idx), 'index Build 114 or later');
   assert.ok(read('README.md').includes('name hits') && doc.includes('found by name only'), 'docs mention name hits');
 });

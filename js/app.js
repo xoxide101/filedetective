@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 114;
+  const BUILD = 115;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -3763,7 +3763,7 @@
       if (!info.mime || !/^image\//.test(info.mime)) throw new Error('The downloaded file is not a JPEG or PNG image.');
       if (info.width < 16 || info.height < 16) throw new Error('The image link gave a ' + info.width + '×' + info.height + ' pixel placeholder, not a cover. On the Amazon page, right-click the cover image, choose Copy image address, and paste that link instead.');
       const cover = { bytes: bytes, mime: info.mime };
-      const undoItems = [];
+      const run = await undoStart({ kind: 'save', source: 'tag', dirName: ctx.node.name, dirHandle: dir, label: 'Album cover' });
       for (const it of files) {
         try {
           const fh = await dir.getFileHandle(it.name, { create: false });
@@ -3775,11 +3775,11 @@
           const r = Tw.setCover(old, cover);
           if (!r.ok) throw new Error(r.error || 'This file type cannot hold a cover image.');
           const w = await fh.createWritable(); await w.write(r.bytes); await w.close();
-          undoItems.push({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: true });
+          if (run) await run.add({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: true });
           res.done.push(it.name);
         } catch (e) { res.errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
       }
-      if (undoItems.length) await undoPush({ kind: 'save', time: Date.now(), dirName: ctx.node.name, dirHandle: dir, label: 'Album cover', items: undoItems });
+      await undoPush(run);
     } catch (e) { fatal = (e && e.message) || String(e); }
     cov.busy = false;
     if (fatal) { cov.error = fatal; cov.step = 'confirm'; renderAlbumCoverPicker(); return; }
@@ -3846,7 +3846,7 @@
     }
     if (r.step === 'confirm') {
       const on = r.rows.filter((x) => x.on);
-      let out = '<p><strong>Change ' + on.length + ' name' + (on.length === 1 ? '' : 's') + ' on disk in "' + esc(r.folderName) + '"?</strong></p><p class="fc-dim">This renames the folders and files on your disk. You can undo it on the result screen, until you close that screen.</p><ul class="fc-rename-confirm">';
+      let out = '<p><strong>Change ' + on.length + ' name' + (on.length === 1 ? '' : 's') + ' on disk in "' + esc(r.folderName) + '"?</strong></p><p class="fc-dim">This renames the folders and files on your disk. ' + undoNote() + '</p><ul class="fc-rename-confirm">';
       on.forEach((x) => { out += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
       out += '</ul>';
       return out;
@@ -3926,17 +3926,26 @@
   }
   async function albumRenameUndo() {
     const r = state.albumRename;
-    if (!r || r.step !== 'done' || r.undone || !r.result || !r.result.done.length) return;
-    r.undone = true;
-    await albumRenameApply(r, r.result.done.map((x) => ({ oldName: x.newName, newName: x.oldName, kind: x.kind })));
+    if (!r || r.step !== 'done' || r.undone || !r.undoId) return;
+    r.step = 'busy';
+    renderAlbumRename();
+    const res = await undoHere(r.undoId);
+    r.undone = res.done.length > 0;
+    r.result = { done: res.done.length ? res.done : r.result.done, errors: res.errors };
+    r.step = 'done';
+    if (res.done.length) { await albumRenameRefresh(r); renderSidebar(); }
+    if (state.albumRename === r) renderAlbumRename(); else render();
   }
   async function albumRenameApply(r, on) {
     const A = window.FileCraftAlbums, dir = r.node.handle;
     r.step = 'busy';
     renderAlbumRename();
     let result = { done: [], errors: [] };
+    const run = await undoStart({ kind: 'names', source: 'album', label: 'Album names: rename folders and files', dirName: r.folderName, dirHandle: dir, levels: { key: ALBUM_LEVELS_KEY, base: r.baseKey || '' } }, on);
     try { result = await A.renameEntriesInDir(dir, on); }
     catch (e) { result = { done: [], errors: [((e && e.message) || String(e))] }; }
+    const kept = run ? await run.end(result.done) : null;
+    r.undoId = kept ? kept.id : '';
     r.result = result;
     r.step = 'done';
     if (result.done.length) {
@@ -4032,7 +4041,7 @@
     }
     if (r.step === 'confirm') {
       const on = r.rows.filter((x) => x.on);
-      let out = '<p><strong>Move ' + on.length + ' file' + (on.length === 1 ? '' : 's') + ' into the layout in "' + esc(r.baseName) + '"?</strong></p><p class="fc-dim">FileCraft makes the new folders and moves the files on your disk. Folders that are already there stay where they are. Old folders that become empty stay on disk. A file is never overwritten: if a file with the new name is already there, that file is not moved. You can undo the move on the result screen, until you close that screen.</p><ul class="fc-rename-confirm">';
+      let out = '<p><strong>Move ' + on.length + ' file' + (on.length === 1 ? '' : 's') + ' into the layout in "' + esc(r.baseName) + '"?</strong></p><p class="fc-dim">FileCraft makes the new folders and moves the files on your disk. Folders that are already there stay where they are. Old folders that become empty stay on disk. A file is never overwritten: if a file with the new name is already there, that file is not moved. ' + undoNote() + '</p><ul class="fc-rename-confirm">';
       on.forEach((x) => { out += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
       out += '</ul>';
       return out;
@@ -4146,26 +4155,35 @@
   }
   async function albumMoveUndo() {
     const r = state.albumMove;
-    if (!r || r.step !== 'done' || r.undone || !r.result || !r.result.done.length) return;
-    r.undone = true;
-    await albumMoveApply(r, r.base.handle, r.result.done.map((x) => ({ oldName: x.newName, newName: x.oldName })));
+    if (!r || r.step !== 'done' || r.undone || !r.undoId) return;
+    r.step = 'busy'; renderAlbumMove();
+    const res = await undoHere(r.undoId);
+    r.undone = res.done.length > 0;
+    r.result = { done: res.done.length ? res.done : r.result.done, errors: res.errors };
+    r.step = 'done';
+    if (res.done.length) await albumMoveRefresh(r);
+    if (state.albumMove === r) renderAlbumMove();
+  }
+  async function albumMoveRefresh(r) {
+    resetFolderNodeCache(r.base);
+    r.node.loaded = false; r.node._albumItems = null; r.node.error = '';
+    try { await loadFolderNode(r.node); } catch (e) { /* shown on the next open */ }
+    renderSidebar();
   }
   async function albumMoveApply(r, dir, on) {
     const Tw = window.FileCraftTagWrite;
     r.step = 'busy'; r.msg = ''; renderAlbumMove();
     const done = [], errors = [];
+    const run = await undoStart({ kind: 'move', source: 'album', label: 'Move into layout', dirName: r.baseName, dirHandle: dir }, on);
     for (const x of on) {
       try { await Tw.moveFileInDir(dir, x.oldName, x.newName); done.push(x); }
       catch (e) { errors.push(x.oldName + ': ' + ((e && e.message) || String(e))); }
     }
+    const kept = run ? await run.end(done) : null;
+    r.undoId = kept ? kept.id : '';
     r.result = { done: done, errors: errors };
     r.step = 'done';
-    if (done.length) {
-      resetFolderNodeCache(r.base);
-      r.node.loaded = false; r.node._albumItems = null; r.node.error = '';
-      try { await loadFolderNode(r.node); } catch (e) { /* shown on the next open */ }
-      renderSidebar();
-    }
+    if (done.length) await albumMoveRefresh(r);
     if (state.albumMove === r) renderAlbumMove();
   }
   function closeAlbumMove() {
@@ -4278,53 +4296,46 @@
   function tagActionsSave(list) { try { localStorage.setItem(TAG_ACTIONS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) { /* ignore */ } }
   function acoustidKey() { try { return localStorage.getItem(ACOUSTID_KEY) || ''; } catch (e) { return ''; } }
   function acoustidKeySet(v) { const t = String(v == null ? '' : v).trim(); try { if (t) localStorage.setItem(ACOUSTID_KEY, t); else localStorage.removeItem(ACOUSTID_KEY); } catch (e) { /* ignore */ } }
-  /* ---------- undo log for tag saves and moves (IndexedDB, this browser) ---------- */
-  const UNDO_DB = 'filecraft-undo';
-  let undoDbP = null;
-  function undoDb() {
-    if (undoDbP) return undoDbP;
-    undoDbP = new Promise((resolve) => {
-      try {
-        if (!window.indexedDB) { resolve(null); return; }
-        const rq = indexedDB.open(UNDO_DB, 1);
-        rq.onupgradeneeded = () => { const db = rq.result; if (!db.objectStoreNames.contains('undo')) db.createObjectStore('undo'); };
-        rq.onsuccess = () => resolve(rq.result);
-        rq.onerror = () => resolve(null);
-        rq.onblocked = () => resolve(null);
-      } catch (e) { resolve(null); }
-    });
-    return undoDbP;
-  }
+  /* ---------- undo for tag saves and moves: kept in the one Undo history (js/undolog.js) ---------- */
+  /* The tag editor's own steps that are not undone yet, oldest first. */
   async function undoRead() {
-    const db = await undoDb();
-    if (!db) return [];
-    return new Promise((resolve) => {
-      try {
-        const rq = db.transaction('undo', 'readonly').objectStore('undo').get('log');
-        rq.onsuccess = () => resolve(Array.isArray(rq.result) ? rq.result : []);
-        rq.onerror = () => resolve([]);
-      } catch (e) { resolve([]); }
-    });
+    const U = window.FileCraftUndo;
+    if (!U) return [];
+    await U.ready;
+    return (await U.list()).filter((e) => !e.undone && e.source === 'tag' && (e.kind === 'save' || e.kind === 'move')).reverse();
   }
-  async function undoWriteList(list) {
-    const db = await undoDb();
-    if (!db) return false;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction('undo', 'readwrite');
-        tx.objectStore('undo').put(list, 'log');
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => resolve(false);
-        tx.onabort = () => resolve(false);
-      } catch (e) { resolve(false); }
-    });
+  function undoStart(meta, planned) { return window.FileCraftUndo ? window.FileCraftUndo.begin(meta, planned) : null; }
+  function undoNote() { return window.FileCraftUndo ? esc(window.FileCraftUndo.note()) : 'There is no undo record in this page.'; }
+  /* Undo from a screen that refreshes itself, so the fc-undone refresh below is skipped. */
+  let undoInline = 0;
+  async function undoHere(id) {
+    undoInline++;
+    try { return await window.FileCraftUndo.undo(id); }
+    finally { undoInline--; }
   }
-  /* Add an undo step. It keeps the folder handle, so undo works after a page reload. Returns the new count, or -1. */
-  async function undoPush(op) {
-    const list = await undoRead();
-    list.push(op);
-    const cut = list.slice(-30);
-    return (await undoWriteList(cut)) ? cut.length : -1;
+  /* Read open folders again after an undo made from the Undo history window. */
+  async function reloadFolderEntries() {
+    for (const entry of state.entries) {
+      const top = entry.node;
+      if (!top || !top.handle) continue;
+      const open = [];
+      const note = (n) => { if (n && n.loaded) { open.push(n.relPath || ''); (n.dirs || []).forEach(note); } };
+      note(top);
+      resetFolderNodeCache(top);
+      for (const rel of open) {
+        let node = top;
+        for (const seg of rel.split('/').filter(Boolean)) node = node && (node.dirs || []).find((d) => d.name === seg);
+        if (node) { try { await loadFolderNode(node); } catch (e) { /* shown on the next open */ } }
+      }
+    }
+    renderSidebar();
+    renderMain();
+  }
+  /* Finish a step and return how many tag editor steps can be undone. */
+  async function undoPush(run) {
+    if (!run) return -1;
+    await run.end();
+    return (await undoRead()).length;
   }
   const TAG_NAME_PRESETS = [
     { label: 'Album artist / Album / Track - Title', mask: '%albumartist%/%album%/$num(%track%,2) - %title%' },
@@ -4804,7 +4815,7 @@
     let html = '', buttons = [];
     if (r.step === 'confirm') {
       const hasFolders = r.rows.some((x) => x.newName.indexOf('/') >= 0);
-      html = '<p><strong>Rename or move ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>.' + (hasFolders ? ' A / in the mask makes folders: FileCraft makes the folders and moves the files into them.' : '') + ' FileCraft renames the files on your disk. You can undo this move with Undo last in the tag editor (in this browser). Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
+      html = '<p><strong>Rename or move ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>.' + (hasFolders ? ' A / in the mask makes folders: FileCraft makes the folders and moves the files into them.' : '') + ' FileCraft renames the files on your disk. ' + undoNote() + ' Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
       const seen = {};
       r.rows.forEach((x) => {
         const key = x.newName.toLowerCase();
@@ -4842,15 +4853,16 @@
     if (!dir) { te.renames = null; te.message = 'This folder has no directory handle with edit access, so FileCraft cannot rename its files. Nothing changed.'; showTagEditor(); return; }
     r.step = 'busy'; renderTagRename();
     const done = [], errors = [];
+    const run = await undoStart({ kind: 'move', source: 'tag', dirName: te.node.name, dirHandle: dir, label: 'Rename or move files' }, r.rows.map((x) => ({ oldName: x.oldName, newName: x.newName })));
     for (const x of r.rows) {
       try { await Tw.moveFileInDir(dir, x.oldName, x.newName); done.push({ oldName: x.oldName, newName: x.newName, kind: x.kind }); }
       catch (e) { errors.push(x.oldName + ': ' + ((e && e.message) || String(e))); }
     }
     const result = { done: done, errors: errors };
     r.result = result; r.step = 'done';
+    if (run) await run.end(done);
     if (done.length) {
-      const cnt = await undoPush({ kind: 'move', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Rename or move files', items: done.map((x) => ({ oldName: x.oldName, newName: x.newName })) });
-      if (cnt >= 0) te.undo.count = cnt;
+      te.undo.count = (await undoRead()).length;
       te.node.loaded = false; te.node._albumItems = null; te.node._tagsDone = false; te.node._tagsBusy = false; te.node.error = '';
       try { await loadFolderNode(te.node); } catch (e) { /* shown on the next open */ }
       renderMain();
@@ -4876,7 +4888,7 @@
     if (!te || !Tw || te.running) return;
     const rows = teDirtyRows(te);
     if (!rows.length) { toast('No tag cells are changed.'); return; }
-    let html = '<p><strong>Write changed tags into ' + rows.length + ' audio file' + (rows.length === 1 ? '' : 's') + '?</strong></p><p class="fc-dim">FileCraft rewrites the tags and covers of these files on your disk. There is no backup copy. You can undo this save with Undo last in the tag editor (in this browser). An empty cell removes that tag.</p><ul class="fc-rename-confirm">';
+    let html = '<p><strong>Write changed tags into ' + rows.length + ' audio file' + (rows.length === 1 ? '' : 's') + '?</strong></p><p class="fc-dim">FileCraft rewrites the tags and covers of these files on your disk. There is no backup copy. ' + undoNote() + ' An empty cell removes that tag.</p><ul class="fc-rename-confirm">';
     for (const it of rows) {
       html += '<li><b>' + esc(it.name) + '</b><ul class="fc-te-changes">';
       for (const f of teDirtyFields(it)) html += '<li>' + esc(Tw.FIELD_LABELS[f]) + ': ' + (teOrig(it, f) ? esc(teOrig(it, f)) : '<span class="fc-dim">(empty)</span>') + ' → <strong>' + (teVal(it, f) ? esc(teVal(it, f)) : '<span class="fc-dim">(empty)</span>') + '</strong></li>';
@@ -4903,7 +4915,8 @@
     } catch (e) { perm = 'denied'; }
     if (perm !== 'granted') { te.message = 'FileCraft does not have edit access to this folder. Allow edit access (or drop the folder again), then select Save tags. Nothing changed.'; showTagEditor(); return; }
     te.running = true; te.message = 'Writing tags into ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') + '…'; showTagEditor();
-    const done = [], errors = [], undoItems = [];
+    const done = [], errors = [];
+    const run = await undoStart({ kind: 'save', source: 'tag', dirName: te.node.name, dirHandle: dir, label: 'Save tags' });
     for (const it of rows) {
       try {
         if (!it.rec || !it.rec.file) throw new Error('The file cannot be read.');
@@ -4930,15 +4943,15 @@
         if (nf) { it.rec.file = nf; it.rec.size = nf.size || 0; it.rec.mtime = nf.lastModified || it.rec.mtime; }
         const parsed = A ? A.parseTags(outBytes) : {};
         it.rec.tags = parsed; it.tags = Object.assign({}, parsed); it.edits = {}; it.cover = null;
-        undoItems.push({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: !!covReq });
+        if (run) await run.add({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: !!covReq });
         done.push(it.name + ' — ' + res.format);
       } catch (e) { errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
     }
     te.running = false;
     clearFolderCoverCache(te.node);
     te.node._tagsDone = true; te.node._tagsBusy = false;
-    if (undoItems.length) {
-      const cnt = await undoPush({ kind: 'save', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Save tags', items: undoItems });
+    {
+      const cnt = await undoPush(run);
       if (cnt >= 0) te.undo.count = cnt;
     }
     if (te.cover) { teCoverRevoke(te.cover); te.cover = null; }
@@ -5476,13 +5489,14 @@
     const op = list[list.length - 1];
     if (!op) { te.message = 'Nothing to undo.'; te.undo.count = 0; syncTagEditorDialog(); return; }
     let html = '<p><strong>Undo the last ' + (op.kind === 'save' ? 'tag save' : 'file move') + ' in folder "' + esc(op.dirName || '?') + '"?</strong></p>';
+    const opItems = op.items.filter((x) => !x.undone);
     if (op.kind === 'save') {
-      html += '<p class="fc-dim">FileCraft writes the old tags back into ' + op.items.length + ' file' + (op.items.length === 1 ? '' : 's') + '. Changes made to these files after that save are lost.</p><ul class="fc-rename-confirm">';
-      op.items.forEach((x) => { html += '<li><b>' + esc(x.name) + '</b>: ' + esc(undoOldTagsText(x.oldTags)) + (x.coverChanged ? ' · cover ' + (x.oldCover ? 'back to the old image' : 'removed') : '') + '</li>'; });
+      html += '<p class="fc-dim">FileCraft writes the old tags back into ' + opItems.length + ' file' + (opItems.length === 1 ? '' : 's') + '. Changes made to these files after that save are lost.</p><ul class="fc-rename-confirm">';
+      opItems.forEach((x) => { html += '<li><b>' + esc(x.name) + '</b>: ' + esc(undoOldTagsText(x.oldTags)) + (x.coverChanged ? ' · cover ' + (x.oldCover ? 'back to the old image' : 'removed') : '') + '</li>'; });
       html += '</ul>';
     } else {
       html += '<p class="fc-dim">FileCraft moves the files back to their old names and folders. Empty folders can stay.</p><ul class="fc-rename-confirm">';
-      op.items.slice().reverse().forEach((x) => { html += '<li>' + esc(x.newName) + ' → <strong>' + esc(x.oldName) + '</strong></li>'; });
+      opItems.slice().reverse().forEach((x) => { html += '<li>' + esc(x.newName) + ' → <strong>' + esc(x.oldName) + '</strong></li>'; });
       html += '</ul>';
     }
     const more = list.length - 1;
@@ -5503,40 +5517,15 @@
     te.undo.busy = true;
     const cfgBusy = { title: 'Undoing…', sub: 'Folder "' + (op.dirName || '') + '"', html: '<p>Undoing the last change…</p>', msg: '', buttons: [{ label: 'Undoing…' }], wide: true };
     te.undoCfg = cfgBusy; state.dialog = cfgBusy; openDialog(cfgBusy);
-    const done = [], errors = [];
+    let done = [], errors = [];
     let fatal = '';
     try {
-      let perm = 'granted';
-      try {
-        if (typeof dir.queryPermission === 'function') perm = await dir.queryPermission({ mode: 'readwrite' });
-        if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
-      } catch (e) { perm = 'denied'; }
-      if (perm !== 'granted') throw new Error('FileCraft does not have edit access to this folder. Allow edit access, then select Undo last again.');
-      if (op.kind === 'save') {
-        for (const x of op.items) {
-          try {
-            const fh = await dir.getFileHandle(x.name, { create: false });
-            const f = await fh.getFile();
-            let bytes = new Uint8Array(await f.arrayBuffer());
-            const r1 = Tw.editTags(bytes, x.oldTags || {});
-            if (!r1.ok) throw new Error(r1.error || 'The tags cannot be written.');
-            bytes = r1.bytes;
-            if (x.coverChanged) { const r2 = Tw.setCover(bytes, x.oldCover || null); if (!r2.ok) throw new Error(r2.error || 'The cover cannot be written.'); bytes = r2.bytes; }
-            const w = await fh.createWritable(); await w.write(bytes); await w.close();
-            done.push(x.name);
-          } catch (e) { errors.push(x.name + ': ' + ((e && e.message) || String(e))); }
-        }
-      } else if (op.kind === 'move') {
-        for (const x of op.items.slice().reverse()) {
-          try { await Tw.moveFileInDir(dir, x.newName, x.oldName); done.push(x.oldName); }
-          catch (e) { errors.push(x.newName + ' → ' + x.oldName + ': ' + ((e && e.message) || String(e))); }
-        }
-      }
+      await window.FileCraftUndo.allow(op);
+      const res = await undoHere(op.id);
+      done = res.done; errors = res.errors;
     } catch (e) { fatal = (e && e.message) || String(e); }
     te.undo.busy = false;
-    let cnt = list.length;
-    if (done.length) { const nl = list.slice(0, -1); if (await undoWriteList(nl)) cnt = nl.length; }
-    te.undo.count = cnt;
+    te.undo.count = (await undoRead()).length;
     const entry = state.entries.find((x) => x.id === te.entryId) || null;
     const node = te.node;
     node.loaded = false; node._albumItems = null; node._tagsDone = false; node._tagsBusy = false; node.error = '';
@@ -5639,19 +5628,17 @@
     const cfgBusy = { title: 'Moving copies', sub: 'Folder "' + te.node.name + '"', html: '<p>Moving the copies into the folder Duplicates…</p>', msg: '', buttons: [{ label: 'Moving…' }], wide: true };
     te.dupsCfg = cfgBusy; state.dialog = cfgBusy; openDialog(cfgBusy);
     const done = [], errors = [];
-    for (let gi = 0; gi < d.groups.length; gi++) {
-      const g = d.groups[gi], keep = Number(d.keep[gi]) || 0;
-      for (let fi = 0; fi < g.length; fi++) {
-        if (fi === keep) continue;
-        const x = g[fi], dst = 'Duplicates/' + x.name;
-        try { await Tw.moveFileInDir(dir, x.name, dst); done.push({ oldName: x.name, newName: dst }); }
-        catch (e) { errors.push(x.name + ': ' + ((e && e.message) || String(e))); }
-      }
+    const moves = [];
+    d.groups.forEach((g, gi) => { const keep = Number(d.keep[gi]) || 0; g.forEach((x, fi) => { if (fi !== keep) moves.push({ oldName: x.name, newName: 'Duplicates/' + x.name }); }); });
+    const run = await undoStart({ kind: 'move', source: 'tag', dirName: te.node.name, dirHandle: dir, label: 'Move copies to Duplicates' }, moves);
+    for (const x of moves) {
+      try { await Tw.moveFileInDir(dir, x.oldName, x.newName); done.push(x); }
+      catch (e) { errors.push(x.oldName + ': ' + ((e && e.message) || String(e))); }
     }
     d.result = { done: done, errors: errors }; d.busy = false; d.step = 'done'; d.moved = done.length > 0;
+    if (run) await run.end(done);
     if (done.length) {
-      const cnt = await undoPush({ kind: 'move', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Move copies to Duplicates', items: done.map((x) => ({ oldName: x.oldName, newName: x.newName })) });
-      if (cnt >= 0) te.undo.count = cnt;
+      te.undo.count = (await undoRead()).length;
       te.node.loaded = false; te.node._albumItems = null; te.node._tagsDone = false; te.node._tagsBusy = false; te.node.error = '';
       try { await loadFolderNode(te.node); } catch (e) { /* shown on the next open */ }
       renderMain();
@@ -9541,6 +9528,10 @@
         await addFiles([f]);
         toast('Opened ' + (f.name || 'file') + ' in FileCraft');
       } catch (err) { toast('Could not open the file: ' + (err.message || err)); }
+    });
+    window.addEventListener('fc-undone', (e) => {
+      const k = e.detail && e.detail.kind;
+      if (!undoInline && k !== 'clean' && k !== 'dbfile') reloadFolderEntries();
     });
     window.addEventListener('fc-lib-index', () => {
       renderSidebar();
