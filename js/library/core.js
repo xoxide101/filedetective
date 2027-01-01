@@ -38,7 +38,11 @@
   /* Well-known titles, compared with everything but letters removed. A dated issue of one
      of these is shelved as a periodical even outside a telling folder. */
   const NEWSPAPER_NAMES = /wallstreetjournal|newyorktimes|financialtimes|washingtonpost|usatoday|thetimes|sundaytimes|theguardian|theobserver|dailymail|dailytelegraph|dailymirror|losangelestimes|chicagotribune|bostonglobe|newyorkpost|globeandmail|torontostar|lemonde/;
-  const MAGAZINE_NAMES = /theeconomist|newyorker|nationalgeographic|timemagazine|newscientist|scientificamerican|forbesmagazine|wiredmagazine|barrons/;
+  const MAGAZINE_NAMES = /theeconomist|newyorker|nationalgeographic|timemagazine|newscientist|scientificamerican|forbesmagazine|wiredmagazine|barrons|vogue|readersdigest|womensweekly|bettercooking|deliciousmagazine|goodfood|topgear|pcgamer|magazine/;
+  /* Titles that mean a magazine even when the file name carries no date. */
+  const MAGAZINE_ALWAYS = /gourmettraveller/;
+  /* Raise when the shelf guess changes, so followed files are read again. */
+  const RULES = 2;
 
   /* Which shelves a file can be put on by hand. */
   function canShelve(name, shelf) {
@@ -61,6 +65,7 @@
       if (/magazine|\bmags?\b|periodical/.test(dirs)) return 'magazines';
       if (/comic|manga|graphic.?novel/.test(dirs)) return 'comics';
       const letters = stem(name).toLowerCase().replace(/[^a-z]/g, '');
+      if (MAGAZINE_ALWAYS.test(letters)) return 'magazines';
       if (parseDate(stem(name))) {
         if (NEWSPAPER_NAMES.test(letters)) return 'newspapers';
         if (MAGAZINE_NAMES.test(letters)) return 'magazines';
@@ -320,7 +325,7 @@
     return actions.filter((a) => { try { return a.test(item); } catch (e) { return false; } });
   }
 
-  const api = { SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor };
+  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

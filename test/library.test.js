@@ -185,6 +185,7 @@ test('compact dates and known titles shelve a downloaded newspaper', () => {
   const paper = item(name, '');
   assert.deepEqual([paper.series, paper.date, paper.title], ['The Wall Street Journal', '2026-12-23', 'The Wall Street Journal — 2026-12-23']);
   assert.equal(Core.shelfFor('The Economist 2026-03-07.pdf', 'x.pdf'), 'magazines');
+  assert.equal(Core.shelfFor('Australian Gourmet Traveller.pdf', 'x.pdf'), 'magazines');
   assert.equal(Core.shelfFor('Lemonade recipes.pdf', 'x.pdf'), 'books');
   assert.equal(Core.shelfFor('invoice_20261223.pdf', 'x.pdf'), 'books');
 });
