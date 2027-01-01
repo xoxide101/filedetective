@@ -8188,13 +8188,29 @@
     if (verdict) verdict.hidden = !has;
     const panel = $('fc-panel');
     if (panel) panel.hidden = !has;
-    if (!has) { state.active = null; return; }
+    if (!has) { state.active = null; window.dispatchEvent(new Event('fc-selection')); return; }
     if (!activeEntry()) state.active = state.entries[0].id;
     renderMain();
   }
+  /* What is highlighted in the file list, for the Library view beside it. */
+  window.FileCraftSelection = () => {
+    const entry = activeEntry();
+    if (!entry || state.home) return null;
+    if (entry.type !== 'folder') return entry.file ? { key: 'f' + entry.id, name: entry.file.name, size: entry.size, file: entry.file } : null;
+    const node = findFolderNode(entry.node, entry.openPath) || entry.node;
+    const open = (target) => { entry.openPath = target.relPath; state.active = entry.id; expandTreePath(entry, entry.openPath); render(); };
+    return {
+      key: 'd' + entry.id + '/' + node.relPath, node, load: loadFolderNode, open,
+      name: node === entry.node ? entry.name : node.name,
+      up: node !== entry.node && node.parent ? () => open(node.parent) : null,
+    };
+  };
+  window.addEventListener('fc-lib-hidden', () => { if (!state.home && activeEntry()) renderMain(); });
+
   function renderMain() {
     const entry = activeEntry();
     if (!entry) return;
+    queueMicrotask(() => window.dispatchEvent(new Event('fc-selection')));
     const token = ++state.renderToken;
     const tabs = document.querySelector('.fc-tabs');
     const mainEl = document.querySelector('.fc-main');
@@ -8208,7 +8224,8 @@
       panel.scrollTop = 0;
       hydrateCovers($('fc-verdict')); hydrateCovers(panel);
       ensureFolderTags(entry, node);
-      if (!node.loaded && !node.loading) {
+      if (!node.loaded) {
+        /* The Library view may already be reading it: the same promise is returned. */
         loadFolderNode(node).then(() => {
           /* Always refresh the tree row: the user may have opened another item while this folder was loading. */
           renderSidebar();
