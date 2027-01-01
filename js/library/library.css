@@ -2,6 +2,13 @@ html.lib-open-page { overflow: hidden; }
 .fc-ctx-shelves { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 7px 4px; }
 .fc-lib-ctx .fc-ctx-shelves button { width: auto; border: 1px solid var(--line-2); padding: 4px 9px; }
 .fc-tshelf, .lib-tag { display: inline-block; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 11px; color: var(--amber); white-space: nowrap; }
+/* The reading type, large and solid under the file type so a list can be scanned at a glance. */
+.fc-typecol { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; width: 72px; }
+.fc-read { display: inline-block; padding: 1px 5px; border-radius: 4px; color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; white-space: nowrap; }
+.fc-read.books { background: #1d4ed8; }
+.fc-read.magazines { background: #a21caf; }
+.fc-read.newspapers { background: #1f2937; }
+.fc-read.comics { background: #b91c1c; }
 .fc-onshelf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .fc-onshelf:empty { display: none; }
 .lib-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }

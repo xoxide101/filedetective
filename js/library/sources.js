@@ -426,7 +426,7 @@
       if (old) await forget(source.id);
       return !!old;
     }
-    const list = new TextEncoder().encode(entries.map((e) => e.path + '|' + e.size + '|' + e.mtime).sort().join('\n'));
+    const list = new TextEncoder().encode(Core.RULES + '\n' + entries.map((e) => e.path + '|' + e.size + '|' + e.mtime).sort().join('\n'));
     const signature = root.FileCraftHash.md5Hex(list);
     const next = Object.assign({}, old, source, { signature });
     await Store.put('sources', next.id, next); // opening a file needs the source record
