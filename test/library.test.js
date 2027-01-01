@@ -11,6 +11,128 @@ const Imports = require('../js/library/imports');
 const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
+const LibArchive = require('../js/reader/libarch');
+const Kindle = require('../js/reader/kindle');
+const Sqlite = require('../js/library/sqlite');
+
+let DatabaseSync = null;
+try { ({ DatabaseSync } = require('node:sqlite')); } catch (e) { /* Node below 22.5 */ }
+
+test('calibre metadata.db: books, authors and series are read across many pages and overflowing rows', { skip: !DatabaseSync }, () => {
+  const file = path.join(os.tmpdir(), 'fc-calibre-' + process.pid + '.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`PRAGMA page_size=512;
+      CREATE TABLE books ( id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT 'Unknown' COLLATE NOCASE,
+        pubdate TIMESTAMP, series_index REAL NOT NULL DEFAULT 1.0, path TEXT NOT NULL DEFAULT "", UNIQUE(id, path));
+      CREATE TABLE authors ( id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, UNIQUE(name) );
+      CREATE TABLE series ( id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE );
+      CREATE TABLE books_authors_link ( id INTEGER PRIMARY KEY, book INTEGER NOT NULL, author INTEGER NOT NULL );
+      CREATE TABLE books_series_link ( id INTEGER PRIMARY KEY, book INTEGER NOT NULL, series INTEGER NOT NULL );`);
+    const add = db.prepare('INSERT INTO books (title, pubdate, series_index, path) VALUES (?, ?, ?, ?)');
+    for (let i = 1; i <= 300; i++) add.run('Book ' + i, '0101-01-01 00:00:00+00:00', 1, 'A/Book ' + i + ' (' + i + ')');
+    const long = 'Long '.repeat(600);
+    add.run(long, '1998-05-01 00:00:00+00:00', 2.5, 'Frank Herbert/Dune (301)');
+    db.exec(`INSERT INTO authors VALUES (1, 'Herbert| Frank'), (2, 'Émile Zola');
+      INSERT INTO series VALUES (7, 'Dune Saga');
+      INSERT INTO books_authors_link VALUES (1, 301, 1), (2, 301, 2);
+      INSERT INTO books_series_link VALUES (1, 301, 7);`);
+    db.close();
+    const books = Imports.calibre(Sqlite.open(new Uint8Array(fs.readFileSync(file))));
+    assert.equal(books.size, 301);
+    assert.deepEqual(books.get('frank herbert/dune (301)'), { title: long, author: 'Herbert, Frank, Émile Zola', series: 'Dune Saga', index: 2.5, year: '1998' });
+    assert.deepEqual(books.get('a/book 7 (7)'), { title: 'Book 7', author: '', series: '', index: null, year: '' });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+  assert.throws(() => Sqlite.open(new Uint8Array(1024)), /Not an SQLite/);
+});
+
+test('libarch: bulk reading unpacks once and matches by full path; protected and oversized archives are refused', async () => {
+  const fake = (over) => {
+    const log = { unpacked: 0, closed: 0 };
+    const client = Object.assign({
+      hasEncryptedData: async () => null,
+      listFiles: async () => [{ type: 'DIR', path: 'a/', size: 0 }, { type: 'FILE', path: 'a/1.png', size: 1 }, { type: 'FILE', path: '__proto__/2.png', size: 1 }],
+      extractFiles: async () => { log.unpacked++; return [{ path: 'a/1.png', fileData: 'one' }, { path: '__proto__/2.png', fileData: 'two' }]; },
+    }, over);
+    return { log, options: { bulk: true, connect: async () => ({ client, failed: new Promise(() => {}), close: () => log.closed++ }) } };
+  };
+  const ok = fake();
+  const arc = await LibArchive.open({ size: 10 }, ok.options);
+  assert.deepEqual(arc.entries.map((e) => e.name), ['a/1.png', '__proto__/2.png']);
+  assert.deepEqual(await Promise.all(arc.entries.map((e) => arc.read(e))), ['one', 'two']);
+  assert.equal(ok.log.unpacked, 1);
+
+  const locked = fake({ hasEncryptedData: async () => true });
+  await assert.rejects(LibArchive.open({ size: 10 }, locked.options), /password protected/);
+  assert.equal(locked.log.closed, 1);
+  const bomb = fake({ listFiles: async () => [{ type: 'FILE', path: 'x', size: 2 ** 32 }] });
+  await assert.rejects(LibArchive.open({ size: 10 }, bomb.options), /safety size limit/);
+
+  // One huge member must stop a bulk unpack even when a small page is asked for.
+  const big = fake({ listFiles: async () => [{ type: 'FILE', path: 'a/1.png', size: 1 }, { type: 'FILE', path: 'x', size: 200 * 1024 * 1024 }] });
+  const mixed = await LibArchive.open({ size: 10 }, big.options);
+  await assert.rejects(mixed.read(mixed.entries[0]), /safety size limit/);
+  assert.equal(big.log.unpacked, 0);
+
+  // Closing while unpacking ends the pending read.
+  const slow = fake({ extractFiles: () => new Promise(() => {}) });
+  const closing = await LibArchive.open({ size: 10 }, slow.options);
+  const pending = assert.rejects(closing.read(closing.entries[0]), /closed|could not be unpacked/);
+  closing.close();
+  await pending;
+});
+
+test('kindle: contents targets keep their attribute and undo CSS escaping', () => {
+  assert.deepEqual(Kindle.target('[aid="\\31 A"]'), { attr: 'aid', anchor: '1A' });
+  assert.deepEqual(Kindle.target('[id="ch\\.2"]'), { attr: 'id', anchor: 'ch.2' });
+  assert.deepEqual(Kindle.target(undefined), { attr: '', anchor: '' });
+});
+
+test('kindle: malformed HUFF/CDIC data is refused instead of looping', async () => {
+  const { huffcdic } = await import('../js/vendor/foliate/mobi.js');
+  const load = (codeLength) => {
+    const huff = Buffer.alloc(16 + 1024 + 256);
+    huff.write('HUFF');
+    huff.writeUInt32BE(16, 8);
+    huff.writeUInt32BE(1040, 12);
+    for (let i = 0; i < 256; i++) huff.writeUInt32BE(0x80 | codeLength, 16 + i * 4);
+    // One dictionary entry that expands to itself.
+    const cdic = Buffer.alloc(16 + 5);
+    cdic.write('CDIC');
+    cdic.writeUInt32BE(16, 4);
+    cdic.writeUInt32BE(1, 8);
+    cdic.writeUInt32BE(1, 12);
+    cdic.writeUInt16BE(2, 16);
+    cdic.writeUInt16BE(1, 18);
+    const records = [huff, cdic].map((b) => Uint8Array.from(b).buffer);
+    return huffcdic({ huffcdic: 0, numHuffcdic: 2 }, async (i) => records[i]);
+  };
+  for (const codeLength of [0, 8]) {
+    const decompress = await load(codeLength);
+    assert.throws(() => decompress(new Uint8Array([0])), /Damaged HUFF/);
+  }
+});
+
+test('archive: an unpacker that never answers is given up on and closed', async () => {
+  let closed = false;
+  const connect = async () => ({ client: { hasEncryptedData: () => new Promise(() => {}) }, failed: new Promise(() => {}), close: () => { closed = true; } });
+  await assert.rejects(LibArchive.open({ size: 10 }, { connect, timeout: 20 }), /did not answer/);
+  assert.equal(closed, true);
+});
+
+test('kindle: a compressed resource cannot expand past the limit', async () => {
+  const packed = require('node:zlib').deflateSync(Buffer.alloc(100000));
+  await assert.rejects(Kindle.unzlib(packed, 1000), /safety size limit/);
+  assert.equal((await Kindle.unzlib(packed)).length, 100000);
+});
+
+test('kindle: style sheet addresses become the book\'s own data', async () => {
+  const css = '@font-face{src:url(kindle:embed:0001?mime=font/ttf)} p{background:url("kindle:flow:0002?mime=image/svg+xml")}';
+  const load = async (address) => (address.startsWith('kindle:embed') ? 'data:font/ttf;base64,AAE=' : '');
+  assert.equal(await Kindle.inline(css, load), '@font-face{src:url(data:font/ttf;base64,AAE=)} p{background:url("")}');
+});
 
 test('art: sidecar front, spine and back are found, and folder-wide names only when the folder holds one title', () => {
   const files = new Map(['dune.epub', 'dune.front.jpg', 'dune-back.png', 'binder.jpg', 'back.jpg'].map((n) => [n, n]));
@@ -35,6 +157,17 @@ test('art: online answers keep only usable pictures and their credit', () => {
 const { startServer } = require('../server/server');
 
 const item = (name, dir, extra) => Core.makeItem(Object.assign({ id: dir + name, name, path: dir + name }, extra));
+
+test('index.html loads the Library: its button and every library and reader file', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /id="fc-libmode-btn"/);
+  for (const dir of ['js/library', 'js/reader']) {
+    for (const f of fs.readdirSync(path.join(root, dir)).filter((n) => /\.(js|css)$/.test(n) && !n.endsWith('-worker.js'))) {
+      assert.ok(html.includes('./' + dir + '/' + f + '?v='), dir + '/' + f + ' is not loaded');
+    }
+  }
+});
 
 test('shelves follow the file type, and folders decide for PDF and text', () => {
   assert.equal(Core.shelfFor('a.flac', 'x/a.flac'), 'music');
@@ -125,6 +258,43 @@ test('reads ZIP and TAR containers', async () => {
   assert.equal(new TextDecoder().decode(await tar.read(tar.entries[0])), 'hi');
 });
 
+test('reads a ZIP64 archive', async () => {
+  const name = Buffer.from('a.txt'), data = Buffer.from('hello');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(name.length, 26);
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt32LE(0xffffffff, 20);
+  cd.writeUInt32LE(0xffffffff, 24);
+  cd.writeUInt16LE(name.length, 28);
+  cd.writeUInt16LE(28, 30);
+  cd.writeUInt32LE(0xffffffff, 42);
+  const extra = Buffer.alloc(28);
+  extra.writeUInt16LE(1, 0);
+  extra.writeUInt16LE(24, 2);
+  extra.writeBigUInt64LE(5n, 4);
+  extra.writeBigUInt64LE(5n, 12);
+  extra.writeBigUInt64LE(0n, 20);
+  const cdAt = local.length + name.length + data.length, cdSize = cd.length + name.length + extra.length;
+  const end64 = Buffer.alloc(56);
+  end64.writeUInt32LE(0x06064b50, 0);
+  end64.writeBigUInt64LE(1n, 32);
+  end64.writeBigUInt64LE(BigInt(cdSize), 40);
+  end64.writeBigUInt64LE(BigInt(cdAt), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeBigUInt64LE(BigInt(cdAt + cdSize), 8);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0xffff, 10);
+  end.writeUInt32LE(0xffffffff, 12);
+  end.writeUInt32LE(0xffffffff, 16);
+  const z = await Archive.zip(new Blob([local, name, data, cd, name, extra, end64, locator, end]));
+  assert.deepEqual(z.entries.map((e) => e.name), ['a.txt']);
+  assert.equal(new TextDecoder().decode(await z.read(z.entries[0])), 'hello');
+});
+
 function mobiFile(text, encryption) {
   const r0 = Buffer.alloc(16);
   r0.writeUInt16BE(1, 0);
@@ -141,6 +311,9 @@ function mobiFile(text, encryption) {
 test('opens unprotected MOBI and refuses DRM', async () => {
   assert.equal((await Archive.mobi(mobiFile('<p>Hi</p>', 0))).html, '<p>Hi</p>');
   await assert.rejects(Archive.mobi(mobiFile('x', 2)), Archive.DrmError);
+  const huff = Buffer.from(await mobiFile('x', 0).arrayBuffer());
+  huff.writeUInt16BE(17480, 78 + 16 + 2);
+  await assert.rejects(Archive.mobi(new Blob([huff])), (e) => e.needsKindle === true);
   assert.equal(new TextDecoder().decode(Archive.palmDocDecompress(Uint8Array.from([97, 98, 99, 0x80, 0x18, 0xe1]))), 'abcabc a');
 });
 

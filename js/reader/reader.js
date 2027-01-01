@@ -206,8 +206,45 @@
     return { sections, toc };
   }
 
+  async function kindleSource(blob) {
+    const book = await root.FileCraftKindle.open(blob);
+    /* Pictures and embedded fonts, told apart by their first bytes. */
+    const typeOf = (b) => {
+      const magic = String.fromCharCode.apply(null, b.subarray(0, 4));
+      if (magic === 'OTTO') return 'font/otf';
+      if (magic === 'wOFF') return 'font/woff';
+      if (magic === '\u0000\u0001\u0000\u0000' || magic === 'true') return 'font/ttf';
+      return b[0] === 0x89 ? 'image/png' : b[0] === 0x47 ? 'image/gif' : 'image/jpeg';
+    };
+    const image = async (src) => {
+      const bytes = await book.image(src);
+      return bytes ? dataUrl(bytes, typeOf(bytes)) : '';
+    };
+    const sections = book.sections.map((s) => ({
+      size: s.size,
+      async load() {
+        /* Self-closing tags such as <a/> must not swallow the rest of the chapter in the HTML parser. */
+        const raw = (await s.raw()).replace(/<(a|div|span|p|title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>');
+        const out = await clean(raw, image);
+        for (const l of new DOMParser().parseFromString(raw, 'text/html').querySelectorAll('link[href^="kindle:flow:"]')) out.css += '\n' + await book.css(l.getAttribute('href'));
+                out.css = await root.FileCraftKindle.inline(out.css, image);
+                out.body = await root.FileCraftKindle.inline(out.body, image);
+        return out;
+      },
+    }));
+    return { sections, toc: book.toc };
+  }
+
   async function mobiSource(blob) {
-    const book = await A().mobi(blob);
+    let book;
+    /* The old parser runs first because it refuses DRM; foliate then gives a better reading of the same book. */
+    try { book = await A().mobi(blob); }
+    catch (e) {
+      if (e.needsKindle) return kindleSource(blob);
+      throw e;
+    }
+    try { return await kindleSource(blob); }
+    catch (e) { /* the module cannot load from file://, so keep the simple reading */ }
     const chunks = book.html.split(/<mbp:pagebreak\s*\/?>/i).filter((c) => c.replace(/<[^>]*>/g, '').trim() || /<img/i.test(c));
     const toc = [];
     chunks.forEach((c, i) => {
@@ -268,15 +305,23 @@
     const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
     let arc;
     if (head[0] === 0x50 && head[1] === 0x4b) arc = await A().zip(blob);
-    else if (head[0] === 0x52 && head[1] === 0x61 && head[2] === 0x72) throw new Error('This comic is a RAR archive (CBR). RAR comics are not supported yet.');
-    else if (head[0] === 0x37 && head[1] === 0x7a) throw new Error('This comic is a 7-Zip archive (CB7). CB7 comics are not supported yet.');
+    else if (root.FileCraftLibArchive.kind(head)) arc = await root.FileCraftLibArchive.open(blob, { bulk: true });
     else if (/\.cbt$/i.test(name)) arc = await A().tar(blob);
     else throw new Error('This is not a readable comic archive.');
     const pages = arc.entries.filter((e) => IMAGE.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name)).sort((a, b) => ARCHIVE_ORDER.compare(a.name, b.name));
-    if (!pages.length) throw new Error('No pictures were found in this comic.');
     const src = imagePages(pages, (e) => arc.read(e));
-    const info = arc.entries.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
-    if (info && root.FileCraftLibImports) src.rtl = root.FileCraftLibImports.comicInfo(decodeText(await arc.read(info))).rtl;
+    if (arc.close) {
+      const destroy = src.destroy;
+      src.destroy = () => { destroy(); arc.close(); };
+    }
+    try {
+      if (!pages.length) throw new Error('No pictures were found in this comic.');
+      const info = arc.entries.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
+      if (info && root.FileCraftLibImports) src.rtl = root.FileCraftLibImports.comicInfo(decodeText(await arc.read(info))).rtl;
+    } catch (e) {
+      src.destroy();
+      throw e;
+    }
     return src;
   }
 
@@ -320,12 +365,31 @@
     };
   }
 
+  async function djvuSource(blob) {
+    const doc = await root.FileCraftDjvu.open(blob);
+    return {
+      count: doc.count, toc: [],
+      async render(i, boxW, boxH, fit, zoom) {
+        const dpr = Math.min(2, root.devicePixelRatio || 1);
+        const box = fit === 'actual' ? { actual: 96 * zoom * dpr } : { width: boxW * zoom * dpr, height: fit === 'width' ? 0 : boxH * zoom * dpr };
+        const { canvas, inchW, inchH } = await doc.render(i, box);
+        /* The picture is never decoded above its own resolution, so the display size is set separately. */
+        const scale = (fit === 'width' ? boxW / inchW : fit === 'actual' ? 96 : Math.min(boxW / inchW, boxH / inchH)) * zoom;
+        canvas.style.width = Math.floor(inchW * scale) + 'px';
+        canvas.style.height = Math.floor(inchH * scale) + 'px';
+        return canvas;
+      },
+      destroy() { doc.close(); },
+    };
+  }
+
   async function openSource(name, blob) {
     const n = name.toLowerCase(), x = extOf(n);
     if (x === 'epub') return epubSource(blob);
     if (x === 'fb2' || x === 'fbz' || n.endsWith('.fb2.zip')) return fb2Source(blob, n);
     if (['mobi', 'azw', 'azw3', 'prc'].includes(x)) return mobiSource(blob);
     if (x === 'pdf') return pdfSource(blob);
+    if (x === 'djvu' || x === 'djv') return djvuSource(blob);
     if (['cbz', 'cbt', 'cbr', 'cb7'].includes(x)) return comicSource(blob, n);
     if (['html', 'htm', 'xhtml'].includes(x)) return textSource(blob, true);
     if (x === 'txt' || x === 'md') return textSource(blob, false);
@@ -344,6 +408,7 @@
     window.removeEventListener('keydown', c.onKey, true);
     window.removeEventListener('resize', c.onResize);
     c.box.remove();
+    document.documentElement.style.overflow = c.pageOverflow;
     if (c.opts.onClose) c.opts.onClose();
   }
 
@@ -365,7 +430,8 @@
       el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status));
     document.body.append(box);
 
-    const c = current = { opts, box, source: null, fraction: saved.fraction || 0 };
+    const c = current = { opts, box, source: null, fraction: saved.fraction || 0, pageOverflow: document.documentElement.style.overflow };
+    document.documentElement.style.overflow = 'hidden';
     let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve();
 
     c.save = () => {
@@ -431,7 +497,9 @@
       b.columnWidth = Math.floor((width - (cols - 1) * gap) / cols) + 'px';
       b.columnGap = gap + 'px';
       b.fontSize = prefs.size + '%';
-      b.marginLeft = Math.floor((w - width) / 2) + 'px';
+      /* The frame is only as wide as the visible columns, so the next ones are clipped. */
+      frame.style.width = width + 'px';
+      frame.style.marginLeft = Math.floor((w - width) / 2) + 'px';
       d.documentElement.style.setProperty('--page-h', (h - 40) + 'px');
       c.step = width + gap;
       b.transform = 'none';
@@ -468,14 +536,15 @@
       }
       layoutFrame();
       if (at && at.anchor) {
-        const t = frame.contentDocument.getElementById(at.anchor);
+        const d = frame.contentDocument;
+        const t = at.attr && at.attr !== 'id' ? d.querySelector('[' + at.attr + '="' + CSS.escape(at.anchor) + '"]') : d.getElementById(at.anchor);
         page = t ? Math.floor((t.getBoundingClientRect().left - frame.contentDocument.body.getBoundingClientRect().left) / c.step) : 0;
       } else page = Math.round(pos.frac * (pages - 1));
       showColumn();
     }
 
     const show = (at) => (isPaged() ? showPages() : showSection(at));
-    const go = (section, frac, anchor) => queue(() => { pos.section = section; pos.frac = frac || 0; return show({ anchor }); });
+    const go = (section, frac, anchor, attr) => queue(() => { pos.section = section; pos.frac = frac || 0; return show({ anchor, attr }); });
     function turn(dir) {
       if (!source) return;
       queue(() => {
@@ -507,7 +576,7 @@
       openPanel = which;
       const jump = (label, fn, depth) => { const b = el('button', { type: 'button', class: 'rd-item', text: label, onclick: fn }); b.style.paddingLeft = (8 + (depth || 0) * 14) + 'px'; return b; };
       if (which === 'toc') {
-        panel('Contents', source.toc.map((t) => jump(t.title, () => go(t.section, 0, t.anchor), t.depth)), 'This file has no table of contents.');
+        panel('Contents', source.toc.map((t) => jump(t.title, () => go(t.section, 0, t.anchor, t.attr), t.depth)), 'This file has no table of contents.');
       } else {
         const rows = bookmarks.map((m, i) => el('div', { class: 'rd-mark' }, jump(m.label, () => go(m.section, m.frac)),
           btn('✕', 'Delete bookmark', () => { bookmarks.splice(i, 1); c.save(); openPanel = ''; togglePanel('marks'); })));

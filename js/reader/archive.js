@@ -33,14 +33,24 @@
     return out;
   }
 
-  /* ZIP central directory. No ZIP64, which comics and books below 4 GB do not need. */
+  const u64 = (b, o) => u32(b, o) + u32(b, o + 4) * 4294967296;
+  const MAX_DIRECTORY = 64 * 1024 * 1024;
+
+  /* ZIP and ZIP64 central directory. */
   async function zip(blob) {
-    const tail = await slice(blob, Math.max(0, blob.size - 65557), blob.size);
+    const tailStart = Math.max(0, blob.size - 65577);
+    const tail = await slice(blob, tailStart, blob.size);
     let e = -1;
     for (let i = tail.length - 22; i >= 0; i--) if (u32(tail, i) === 0x06054b50) { e = i; break; }
     if (e < 0) throw new Error('This is not a readable ZIP archive.');
-    const count = u16(tail, e + 10), size = u32(tail, e + 12), off = u32(tail, e + 16);
-    if (off === 0xffffffff || count === 0xffff) throw new Error('ZIP64 archives are not supported by the reader yet.');
+    let count = u16(tail, e + 10), size = u32(tail, e + 12), off = u32(tail, e + 16);
+    if (e >= 20 && u32(tail, e - 20) === 0x07064b50) {
+      const at = u64(tail, e - 12);
+      const end = await slice(blob, at, at + 56);
+      if (end.length < 56 || u32(end, 0) !== 0x06064b50) throw new Error('This ZIP64 archive is damaged.');
+      count = u64(end, 32); size = u64(end, 40); off = u64(end, 48);
+    }
+    if (size > MAX_DIRECTORY) throw new Error('This archive has too many entries to open.');
     const cd = await slice(blob, off, off + size);
     const dec = new TextDecoder();
     const entries = [];
@@ -48,13 +58,21 @@
     for (let i = 0; i < count && p + 46 <= cd.length && u32(cd, p) === 0x02014b50; i++) {
       const nl = u16(cd, p + 28), el = u16(cd, p + 30), cl = u16(cd, p + 32);
       const name = dec.decode(cd.subarray(p + 46, p + 46 + nl));
-      if (!name.endsWith('/')) entries.push({ name, method: u16(cd, p + 10), encrypted: !!(u16(cd, p + 8) & 1), csize: u32(cd, p + 20), size: u32(cd, p + 24), offset: u32(cd, p + 42) });
+      const entry = { name, method: u16(cd, p + 10), encrypted: !!(u16(cd, p + 8) & 1), csize: u32(cd, p + 20), size: u32(cd, p + 24), offset: u32(cd, p + 42) };
+      /* ZIP64 extra field: holds, in this order, only the values that overflowed. */
+      for (let x = p + 46 + nl; x + 4 <= p + 46 + nl + el; x += 4 + u16(cd, x + 2)) {
+        if (u16(cd, x) !== 1) continue;
+        let v = x + 4;
+        for (const key of ['size', 'csize', 'offset']) if (entry[key] === 0xffffffff) { entry[key] = u64(cd, v); v += 8; }
+      }
+      if (!name.endsWith('/')) entries.push(entry);
       p += 46 + nl + el + cl;
     }
     return {
       entries,
       async read(entry) {
         if (entry.encrypted) throw new Error('This archive is password protected.');
+        if (entry.csize > MAX_ENTRY) throw new Error('An entry is over the safety size limit.');
         const head = await slice(blob, entry.offset, entry.offset + 30);
         const start = entry.offset + 30 + u16(head, 26) + u16(head, 28);
         const raw = await slice(blob, start, start + entry.csize);
@@ -147,8 +165,8 @@
       firstImage = be32(r0, 108);
       if (headerLen >= 228 && r0.length > 243) flags = be16(r0, 242);
     }
-    if (version >= 8) throw new Error('This is a KF8-only Kindle book (AZW3). That format is not supported yet.');
-    if (compression === 17480) throw new Error('This MOBI uses HUFF/CDIC compression, which is not supported yet.');
+    /* DRM is ruled out above; these two layouts are read by FileCraftKindle instead. */
+    if (version >= 8 || compression === 17480) throw Object.assign(new Error('This Kindle layout needs the KF8 reader.'), { needsKindle: true });
     if (compression !== 1 && compression !== 2) throw new Error('Unknown MOBI compression.');
     const parts = [];
     let total = 0;

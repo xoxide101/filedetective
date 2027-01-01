@@ -35,7 +35,7 @@
       const path = prefix + handle.name;
       if (handle.kind === 'directory') {
         try { await walkHandle(handle, path + '/', out, onProgress); } catch (e) { /* unreadable folder */ }
-      } else if (Core.shelfFor(handle.name, path) || IMAGE.test(handle.name) || /\.(opf|nfo|xml)$/i.test(handle.name)) {
+      } else if (Core.shelfFor(handle.name, path) || IMAGE.test(handle.name) || /\.(opf|nfo|xml)$/i.test(handle.name) || handle.name.toLowerCase() === 'metadata.db') {
         try { out.push(fileEntry(path, await handle.getFile())); } catch (e) { continue; }
         if (out.length % 200 === 0) onProgress('Found ' + out.length + ' files…');
       }
@@ -71,6 +71,29 @@
     return b.size > 40 * 1024 * 1024 ? '' : b.text();
   };
 
+  /* RAR and 7-Zip are unpacked in memory, so very large comics are not looked inside. */
+  const MAX_UNPACK = 300 * 1024 * 1024;
+
+  /* A ZIP, or RAR/7-Zip whatever the extension says; null when it is too large to unpack. */
+  async function openComic(blob) {
+    const L = root.FileCraftLibArchive;
+    if (!L || !L.kind(new Uint8Array(await blob.slice(0, 4).arrayBuffer()))) return root.FileCraftArchive.zip(blob);
+    return blob.size > MAX_UNPACK ? null : L.open(blob);
+  }
+
+  async function innerComicInfo(entry) {
+    // Do not fetch a whole large comic only to find it cannot be a ZIP.
+    if (entry.size > MAX_UNPACK && root.FileCraftLibArchive && root.FileCraftLibArchive.kind(await entry.head(4))) return '';
+    const arc = await openComic(await entry.blob());
+    if (!arc) return '';
+    try {
+      const inner = arc.entries.find((x) => /(^|\/)comicinfo\.xml$/i.test(x.name));
+      return inner ? new TextDecoder().decode(await arc.read(inner)) : '';
+    } finally {
+      if (arc.close) arc.close();
+    }
+  }
+
   /* ---------- scan: entries -> library items, reading other apps' metadata ---------- */
   async function buildItems(sourceId, entries, onProgress) {
     const byDir = new Map();
@@ -78,6 +101,15 @@
       const d = dirOf(e.path);
       if (!byDir.has(d)) byDir.set(d, new Map());
       byDir.get(d).set(e.name.toLowerCase(), e);
+    }
+    // Calibre's database, if the chosen folder holds one: it is newer than the metadata.opf backups.
+    const calibre = new Map();
+    for (const e of entries) {
+      if (e.name.toLowerCase() !== 'metadata.db' || !root.FileCraftSqlite || e.size > 256 * 1024 * 1024) continue;
+      try {
+        const db = root.FileCraftSqlite.open(new Uint8Array(await (await e.blob()).arrayBuffer()));
+        for (const [folder, row] of Imports.calibre(db)) calibre.set((dirOf(e.path) + folder + '/').toLowerCase(), row);
+      } catch (err) { /* not a Calibre library, or damaged: use the files themselves */ }
     }
     const calibreDirs = new Set();
     const items = [];
@@ -132,16 +164,23 @@
           } catch (err) { /* unknown encoding: keep the file name */ }
         }
         if (opf) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, await meta(opf, Imports.opf)); }
+        const row = calibre.get(dir.toLowerCase());
+        if (row) {
+          calibreDirs.add(dir.slice(0, -1));
+          Core.applyMeta(item, row);
+          // A series removed in Calibre can linger in metadata.opf, so the database wins even when empty.
+          item.series = row.series;
+          item.index = row.index;
+        }
         const info = files.get('comicinfo.xml');
         if (info && item.shelf === 'comics') {
           const m = await meta(info, Imports.comicInfo);
           Core.applyMeta(item, { series: m.series, author: m.author, rtl: m.rtl });
         }
-        if ((item.ext === 'cbz') && root.FileCraftArchive) {
+        if (['cbz', 'cbr', 'cb7'].includes(item.ext) && root.FileCraftArchive) {
           try {
-            const zip = await root.FileCraftArchive.zip(await e.blob());
-            const inner = zip.entries.find((x) => /(^|\/)comicinfo\.xml$/i.test(x.name));
-            if (inner) Core.applyMeta(item, Imports.comicInfo(new TextDecoder().decode(await zip.read(inner))));
+            const xml = await innerComicInfo(e);
+            if (xml) Core.applyMeta(item, Imports.comicInfo(xml));
           } catch (err) { /* damaged archive: list it by name */ }
         }
       }
@@ -397,16 +436,39 @@
       return r && r.cover ? new Blob([r.cover.bytes], { type: r.cover.mime }) : null;
     }
     const A = root.FileCraftArchive;
-    if (item.ext === 'cbz' || item.ext === 'epub') {
-      const zip = await A.zip(await blobFor(item, false));
-      const images = zip.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
-      let pick = images[0];
-      if (item.ext === 'epub') pick = images.find((e) => /cover/i.test(e.name)) || images[0];
-      return pick ? new Blob([await zip.read(pick)]) : null;
+    if (['cbz', 'cbr', 'cb7', 'epub'].includes(item.ext)) {
+      // Too large to unpack: do not download it from a server just to find that out.
+      if ((item.ext === 'cbr' || item.ext === 'cb7') && item.size > MAX_UNPACK) return null;
+      const file = await blobFor(item, false);
+      const arc = item.ext === 'epub' ? await A.zip(file) : await openComic(file);
+      if (!arc) return null;
+      try {
+        const images = arc.entries.filter((e) => IMAGE.test(e.name) && !e.name.startsWith('__MACOSX')).sort((a, b) => Core.cmp(a.name, b.name));
+        let pick = images[0];
+        if (item.ext === 'epub') pick = images.find((e) => /cover/i.test(e.name)) || images[0];
+        return pick ? new Blob([await arc.read(pick)]) : null;
+      } finally {
+        if (arc.close) arc.close();
+      }
     }
     if (item.ext === 'mobi' || item.ext === 'azw' || item.ext === 'azw3') {
-      const book = await A.mobi(await blobFor(item, false));
-      return book.images[0] ? new Blob([book.images[0]]) : null;
+      const file = await blobFor(item, false);
+      let failed = null;
+      if (root.FileCraftKindle) {
+        try {
+          const found = await root.FileCraftKindle.cover(file);
+          if (found) return found;
+        } catch (e) { failed = e; }
+      }
+      // Older books may name no cover: take the first picture, as the simple parser finds it.
+      try {
+        const book = await A.mobi(file);
+        return book.images[0] ? new Blob([book.images[0]]) : null;
+      } catch (e) {
+        if (!e.needsKindle) throw e;
+        if (failed) throw failed;
+        return null;
+      }
     }
     if (item.ext === 'fb2') {
       const file = await blobFor(item, false);
@@ -415,6 +477,15 @@
       if (!ref) return null;
       const bin = new RegExp('<binary[^>]*id="' + ref[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*>([^<]+)</binary>').exec(xml);
       return bin ? new Blob([Uint8Array.from(atob(bin[1].replace(/\s+/g, '')), (c) => c.charCodeAt(0))]) : null;
+    }
+    if ((item.ext === 'djvu' || item.ext === 'djv') && root.FileCraftDjvu) {
+      const file = await blobFor(item, false);
+      if (file.size > 80 * 1024 * 1024) return null;
+      const doc = await root.FileCraftDjvu.open(file);
+      try {
+        const { canvas } = await doc.render(0, { width: 320, height: 0, thumb: true });
+        return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+      } finally { doc.close(); }
     }
     if (item.ext === 'pdf' && root.pdfjsLib) {
       const file = await blobFor(item, false);
@@ -451,24 +522,36 @@
     return null;
   }
 
+  /* Unpacking for a cover can hold hundreds of megabytes, so these take turns. */
+  let unpacking = Promise.resolve();
+  function inTurn(job) {
+    const run = unpacking.then(job);
+    unpacking = run.catch(() => {});
+    return run;
+  }
+
   /* Cached thumbnail, or null. Never prompts for permission. A front the person chose wins. */
   async function coverFor(item) {
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
     if (own) return own.blob;
     const cached = await Store.get('covers', item.id);
-    if (cached !== undefined) return cached || null;
+    // Earlier versions cached some formats as coverless (false), so those store 0 instead.
+    const packed = ['cbr', 'cb7', 'mobi', 'azw', 'azw3', 'djvu', 'djv'].includes(item.ext);
+    if (cached !== undefined && !(packed && cached === false)) return cached || null;
     let blob = null;
     try {
       const source = await Store.get('sources', item.source);
       if (item.coverUrl) blob = await (source.type === 'remote' ? await remoteFetch(source.config, item.coverUrl) : await fetch(item.coverUrl)).blob();
       else if (item.coverPath) blob = await localFile(source, item.coverPath, false);
-      else if (source.type === 'folder' || source.type === 'files') blob = await embeddedCover(item);
+      else if (source.type === 'folder' || source.type === 'files') blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
       if (blob) blob = await shrink(blob);
     } catch (e) {
       if (/permission|again/i.test(e.message)) return null; // try again once access returns
+      // The unpackers can fail for passing reasons (a module or worker that did not load), so do not remember that.
+      if (packed && e.name !== 'DrmError') return null;
       blob = null;
     }
-    await Store.put('covers', item.id, blob || false);
+    await Store.put('covers', item.id, blob || (packed ? 0 : false));
     return blob;
   }
 
