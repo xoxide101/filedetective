@@ -12,6 +12,28 @@ const Archive = require('../js/reader/archive');
 const Zip = require('../js/zip');
 const Art = require('../js/library/art');
 
+test('sorting skips The/A/An, files authors surname first and series in reading order', () => {
+  const titles = (list) => list.map((i) => i.title);
+  const book = (title, author, series, index) => ({ shelf: 'books', title, author, series: series || '', index: index == null ? null : index });
+  const items = [
+    book('The Hobbit', 'J.R.R. Tolkien'), book('Anna Karenina', 'Tolstoy, Leo'), book('A Study in Scarlet', 'Arthur Conan Doyle', 'Holmes', 1),
+    book('Dune', 'Frank Herbert'), book('Untitled notes', ''), book('The Sign of Four', 'Arthur Conan Doyle', 'Holmes', 2),
+  ];
+  assert.deepEqual(titles(Core.sortItems(items, 'title')), ['Anna Karenina', 'Dune', 'The Hobbit', 'The Sign of Four', 'A Study in Scarlet', 'Untitled notes']);
+  assert.deepEqual(titles(Core.sortItems(items, 'author')), ['A Study in Scarlet', 'The Sign of Four', 'Dune', 'The Hobbit', 'Anna Karenina', 'Untitled notes']);
+  assert.deepEqual(titles(Core.sortItems(items, 'author', true)), ['Anna Karenina', 'The Hobbit', 'Dune', 'The Sign of Four', 'A Study in Scarlet', 'Untitled notes']);
+  assert.deepEqual(titles(Core.sortItems(items, 'series')).slice(0, 2), ['A Study in Scarlet', 'The Sign of Four']);
+  assert.equal(Core.lastFirst('Ursula K. Le Guin'), 'Le Guin, Ursula K.');
+  assert.equal(Core.lastFirst('Martin Luther King Jr.'), 'King, Martin Luther');
+  assert.equal(Core.lastFirst('Neil Gaiman, Terry Pratchett'), 'Gaiman, Neil');
+  assert.equal(Core.sortKey({ shelf: 'music', artist: 'The Beatles' }, 'author'), 'Beatles');
+  assert.deepEqual(['Émile', '1984', '“Quoted”', 'Ω'].map((t) => Core.letterOf(Core.sortName(t))), ['E', '0–9', 'Q', '#']);
+  try {
+    Core.setArticles(['le', "l'"]);
+    assert.deepEqual(['Le Père Goriot', "L’Étranger", 'The Hobbit', 'Lemon'].map(Core.sortName), ['Père Goriot', 'Étranger', 'The Hobbit', 'Lemon']);
+  } finally { Core.setArticles(Core.ARTICLES); }
+});
+
 test('spine titles drop format words, ISBNs and timestamps but keep real titles', () => {
   assert.equal(Core.spineTitle('Advanced_CPP_Programming_Cookbook.pdf'), 'Advanced CPP Programming Cookbook');
   assert.equal(Core.spineTitle('Clean Code 9780132350884 (PDF)'), 'Clean Code');

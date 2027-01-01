@@ -10,7 +10,16 @@
   const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
 
-  const view = { shelf: 'all', query: '', sort: 'title', group: null, limit: PAGE, scope: 'selected' };
+  const view = { shelf: 'all', query: '', sort: 'title', reverse: false, from: 0, group: null, limit: PAGE, scope: 'selected' };
+  /* The chosen sort and the ignored leading words are remembered. */
+  const SORT_STORE = 'fc-lib-sort', WORDS_STORE = 'fc-sort-articles';
+  const readPref = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
+  const writePref = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* private window */ } };
+  {
+    const saved = readPref(SORT_STORE), words = readPref(WORDS_STORE);
+    if (saved && typeof saved.sort === 'string') { view.sort = saved.sort; view.reverse = !!saved.reverse; }
+    if (words) Core.setArticles(words);
+  }
   let items = [], sources = [], progress = {}, box = null, body = null, statusEl = null, tabs = null, observer = null;
   const coverUrls = new Map();
   const artFlags = new Map();
@@ -760,14 +769,64 @@
 
     const found = shelfItems.filter((i) => Core.matches(i, view.query));
     const order = view.sort === 'art' ? 'title' : view.sort;
-    const entries = view.query ? Core.sortItems(found, order) : Core.group(found, order);
-    if (view.sort === 'art') entries.sort(byFlag);
+    const entries = view.query ? Core.sortItems(found, order, view.reverse) : Core.group(found, order, view.reverse);
+    if (view.sort === 'art') entries.sort((a, b) => (view.reverse ? -1 : 1) * byFlag(a, b));
     if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : view.art ? 'No covers here are ' + window.FileCraftArtModel.FLAGS[view.art] + '.' : 'Nothing on this shelf yet.' }));
     /* Build 113: the number of matches for the search text. */
     if (view.query && found.length) body.append(el('p', { class: 'lib-facts lib-search-count', text: (Counts ? Counts.count(found.length, 'item') : count(found.length, 'item')) + ' for “' + view.query + '”.' }));
     if ((view.shelf !== 'all' || view.art) && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find better art…', () => window.FileCraftFind.batch(entries))));
-    body.append(grid(entries.slice(0, view.limit)));
-    if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));
+    /* A new shelf, search or order starts at the top again. */
+    const listed = [view.shelf, view.query, view.sort, view.reverse, view.art].join('\u0001');
+    if (listed !== view.listed) { view.listed = listed; view.from = 0; }
+    if (view.from >= entries.length) view.from = 0;
+    const bar = jumpBar(entries);
+    if (bar) body.append(bar);
+    if (view.from) {
+      body.append(el('div', { class: 'lib-actions' }, btn('Show earlier (' + view.from + ')', () => {
+        const from = Math.max(0, view.from - PAGE);
+        view.limit += view.from - from;
+        view.from = from;
+        render();
+      })));
+    }
+    body.append(grid(entries.slice(view.from, view.from + view.limit)));
+    const more = entries.length - view.from - view.limit;
+    if (more > 0) body.append(btn('Show more (' + more + ')', () => { view.limit += PAGE; render(); }));
+  }
+
+  /* A–Z, 0–9 and # buttons for the sorts that file by a name. */
+  const LETTERS = ['#', '0–9', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  function jumpBar(entries) {
+    if (!['title', 'author', 'series'].includes(view.sort) || !entries.length) return null;
+    const firstAt = new Map();
+    entries.forEach((e, i) => {
+      const key = Core.sortKey(e, view.sort);
+      if (!key) return;
+      const letter = Core.letterOf(key);
+      if (!firstAt.has(letter)) firstAt.set(letter, i);
+    });
+    return el('div', { class: 'lib-jump', role: 'toolbar', 'aria-label': 'Jump to a letter' },
+      ...LETTERS.map((letter) => el('button', {
+        type: 'button', text: letter, disabled: !firstAt.has(letter),
+        onclick: () => { view.from = firstAt.get(letter); view.limit = PAGE; render(); body.scrollTop = 0; },
+      })),
+      el('button', { type: 'button', class: 'lib-jump-words', text: 'Ignored words…', onclick: ignoredWords }));
+  }
+
+  function ignoredWords() {
+    const input = el('input', { type: 'text', value: Core.setArticles(readPref(WORDS_STORE) || Core.ARTICLES).join(', '), 'aria-label': 'Ignored leading words' });
+    const save = (words) => {
+      writePref(WORDS_STORE, words);
+      Core.setArticles(words);
+      d.close();
+      render();
+    };
+    const d = dialog('Ignored words',
+      el('p', { text: 'These words are skipped at the start of a title or name when sorting. Nothing is renamed. Add words for other languages, separated by commas, for example: le, la, les, l\', der, die, das, el, los, las.' }),
+      input,
+      el('div', { class: 'lib-actions' },
+        btn('Save', () => save(input.value.split(',').map((w) => w.trim()).filter(Boolean)), 'primary'),
+        btn('Use the English words', () => save(Core.ARTICLES))));
   }
 
   /* Searching looks through the whole library; clearing the search goes back to the selection. */
@@ -792,8 +851,13 @@
       type: 'search', placeholder: 'Search the library', 'aria-label': 'Search the library',
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
-    const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; render(); } },
-      ...[['title', 'Title'], ['author', 'Author / artist'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+    const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; writePref(SORT_STORE, { sort: view.sort, reverse: view.reverse }); render(); } },
+      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+    sort.value = view.sort;
+    const reverse = el('button', {
+      type: 'button', class: 'btn sm lib-reverse', text: '⇅', title: 'Reverse order', 'aria-label': 'Reverse order', 'aria-pressed': String(view.reverse),
+      onclick: () => { view.reverse = !view.reverse; reverse.setAttribute('aria-pressed', String(view.reverse)); writePref(SORT_STORE, { sort: view.sort, reverse: view.reverse }); render(); },
+    });
     const artFilter = el('select', {
       'aria-label': 'Show covers', onchange: (e) => {
         view.art = e.target.value;
@@ -808,7 +872,7 @@
     box = el('div', { class: 'lib', role: 'dialog', 'aria-label': 'Library', hidden: true },
       el('header', { class: 'lib-bar' },
         btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }),
-        btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort, artFilter,
+        btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort, reverse, artFilter,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
