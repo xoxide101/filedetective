@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 86** · 171 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 87** · 171 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -848,6 +848,8 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 87 is a fix for the Explorer file tree. A folder row that is expanded and still reading its files now shows the files by itself when the read ends. This also works when another item is opened while the folder is still reading, when an expanded folder is drawn again, or after a reload. Before, the row could stay on “Reading folder…” until the folder was clicked. No new files or tests.
 
 Build 86 adds Amazon links for tags and covers. A web page cannot read Amazon pages (they need a sign-in and block other sites), and Amazon’s old image-by-ASIN links now answer with a 1×1 pixel placeholder. So you open the album on Amazon in your tab and paste its link into FileCraft; FileCraft reads the ASIN (the 10-letter product id in the link), the words of a product link and image links on Amazon’s image hosts.
 - **Tag fill from an Amazon link.** In the tag editor, **Fill from MusicBrainz…** has an **Amazon link** box: paste an Amazon album link or ASIN and select **Use link**. FileCraft reads the ASIN (and the link words, for example `Sangatsu-no-Phantasia-Albums` → `Sangatsu no Phantasia Albums`) and searches MusicBrainz with `asin:<ASIN>` first, then with the link words. The results, confirm table, **Fill cells** and **Save tags** work as before. An Amazon image link is refused here with a note: use the Cover panel.

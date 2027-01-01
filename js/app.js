@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 86;
+  const BUILD = 87;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1813,6 +1813,29 @@
     list.innerHTML = out.join('');
     list.scrollTop = keepScroll;
     finishSidebar();
+    /* Read expanded folders that are not loaded yet (after a reload, or when the open item changed while a folder
+       was still loading), then show their files. */
+    const pending = [];
+    const collectOpen = (entry, node) => {
+      if (!entry || !node) return;
+      if (!state.expanded.has(keyFolder(entry.id, node.relPath))) return;
+      if (!node.loaded) {
+        if (!node.loading || node.loadPromise) pending.push({ entry: entry, node: node });
+        return;
+      }
+      for (const d of node.dirs || []) collectOpen(entry, d);
+    };
+    for (const e of roots) {
+      if (e.type === 'folder') collectOpen(e, e.node);
+    }
+    pending.forEach((x) => {
+      loadFolderNode(x.node).then(() => {
+        if (state.treeBusy || !state.entries.some((e) => e.id === x.entry.id && !e.hidden)) return;
+        renderSidebar();
+        const cur = activeEntry();
+        if (cur && cur.type === 'folder' && cur.id === x.entry.id && (cur.openPath || '') === (x.node.relPath || '')) renderMain();
+      });
+    });
   }
 
   /* ---------- overview ---------- */
@@ -6875,9 +6898,10 @@
       ensureFolderTags(entry, node);
       if (!node.loaded && !node.loading) {
         loadFolderNode(node).then(() => {
-          if (state.active !== entry.id) return;
+          /* Always refresh the tree row: the user may have opened another item while this folder was loading. */
+          renderSidebar();
           const cur = activeEntry();
-          if (cur && cur.type === 'folder' && (cur.openPath || '') === node.relPath) { renderSidebar(); renderMain(); }
+          if (cur && cur.type === 'folder' && cur.id === entry.id && (cur.openPath || '') === node.relPath) renderMain();
         });
       }
       return;
@@ -7262,7 +7286,7 @@
       if (state.expanded.has(key)) state.expanded.delete(key);
       else {
         state.expanded.add(key);
-        if (!node.loaded) loadFolderNode(node).then(() => renderSidebar());
+        if (!node.loaded) loadFolderNode(node).then(() => { renderSidebar(); const cur = activeEntry(); if (cur && cur.type === 'folder' && cur.id === folderEntry.id && (cur.openPath || '') === node.relPath) renderMain(); });
       }
       renderSidebar();
       return;
