@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 91** · 173 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 92** · 173 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -848,6 +848,8 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
 - The **Use this database** dialog for a folder database file has the same checkbox
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
+
+Build 92 adds Music library folder presets to the tag editor Folder templates list. The tree is `Music/<Lossless or Lossy>/<Category>/<Album Artist>/(<Year>) <Album>/<01> - <Title>.<ext>`. The categories under Lossless and Lossy are Discographies, Albums, Compilations, Soundtracks, Various Artists and Record Labels. **Various Artists** has no artist folder: `Music/<Lossless or Lossy>/Various Artists/(<Year>) <Album>/<01> - <Title>`. **Record Labels** uses the label: `Music/<Lossless or Lossy>/Record Labels/<Label>/(<Year>) <Album>/<01> - <Title>`. Under `Other` there are Live Recordings, Demos, Bootlegs, Radio Shows and Unsorted: `Music/Other/<Category>/<Album Artist>/(<Year>) <Album>/<01> - <Title>`. Track names are two digits, a dash, a space and the title (`01 - Track Title`). The old presets stay in the list. The `Music` folder is made inside the folder opened in the tag editor, so open the folder above `Music` (for example `/mnt/media/audio`), or change the mask to start with the folder you open.
 
 Build 91 adds a Music folder layout preset to the tag editor Folder templates list: **Music / Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title** (mask `Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%`). Files go to `Music/<Lossy or Lossless>/<Album Artist>/(<Year>) - <Album>/<Disc-Track#> <Title>`, for example `Music/Lossless/Sangatsu no Phantasia/(2020) - 四角運命/1-01 Koi wa Kirai.flac` or `Music/Lossy/The Weeknd/(2015) - Beauty Behind the Madness/1-07 Often.mp3`. The older preset without the `Music` folder stays for folders that are already inside Music.
 

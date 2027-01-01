@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 91;
+  const BUILD = 92;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -3202,6 +3202,17 @@
     { label: 'Album artist / Album / Track - Title', mask: '%albumartist%/%album%/$num(%track%,2) - %title%' },
     { label: 'Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title', mask: '%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%' },
     { label: 'Music / Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title', mask: 'Music/%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%' },
+    { label: 'Music / Lossless or Lossy / Discographies / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Discographies/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Albums / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Albums/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Compilations / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Compilations/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Soundtracks / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Soundtracks/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Various Artists / (Year) Album / Track - Title', mask: 'Music/%quality%/Various Artists/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Record Labels / Label / (Year) Album / Track - Title', mask: 'Music/%quality%/Record Labels/%label%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Other / Live Recordings / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Live Recordings/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Other / Demos / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Demos/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Other / Bootlegs / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Bootlegs/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Other / Radio Shows / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Radio Shows/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Other / Unsorted / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Unsorted/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Artist / (Year) - Album / Track - Title', mask: '%artist%/(%year%) - %album%/$num(%track%,2) - %title%' },
     { label: 'Label / Album / Track - Title', mask: '%label%/%album%/$num(%track%,2) - %title%' },
     { label: 'Discography / Artist / (Year) - Album / Track Title', mask: 'Discography/%albumartist%/(%year%) - %album%/$num(%track%,2) %title%' },
