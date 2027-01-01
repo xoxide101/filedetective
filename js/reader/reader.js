@@ -208,9 +208,17 @@
 
   async function kindleSource(blob) {
     const book = await root.FileCraftKindle.open(blob);
+    /* Pictures and embedded fonts, told apart by their first bytes. */
+    const typeOf = (b) => {
+      const magic = String.fromCharCode.apply(null, b.subarray(0, 4));
+      if (magic === 'OTTO') return 'font/otf';
+      if (magic === 'wOFF') return 'font/woff';
+      if (magic === '\u0000\u0001\u0000\u0000' || magic === 'true') return 'font/ttf';
+      return b[0] === 0x89 ? 'image/png' : b[0] === 0x47 ? 'image/gif' : 'image/jpeg';
+    };
     const image = async (src) => {
       const bytes = await book.image(src);
-      return bytes ? dataUrl(bytes, bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x47 ? 'image/gif' : 'image/jpeg') : '';
+      return bytes ? dataUrl(bytes, typeOf(bytes)) : '';
     };
     const sections = book.sections.map((s) => ({
       size: s.size,
@@ -219,6 +227,8 @@
         const raw = (await s.raw()).replace(/<(a|div|span|p|title|script|style)\b([^>]*?)\/>/gi, '<$1$2></$1>');
         const out = await clean(raw, image);
         for (const l of new DOMParser().parseFromString(raw, 'text/html').querySelectorAll('link[href^="kindle:flow:"]')) out.css += '\n' + await book.css(l.getAttribute('href'));
+                out.css = await root.FileCraftKindle.inline(out.css, image);
+                out.body = await root.FileCraftKindle.inline(out.body, image);
         return out;
       },
     }));

@@ -2,6 +2,7 @@
 import init, { WasmDocument } from '../vendor/djvu/djvu_rs.js';
 
 const MAX_PIXELS = 16e6;
+const THUMB_PIXELS = 1e6;
 let doc = null;
 
 self.onmessage = async ({ data }) => {
@@ -20,7 +21,7 @@ self.onmessage = async ({ data }) => {
       let scale = Math.min(data.width ? data.width / fullW : Infinity, data.height ? data.height / fullH : Infinity);
       if (!Number.isFinite(scale)) scale = data.actual / native;
       /* Decode at full resolution and let the browser shrink it: the decoder's own downscaling leaves text jagged. */
-      const dpi = Math.max(1, Math.floor(native * Math.min(1, Math.sqrt(MAX_PIXELS / (fullW * fullH)))));
+      const dpi = Math.max(1, Math.floor(native * Math.min(1, Math.sqrt((data.thumb ? THUMB_PIXELS : MAX_PIXELS) / (fullW * fullH)))));
       const width = page.width_at(dpi), height = page.height_at(dpi);
       scale = Math.min(scale, width / fullW);
       const picture = new ImageData(new Uint8ClampedArray(page.render(dpi).buffer), width, height);

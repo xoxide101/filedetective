@@ -527,7 +527,7 @@ export class MOBI extends PDB {
         super()
         this.unzlib = unzlib
     }
-    async open(file) {
+    async open(file, { headerOnly } = {}) {
         await super.open(file)
         // TODO: if (this.pdb.type === 'TEXt')
         this.headers = this.#getHeaders(await super.loadRecord(0))
@@ -545,6 +545,7 @@ export class MOBI extends PDB {
                 console.warn('Failed to open KF8; falling back to MOBI')
             }
         }
+        if (headerOnly) return this // FileCraft: enough for getCover(), without reading any text
         await this.#setup()
         return isKF8 ? new KF8(this).init() : new MOBI6(this).init()
     }

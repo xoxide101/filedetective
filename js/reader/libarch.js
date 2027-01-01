@@ -27,7 +27,16 @@
     return loading;
   }
 
-  async function openWorker(blob) {
+  const TIMEOUT = 60000;
+
+  /* A worker that fails without an error event would otherwise leave the caller waiting for ever. */
+  function within(promise, ms) {
+    let timer;
+    const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('The RAR/7-Zip unpacker did not answer in time.')), ms); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
+
+  async function openWorker(blob, timeout) {
     const { Archive, workerUrl } = await load();
     let worker, fail;
     const failed = new Promise((resolve, reject) => { fail = reject; });
@@ -39,7 +48,13 @@
         return worker;
       },
     });
-    const archive = await Promise.race([Archive.open(blob), failed]);
+    let archive;
+    try {
+      archive = await within(Promise.race([Archive.open(blob), failed]), timeout);
+    } catch (e) {
+      if (worker) worker.terminate();
+      throw e;
+    }
     // The wrapper's tree API turns entry names into object keys, so only the worker's flat lists are used.
     return { client: archive.client, failed, close: () => worker.terminate() };
   }
@@ -47,9 +62,9 @@
   /* { entries: [{ name, size }], read(entry) -> Uint8Array, close() }.
      bulk unpacks everything in one pass on the first read, which solid archives need for page turning. */
   async function open(blob, options) {
-    const { bulk = false, connect = openWorker } = options || {};
+    const { bulk = false, connect = openWorker, timeout = TIMEOUT } = options || {};
     if (blob.size > MAX_ARCHIVE) throw new Error('This archive is over 1 GB, which is too large to unpack in the browser.');
-    const w = await connect(blob);
+    const w = await connect(blob, timeout);
     /* A terminated worker never answers, so closing has to reject whatever is still waiting. */
     let stop;
     const closed = new Promise((resolve, reject) => { stop = reject; });
@@ -58,8 +73,8 @@
     const protectedError = () => new Error('This archive is password protected. FileCraft does not open protected files.');
     let list, all;
     try {
-      if (await call(w.client.hasEncryptedData()) === true) throw protectedError();
-      list = (await call(w.client.listFiles())).filter((e) => e.type === 'FILE');
+      if (await within(call(w.client.hasEncryptedData()), timeout) === true) throw protectedError();
+      list = (await within(call(w.client.listFiles()), timeout)).filter((e) => e.type === 'FILE');
       if (!list.length) throw new Error('No files could be read from this archive. It may be damaged or password protected.');
       if (list.reduce((sum, e) => sum + e.size, 0) > MAX_TOTAL) throw new Error('This archive unpacks to more than the safety size limit.');
     } catch (e) {
@@ -73,7 +88,7 @@
       entries: list.map((e) => ({ name: e.path, size: e.size })),
       async read(entry) {
         if (entry.size > MAX_ENTRY) throw new Error('An entry is over the safety size limit.');
-        if (!bulk) return (await call(w.client.extractSingleFile(entry.name)).catch(damaged)).fileData;
+        if (!bulk) return (await within(call(w.client.extractSingleFile(entry.name)), timeout).catch(damaged)).fileData;
         if (!all) {
           // Unpacking everything expands every member, not only the one asked for.
           if (list.some((e) => e.size > MAX_ENTRY)) throw new Error('This archive has an entry over the safety size limit.');

@@ -165,7 +165,13 @@
         }
         if (opf) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, await meta(opf, Imports.opf)); }
         const row = calibre.get(dir.toLowerCase());
-        if (row) { calibreDirs.add(dir.slice(0, -1)); Core.applyMeta(item, row); }
+        if (row) {
+          calibreDirs.add(dir.slice(0, -1));
+          Core.applyMeta(item, row);
+          // A series removed in Calibre can linger in metadata.opf, so the database wins even when empty.
+          item.series = row.series;
+          item.index = row.index;
+        }
         const info = files.get('comicinfo.xml');
         if (info && item.shelf === 'comics') {
           const m = await meta(info, Imports.comicInfo);
@@ -447,12 +453,21 @@
     }
     if (item.ext === 'mobi' || item.ext === 'azw' || item.ext === 'azw3') {
       const file = await blobFor(item, false);
+      let failed = null;
+      if (root.FileCraftKindle) {
+        try {
+          const found = await root.FileCraftKindle.cover(file);
+          if (found) return found;
+        } catch (e) { failed = e; }
+      }
+      // Older books may name no cover: take the first picture, as the simple parser finds it.
       try {
         const book = await A.mobi(file);
         return book.images[0] ? new Blob([book.images[0]]) : null;
       } catch (e) {
-        if (!e.needsKindle || !root.FileCraftKindle) throw e;
-        return (await root.FileCraftKindle.open(file)).cover();
+        if (!e.needsKindle) throw e;
+        if (failed) throw failed;
+        return null;
       }
     }
     if (item.ext === 'fb2') {
@@ -468,7 +483,7 @@
       if (file.size > 80 * 1024 * 1024) return null;
       const doc = await root.FileCraftDjvu.open(file);
       try {
-        const { canvas } = await doc.render(0, { width: 320, height: 0 });
+        const { canvas } = await doc.render(0, { width: 320, height: 0, thumb: true });
         return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
       } finally { doc.close(); }
     }
@@ -507,6 +522,14 @@
     return null;
   }
 
+  /* Unpacking for a cover can hold hundreds of megabytes, so these take turns. */
+  let unpacking = Promise.resolve();
+  function inTurn(job) {
+    const run = unpacking.then(job);
+    unpacking = run.catch(() => {});
+    return run;
+  }
+
   /* Cached thumbnail, or null. Never prompts for permission. A front the person chose wins. */
   async function coverFor(item) {
     const own = await Store.get('covers', 'art\u0001' + stateKey(item) + '\u0001front');
@@ -520,10 +543,12 @@
       const source = await Store.get('sources', item.source);
       if (item.coverUrl) blob = await (source.type === 'remote' ? await remoteFetch(source.config, item.coverUrl) : await fetch(item.coverUrl)).blob();
       else if (item.coverPath) blob = await localFile(source, item.coverPath, false);
-      else if (source.type === 'folder' || source.type === 'files') blob = await embeddedCover(item);
+      else if (source.type === 'folder' || source.type === 'files') blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
       if (blob) blob = await shrink(blob);
     } catch (e) {
       if (/permission|again/i.test(e.message)) return null; // try again once access returns
+      // The unpackers can fail for passing reasons (a module or worker that did not load), so do not remember that.
+      if (packed && e.name !== 'DrmError') return null;
       blob = null;
     }
     await Store.put('covers', item.id, blob || (packed ? 0 : false));

@@ -1238,6 +1238,23 @@
     if (!t || t === '.' || t === '..') return '';
     return t.slice(0, 200).replace(/[. ]+$/g, '');
   }
+  /* Saved naming layouts: { name, mask } pairs. Trim, drop empty items, skip duplicate names (by case) and keep at most 40. */
+  const MAX_LAYOUTS = 40;
+  function cleanLayouts(list) {
+    const out = [], seen = {};
+    for (const x of Array.isArray(list) ? list : []) {
+      if (!x) continue;
+      const name = clean(x.name).replace(/\s+/g, ' ').slice(0, 60);
+      const mask = str(x.mask).trim().slice(0, 400);
+      if (!name || !mask) continue;
+      const key = name.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push({ name: name, mask: mask });
+      if (out.length >= MAX_LAYOUTS) break;
+    }
+    return out;
+  }
   /* Lossless audio file types (FLAC, WAV, AIFF, APE and others). M4A counts as Lossy because it is mostly AAC. */
   const LOSSLESS_EXT = ['flac', 'wav', 'wave', 'aif', 'aiff', 'aifc', 'ape', 'wv', 'dsf', 'dff', 'shn', 'tta', 'tak', 'alac'];
   function qualityOf(ext) {
@@ -1420,7 +1437,7 @@
     writeId3Cover, writeFlacCover, writeMp4Cover, readCover, setCover, imageInfo,
     audioBytesForHash, moveFileInDir,
     applyFunction, applySteps,
-    namesFromMask, tagsFromMask, qualityOf,
+    namesFromMask, tagsFromMask, qualityOf, cleanLayouts,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftTagWrite = api;

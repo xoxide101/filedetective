@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 102;
+  const BUILD = 103;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -427,6 +427,7 @@
     if (node.depth > FOLDER_DEPTH_LIMIT) { node.error = 'This folder is nested too deep to show.'; node.loaded = true; return Promise.resolve(); }
     node.loading = true;
     node._folderCoverP = null;
+    node._folderCoverLimit = 0;
     const scanKey = 'node:' + (node.path || node.name || 'folder');
     const scanLabel = node.path || node.name || 'folder';
     let scanFound = 0;
@@ -1196,7 +1197,14 @@
     if (state.albumCoverCfg && state.dialog === state.albumCoverCfg) { state.albumCover = null; state.albumCoverCfg = null; }
     if (state.albumPick && state.dialog === state.albumPick.cfg) state.albumPick = null;
     if (state.discogsDetails && state.dialog === state.discogsDetails.cfg) state.discogsDetails = null;
+    if (state.mbDetails && state.dialog === state.mbDetails.cfg) state.mbDetails = null;
     state.dialog = null;
+  }
+  /* Backdrop and Escape: when release details came from the picker, go back to the picker and keep its state. */
+  function dialogBackdropClose() {
+    const d = state.discogsDetails || state.mbDetails;
+    if (d && d.fromPick && state.albumPick && state.dialog === d.cfg) { albumDetailsBack(); return; }
+    closeDialog();
   }
   async function openEmptyDbDialog(slug, name) {
     const cat = window.FileCraftCatalog;
@@ -1460,7 +1468,8 @@
      a folder image file (cover.jpg, folder.jpg, front.jpg, albumart.jpg and the same names as PNG/WebP/GIF). The cover
      bytes become a blob URL, cached per File (WeakMap), so each row shows its own cover and the folder shows its cover
      image file, or else the cover of its first audio file that has one. Only the first 20 audio files are scanned
-     (FOLDER_COVER_SCAN) so a large folder does not read hundreds of files just to draw one thumbnail. Nothing is written to disk. */
+     (FOLDER_COVER_SCAN) so a large folder does not read hundreds of files just to draw one thumbnail; the Scan more
+     cover files button checks the next 20 (up to 300). Nothing is written to disk. */
   const coverFileCache = new WeakMap();
   const coverSlots = new Map();
   let coverSlotSeq = 0;
@@ -1491,6 +1500,21 @@
   }
   const FOLDER_COVER_RE = /^(?:cover|folder|front|albumart|album|thumb|thumbnail)(?:\s*\(?\d*\)?)?\.(?:jpe?g|png|webp|gif|bmp)$/i;
   const FOLDER_COVER_SCAN = 20;
+  const FOLDER_COVER_SCAN_MAX = 300;
+  function folderCoverAudio(node) { return ((node && node.files) || []).filter((f) => f && f.file && ALBUM_EXTS.test(f.name)); }
+  function folderCoverLimit(node) {
+    const n = Number(node && node._folderCoverLimit) || FOLDER_COVER_SCAN;
+    return Math.min(FOLDER_COVER_SCAN_MAX, Math.max(FOLDER_COVER_SCAN, n));
+  }
+  function folderCoverCanScanMore(node) {
+    return folderCoverAudio(node).length > folderCoverLimit(node) && folderCoverLimit(node) < FOLDER_COVER_SCAN_MAX;
+  }
+  function folderCoverScanMore(entry, node) {
+    if (!node || !folderCoverCanScanMore(node)) return false;
+    node._folderCoverLimit = Math.min(FOLDER_COVER_SCAN_MAX, folderCoverLimit(node) + FOLDER_COVER_SCAN);
+    node._folderCoverP = null;
+    return true;
+  }
   function folderCoverUrl(entry, node) {
     if (!node) return Promise.resolve('');
     if (node._folderCoverP) return node._folderCoverP;
@@ -1498,7 +1522,7 @@
       try {
         const im = ((node.files || []).find((f) => f && f.file && FOLDER_COVER_RE.test(f.name))) || null;
         if (im) { const u = await coverUrlForFile(im.file); if (u) return u; }
-        const audio = ((node.files || []).filter((f) => f && f.file && ALBUM_EXTS.test(f.name))).slice(0, FOLDER_COVER_SCAN);
+        const audio = folderCoverAudio(node).slice(0, folderCoverLimit(node));
         for (const f of audio) { const u = await coverUrlForFile(f.file); if (u) return u; }
       } catch (e) { /* no cover */ }
       return '';
@@ -1581,7 +1605,8 @@
       ' title="Save all files in this folder into database &quot;' + esc(lib.name) + '&quot; (' + where + '). Case files stay here for inspection.">Add folder to "' + esc(lib.name) + '"</button>';
   }
   function folderVerdictHTML(entry, node) {
-    return coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero') +
+    const moreCover = folderCoverCanScanMore(node) ? '<button class="btn sm fc-cov-more" type="button" data-action="folder-cover-more" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Check the next 20 audio files for an embedded cover">Scan more cover files</button>' : '';
+    return coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero') + moreCover +
       '<span class="fc-chip" style="--k:#8a6d1f">DIR</span>' +
       '<div class="fc-vtext">' +
       '<h2 title="' + esc(node.path) + '">' + esc(node.name) + '</h2>' +
@@ -2382,20 +2407,32 @@
   function albumSourceSet(v) { try { localStorage.setItem(ALBUM_SOURCE_KEY, ALBUM_SOURCES.indexOf(v) >= 0 ? v : 'all'); } catch (e) { /* ignore */ } }
   function albumDiscogsToken() { try { return localStorage.getItem(ALBUM_DISCOGS_KEY) || ''; } catch (e) { return ''; } }
   function albumDiscogsTokenSet(v) { const t = String(v == null ? '' : v).trim(); try { if (t) localStorage.setItem(ALBUM_DISCOGS_KEY, t); else localStorage.removeItem(ALBUM_DISCOGS_KEY); } catch (e) { /* ignore */ } }
+  let discogsTokenMsg = '';
+  function albumTokenMsgHTML() { return discogsTokenMsg ? ' <span class="fc-dim fc-token-note" id="fc-discogs-token-note">' + esc(discogsTokenMsg) + '</span>' : ''; }
   function albumLookupOpts(onRetry) { return { source: albumSource(), discogsToken: albumDiscogsToken(), onRetry: onRetry }; }
   /* Text while a source is busy and FileCraft waits to try again (countdown from the retry callback). */
   function retryText(info) { const A = window.FileCraftAlbums; return A && typeof A.retryNote === 'function' ? A.retryNote(info) : ''; }
+  function msText(ms) { const n = Math.max(0, Number(ms) || 0); const s = Math.round(n / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function refreshAlbumSourceUI() {
+    syncAlbumFolderDialog();
+    const ae = activeEntry();
+    if (ae && ae.type !== 'folder') refreshAlbumCard(ae);
+  }
   function albumSourceBarHTML() {
     const src = albumSource(), tok = albumDiscogsToken();
     let out = '<div class="fc-album-srcbar"><label for="fc-album-source">Source</label><select id="fc-album-source" title="Which album databases Look up searches. All sources searches MusicBrainz, iTunes and Discogs together.">' +
       [['all', 'All sources (MusicBrainz, iTunes, Discogs)'], ['musicbrainz', 'MusicBrainz'], ['itunes', 'iTunes'], ['discogs', 'Discogs (needs a token)'], ['auto', 'MusicBrainz, then iTunes']]
         .map((o) => '<option value="' + o[0] + '"' + (src === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+    const testBtn = '<button class="btn sm" type="button" data-action="album-discogs-test"' + (tok ? '' : ' disabled') + ' title="Send one small test request to Discogs to check the token">Test token</button>';
+    const forgetBtn = '<button class="btn sm" type="button" data-action="album-discogs-forget"' + (tok ? '' : ' disabled') + ' title="Remove the saved Discogs token from this browser">Forget token</button>';
     if (src === 'discogs') {
       out += '<label for="fc-discogs-token">Discogs token</label><input id="fc-discogs-token" type="password" value="' + esc(tok) + '" placeholder="Paste your personal token" autocomplete="off" spellcheck="false">' +
-        '<button class="btn sm" type="button" data-action="album-discogs-save">Save token</button>' +
-        '<span class="fc-dim">Free token: Discogs → Settings → Developers → Generate new token. Saved in this browser only' + (tok ? ' (token saved).' : '.') + '</span>';
+        '<button class="btn sm" type="button" data-action="album-discogs-save">Save token</button>' + testBtn + forgetBtn +
+        '<span class="fc-dim">Free token: Discogs → Settings → Developers → Generate new token. Saved in this browser only' + (tok ? ' (token saved).' : '.') + '</span>' + albumTokenMsgHTML();
     } else {
       out += '<span class="fc-dim">' + (src === 'all' ? 'All sources searches MusicBrainz, iTunes and Discogs together and then asks which result to use. Discogs needs your free personal token' + (tok ? ' (token saved).' : ' — pick Discogs in Source to paste it; until then Discogs is skipped.') + ' ' : '') + 'Amazon, AllMusic, Discogs, freedb and MusicBrainz links are on each row.</span>';
+      if (tok) out += ' <button class="fc-mini" type="button" data-action="album-discogs-test" title="Send one small test request to Discogs to check the token">Test token</button> <button class="fc-mini" type="button" data-action="album-discogs-forget" title="Remove the saved Discogs token from this browser">Forget token</button>';
+      out += albumTokenMsgHTML();
     }
     out += '</div>';
     return out;
@@ -2432,6 +2469,7 @@
     const srcName = c.source || '';
     const cover = srcName === 'Discogs' ? (c.thumb || '') : A.webCoverUrl(c, 250);
     const dgId = (srcName === 'Discogs' && /^discogs-\d+$/.test(String(c.id || ''))) ? String(c.id).slice(8) : '';
+    const mbId = (srcName === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || ''))) ? String(c.id) : '';
     return '<div class="fc-album-cand' + (fullMatch ? ' ok' : '') + '">' +
       (cover ? '<img class="fc-cover" src="' + esc(cover) + '" alt="" loading="lazy" decoding="async" title="Cover from ' + (srcName === 'Discogs' ? 'Discogs' : (srcName === 'iTunes' ? 'iTunes' : 'the Cover Art Archive')) + '">' : '') +
       '<div class="fc-album-cand-in">' +
@@ -2444,7 +2482,8 @@
       (c.url ? ' <a class="fc-mini fc-album-link" href="' + esc(c.url) + '" target="_blank" rel="noopener">Open on ' + esc(c.source) + '</a>' : '') +
       (idx !== undefined && c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || '')) ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-mbid="' + esc(c.id) + '" title="Pick the album cover from the Cover Art Archive (front, back, booklet) and write it into every audio file of this folder">Album cover…</button>' : '') +
       (idx !== undefined && dgId ? ' <button class="fc-mini" type="button" data-action="album-cover-pick" data-index="' + idx + '" data-source="discogs" data-release="' + esc(dgId) + '" title="Pick the album cover from Discogs (primary and other images) and write it into every audio file of this folder">Discogs cover…</button>' : '') +
-      (dgId ? ' <button class="fc-mini" type="button" data-action="album-discogs-details" data-release="' + esc(dgId) + '" title="Show the release details from Discogs: labels, catalog number, format, country, genres, styles, notes and tracklist">Details…</button>' : '') + '</div></div></div>';
+      (dgId ? ' <button class="fc-mini" type="button" data-action="album-discogs-details" data-release="' + esc(dgId) + '" title="Show the release details from Discogs: labels, catalog number, format, country, genres, styles, notes and tracklist">Details…</button>' : '') +
+      (mbId ? ' <button class="fc-mini" type="button" data-action="album-mb-details" data-mbid="' + esc(mbId) + '" title="Show the release details from MusicBrainz: label, catalog number, country, date, genres and tracklist">Details…</button>' : '') + '</div></div></div>';
   }
   function albumResultsHTML(A, hints, st, enIn) {
     if (!st) return '';
@@ -2558,7 +2597,8 @@
       const albumName = A.formatAlbumName({ label: c.label, album: c.title, artist: c.artist, catno: c.catno, year: c.year, type: A.releaseTypeOf(c) });
       const meta = [c.year, c.type, c.tracks ? c.tracks + ' track' + (c.tracks === 1 ? '' : 's') : '', c.label, c.catno ? 'Cat ' + c.catno : '', c.country].filter(Boolean).join(' · ');
       const dgId = (c.source === 'Discogs' && /^discogs-\d+$/.test(String(c.id || ''))) ? String(c.id).slice(8) : '';
-      out += '<div class="fc-album-srcbar"><span><span class="fc-pill dim">' + esc(c.source || '?') + '</span> <strong>' + esc(albumName || c.title || '?') + '</strong>' + (meta ? ' <span class="fc-dim">' + esc(meta) + '</span>' : '') + '</span><button class="btn sm' + (i === 0 ? ' primary' : '') + '" type="button" data-action="album-pick-use" data-ci="' + r.ci + '">Use this result</button>' + (dgId ? ' <button class="fc-mini" type="button" data-action="album-discogs-details" data-release="' + esc(dgId) + '" data-from="pick" title="Show the release details from Discogs: labels, catalog number, format, country, genres, styles, notes and tracklist">Details…</button>' : '') + '</div>';
+      const mbId = (c.source === 'MusicBrainz' && /^[0-9a-f-]{36}$/i.test(String(c.id || ''))) ? String(c.id) : '';
+      out += '<div class="fc-album-srcbar"><span><span class="fc-pill dim">' + esc(c.source || '?') + '</span> <strong>' + esc(albumName || c.title || '?') + '</strong>' + (meta ? ' <span class="fc-dim">' + esc(meta) + '</span>' : '') + '</span><button class="btn sm' + (i === 0 ? ' primary' : '') + '" type="button" data-action="album-pick-use" data-ci="' + r.ci + '">Use this result</button>' + (dgId ? ' <button class="fc-mini" type="button" data-action="album-discogs-details" data-release="' + esc(dgId) + '" data-from="pick" title="Show the release details from Discogs: labels, catalog number, format, country, genres, styles, notes and tracklist">Details…</button>' : '') + (mbId ? ' <button class="fc-mini" type="button" data-action="album-mb-details" data-mbid="' + esc(mbId) + '" data-from="pick" title="Show the release details from MusicBrainz: label, catalog number, country, date, genres and tracklist">Details…</button>' : '') + '</div>';
     });
     out += '</div>';
     return out;
@@ -2693,7 +2733,7 @@
     const g = A.folderGuessWithContext(info.guess || A.parseName(node.name, { folder: true }), info.above || {});
     const item = { kind: 'folder', name: node.name, guess: g, en: albumEnMerge(null, node.name, g), level: info.level, context: info.above || {} };
     const name = A.folderLevelName(item);
-    const nameLab = A.isReleaseLevel(info.level) || info.level === 'auto' ? 'Album name' : (info.level === 'label' ? 'Label name' : (info.level === 'discography' ? 'Discography' : (A.isMediaLevel(info.level) ? 'Media folder' : 'Folder name')));
+    const nameLab = A.isReleaseLevel(info.level) || info.level === 'auto' ? 'Album name' : (info.level === 'structure' ? 'Kept name' : (info.level === 'label' ? 'Label name' : (info.level === 'discography' ? 'Discography' : (A.isMediaLevel(info.level) ? 'Media folder' : 'Folder name'))));
     return '<div class="fc-album-levelbar"><label for="fc-dialog-level">This folder is</label>' +
       '<select id="fc-dialog-level" data-level-for="' + esc(info.key) + '" title="' + esc(li.hint) + '">' + albumLevelOptionsHTML(A, info.stored, info.guessed) + '</select>' +
       '<span class="fc-dim">— <b>' + esc(li.label) + '</b>: ' + esc(li.hint) + ' Inside: ' + esc(li.under) + '.</span></div>' +
@@ -2829,7 +2869,7 @@
     out += '<div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + ctx.items.length + ' item' + (ctx.items.length === 1 ? '' : 's') + ' in this folder.</span><span class="fc-album-item-act">' + upBtn +
       '<button class="btn sm" type="button" data-action="album-folder-copyall" title="Copy every combined album and track name in this folder, one name on each line">Copy all names</button>' +
       '<button class="btn sm" type="button" data-action="album-folder-renames" title="Show the new folder and file names. Pick the names to change, confirm, and only then FileCraft renames them on disk.">Rename preview…</button>' +
-      '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button></span></div>';
+      (ctx.items.some((it) => albumFolderCanLookup(A, it)) ? '<button class="btn sm" type="button" data-action="album-folder-all"' + (ctx.running ? ' disabled' : '') + '>' + (ctx.running ? 'Looking up…' : 'Look up all') + '</button>' : '') + '</span></div>';
     ctx.items.forEach((it, i) => {
       const g = it.guess || (it.kind === 'folder' ? A.parseName(it.name, { folder: true }) : {});
       const en = it.en || null;
@@ -2839,7 +2879,7 @@
       const releaseLike = isFolder && (lv === 'auto' || A.isReleaseLevel(lv));
       const albumName = isFolder ? A.folderLevelName(it) : A.albumNameFor(it);
       const trackName = isFolder ? '' : A.trackLevelName(it);
-      const nameLab = isFolder ? (releaseLike ? 'Album name' : (lv === 'label' ? 'Label name' : (lv === 'discography' ? 'Discography' : (A.isMediaLevel(lv) ? 'Media folder' : 'Folder name')))) : 'Album name';
+      const nameLab = isFolder ? (releaseLike ? 'Album name' : (lv === 'structure' ? 'Kept name' : (lv === 'label' ? 'Label name' : (lv === 'discography' ? 'Discography' : (A.isMediaLevel(lv) ? 'Media folder' : 'Folder name'))))) : 'Album name';
       const chip = isFolder ? 'DIR' : ((it.name.match(/\.([A-Za-z0-9]{1,6})$/) || ['', 'AUD'])[1].toUpperCase().slice(0, 5));
       const extra = isFolder ? '' : [g.title, g.version ? '(' + g.version + ')' : '', g.track ? 'track ' + g.track : ''].filter(Boolean).join(' · ');
       const dirNode = isFolder ? ((ctx.node.dirs || []).find((x) => x.name === it.name) || null) : null;
@@ -2907,6 +2947,7 @@
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
     if (!A || !ctx) return;
     const it = ctx.items[i]; if (!it || it.busy || it.enBusy) return;
+    if (!albumFolderCanLookup(A, it)) { if (!noAsk) toast('This folder is kept as it is. Look up is for album folders and tracks.'); return; }
     /* A new lookup starts from the local names again when a result was used before. */
     if (it.guessBase) { it.guess = Object.assign({}, it.guessBase); it.guessBase = null; }
     it.pick = ''; it.pickLabel = '';
@@ -2938,12 +2979,22 @@
       } });
     }
   }
+  /* Look up is only for album folders and tracks. Kept layout folders (Music, Lossless, Albums …), media folders,
+     labels and discography folders keep their names and pass context down; they are never looked up or renamed. */
+  function albumFolderCanLookup(A, it) {
+    if (!it) return false;
+    if (it.kind !== 'folder') return true;
+    const lv = it.level || 'auto';
+    return lv === 'auto' || !!A.isReleaseLevel(lv);
+  }
   async function runAlbumFolderLookupAll() {
-    const ctx = state.albumFolder; if (!ctx || ctx.running) return;
+    const A = window.FileCraftAlbums;
+    const ctx = state.albumFolder; if (!A || !ctx || ctx.running) return;
     ctx.running = true; syncAlbumFolderDialog();
     for (let i = 0; i < ctx.items.length; i++) {
       if (!state.albumFolder || state.albumFolder !== ctx) break;
       if (ctx.items[i].res) continue;
+      if (!albumFolderCanLookup(A, ctx.items[i])) continue;
       await runAlbumFolderLookup(i, true);
     }
     ctx.running = false; syncAlbumFolderDialog();
@@ -3193,8 +3244,64 @@
   function albumDetailsBack() {
     const p = state.albumPick;
     state.discogsDetails = null;
+    state.mbDetails = null;
     if (p && p.cfg) { p.cfg.html = albumPickDialogHTML(p); openDialog(p.cfg); return; }
     closeDialog();
+  }
+  /* ---------- MusicBrainz release details: label, catalog number, country, date, genres and tracklist ---------- */
+  function openMbDetails(mbid, fromPick) {
+    const A = window.FileCraftAlbums;
+    if (!A || typeof A.mbRelease !== 'function') return;
+    const d = { mbid: String(mbid || ''), step: 'busy', details: null, retry: '', error: '', cfg: null, fromPick: !!fromPick };
+    state.mbDetails = d;
+    renderMbDetails();
+    (async () => {
+      const r = await A.mbRelease(d.mbid, { onRetry: (info) => { if (state.mbDetails !== d || d.step !== 'busy') return; d.retry = retryText(info); renderMbDetails(); } });
+      if (state.mbDetails !== d) return;
+      if (!r || !r.ok) { d.step = 'error'; d.error = (r && r.error) || 'MusicBrainz gave no release.'; renderMbDetails(); return; }
+      d.details = r; d.step = 'done';
+      renderMbDetails();
+    })();
+  }
+  function renderMbDetails() {
+    const d = state.mbDetails;
+    if (!d) return;
+    const dt = d.details || {};
+    let html = '', buttons = [];
+    const closeBtn = { label: d.fromPick && state.albumPick ? 'Back to results' : 'Close', primary: true, act: d.fromPick && state.albumPick ? albumDetailsBack : closeDialog };
+    const sub = dt.artist && dt.title ? (dt.artist + ' — ' + dt.title) : 'Release ' + d.mbid;
+    if (d.step === 'busy') {
+      html = '<p id="fc-mb-busy">' + esc(d.retry || 'Loading the release details from MusicBrainz…') + '</p>';
+      buttons = [{ label: 'Loading…' }];
+    } else if (d.step === 'error') {
+      html = '<div class="fc-rename-err">' + esc(d.error) + '</div><p class="fc-dim">MusicBrainz release details need the release id from a MusicBrainz result. Try the lookup again.</p>';
+      buttons = [closeBtn];
+    } else {
+      const rows = [];
+      const add = (k, v) => { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
+      add('Title', '<strong>' + esc(dt.title || '') + '</strong>');
+      add('Artist', esc(dt.artist || ''));
+      add('Label', esc(dt.label || ''));
+      add('Catalog number', esc(dt.catno || ''));
+      add('Type', esc(dt.type || ''));
+      add('Country', esc(dt.country || ''));
+      add('Released', esc([dt.date, dt.year ? String(dt.year) : ''].filter(Boolean).join(' · ')));
+      add('Genres', esc(dt.genres || ''));
+      add('MusicBrainz', dt.id ? '<a href="https://musicbrainz.org/release/' + esc(dt.id) + '" target="_blank" rel="noopener">https://musicbrainz.org/release/' + esc(dt.id) + '</a>' : '');
+      html = '<dl class="fc-facts">' + rows.join('') + '</dl>';
+      const tr = dt.tracks || [];
+      if (tr.length) {
+        html += '<h4>Tracklist (' + tr.length + ')</h4><table class="fc-tagtable fc-dg-tracks"><thead><tr><th>Disc</th><th>#</th><th>Title</th><th>Artist</th><th>Length</th></tr></thead><tbody>';
+        tr.forEach((x) => {
+          html += '<tr><td>' + esc(String(x.disc || 1)) + '</td><td>' + esc(x.numberText || String(x.number || '')) + '</td><td>' + esc(x.title || '') + '</td><td>' + esc(x.artist || '') + '</td><td>' + esc(x.length ? msText(x.length) : '') + '</td></tr>';
+        });
+        html += '</tbody></table>';
+      } else html += '<p class="fc-dim">MusicBrainz has no tracklist for this release.</p>';
+      html += '<p class="fc-dim">Only the release id went to MusicBrainz. Nothing changed on disk.</p>';
+      buttons = [closeBtn];
+    }
+    const cfg = { title: 'MusicBrainz release details', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
+    d.cfg = cfg; state.dialog = cfg; openDialog(cfg);
   }
   function renderDiscogsDetails() {
     const d = state.discogsDetails;
@@ -3542,8 +3649,19 @@
     { label: 'Artist / (Year) - Album / Disc folder for disc 2+ / Track - Title', mask: '%artist%/(%year%) - %album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%' },
     { label: 'Album artist / Album / Disc folder for disc 2+ / Track - Title', mask: '%albumartist%/%album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%' },
   ];
+  /* Saved naming layouts: name + mask pairs in this browser. The mask sets folders, branch folders and file names
+     (a / makes a folder). Use them on other folders and formats to keep the same layout. */
+  const TAG_LAYOUTS_KEY = 'fc.tagLayouts.v1';
+  function tagLayoutsAll() { try { const raw = localStorage.getItem(TAG_LAYOUTS_KEY); const Tw = window.FileCraftTagWrite; const list = raw ? JSON.parse(raw) : []; return Tw && typeof Tw.cleanLayouts === 'function' ? Tw.cleanLayouts(list) : []; } catch (e) { return []; } }
+  function tagLayoutsWrite(list) { const Tw = window.FileCraftTagWrite; const clean = Tw && typeof Tw.cleanLayouts === 'function' ? Tw.cleanLayouts(list) : []; try { localStorage.setItem(TAG_LAYOUTS_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ } return clean; }
+  function tagLayoutOptionsHTML(currentMask) {
+    let out = '<option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (currentMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('');
+    const saved = tagLayoutsAll();
+    if (saved.length) out += '<optgroup label="My saved layouts">' + saved.map((p) => '<option value="' + esc(p.mask) + '"' + (currentMask === p.mask ? ' selected' : '') + '>Saved: ' + esc(p.name) + '</option>').join('') + '</optgroup>';
+    return out;
+  }
   function tagEditorTools(te) {
-    if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', allField: 'album', allVal: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
+    if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', allField: 'album', allVal: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', layoutName: '', key: acoustidKey() };
     return te.tools;
   }
   function teOrig(it, f) { return String((it.tags && it.tags[f]) || ''); }
@@ -3641,7 +3759,7 @@
     out += '<details class="fc-te-tools" id="fc-te-tools"' + (te.toolsOpen ? ' open' : '') + '><summary>Masks, functions and Actions, AcoustID</summary>';
     out += '<div class="fc-te-group"><h4>Masks</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %label% %catno% %comment% %composer% %bpm% %musicbrainz_trackid% %musicbrainz_albumid% %titlesort% %artistsort% %albumartistsort% %albumsort%</span></div>' +
-      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><select id="fc-te-preset" aria-label="Folder templates"><option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (t.nameMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') + '</select><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button></div><div class="fc-dim fc-te-hint">A / in the mask makes folders: each part is a folder name and the last part is the file name. $num(%track%,2) adds a leading zero. %quality% is Lossless or Lossy (from the file type), %format% is the file type in capitals. The new name uses the tag cells as they are now, also unsaved edits. Functions: $if2(a,b,…) takes the first non-empty value, for example $if2(%year%,Unknown Year); $if(cond,then,else) and $ifnot(cond,then,else) choose by a value; $ifgt(a,b,then,else) and $ifeq(a,b,then,else) compare two values, for example $ifgt(%disc%,1,Disc %disc%/,) makes a Disc folder only for disc 2 and up. Commas separate the parts.</div></div>';
+      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><select id="fc-te-preset" aria-label="Folder templates">' + tagLayoutOptionsHTML(t.nameMask) + '</select><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button></div><div class="fc-dim fc-te-hint">A / in the mask makes folders: each part is a folder name and the last part is the file name. $num(%track%,2) adds a leading zero. %quality% is Lossless or Lossy (from the file type), %format% is the file type in capitals. The new name uses the tag cells as they are now, also unsaved edits. Functions: $if2(a,b,…) takes the first non-empty value, for example $if2(%year%,Unknown Year); $if(cond,then,else) and $ifnot(cond,then,else) choose by a value; $ifgt(a,b,then,else) and $ifeq(a,b,then,else) compare two values, for example $ifgt(%disc%,1,Disc %disc%/,) makes a Disc folder only for disc 2 and up. Commas separate the parts. Names are made safe for disk: a-z, 0-9, spaces and safe special characters ( - _ ( ) &amp; , ! ); bad characters become -.</div>' + '<div class="fc-album-srcbar fc-te-layoutbar"><label for="fc-te-layout-name">Save layout</label><input id="fc-te-layout-name" value="' + esc(t.layoutName || '') + '" placeholder="Layout name (for example My music tree)" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-layout-save" title="Save the current Names from tags mask as a layout in this browser">Save layout</button><button class="btn sm" type="button" data-action="te-layout-del" title="Delete the named saved layout">Delete layout</button><span class="fc-dim">Saved in this browser only. Use a saved layout on other folders and formats to keep one layout. Saved layouts are in Folder templates under My saved layouts.</span></div></div>';
     const fnOpts = [['replace', 'Replace text'], ['regex', 'Replace with RegExp'], ['trim', 'Trim spaces'], ['case-upper', 'Case to UPPER'], ['case-lower', 'Case to lower'], ['case-title', 'Case to Title'], ['case-sentence', 'Case to Sentence'], ['prefix', 'Add text at the start'], ['suffix', 'Add text at the end']];
     out += '<div class="fc-te-group"><h4>Functions and Actions</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-te-fn">Function</label><select id="fc-te-fn">' + fnOpts.map((o) => '<option value="' + o[0] + '"' + (t.fn === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
@@ -7877,10 +7995,39 @@
     if (a === 'album-discogs-save') {
       const inp = $('fc-discogs-token');
       albumDiscogsTokenSet(inp ? inp.value : '');
-      syncAlbumFolderDialog();
-      const ae = activeEntry();
-      if (ae && ae.type !== 'folder') refreshAlbumCard(ae);
+      discogsTokenMsg = albumDiscogsToken() ? 'Token saved.' : 'Token removed.';
+      refreshAlbumSourceUI();
       toast(albumDiscogsToken() ? 'Discogs token saved in this browser.' : 'Discogs token removed.');
+      return;
+    }
+    if (a === 'album-discogs-forget') {
+      albumDiscogsTokenSet('');
+      discogsTokenMsg = 'Token removed from this browser.';
+      refreshAlbumSourceUI();
+      toast('Discogs token removed from this browser.');
+      return;
+    }
+    if (a === 'album-discogs-test') {
+      const A = window.FileCraftAlbums;
+      const inp = $('fc-discogs-token');
+      const tok = (inp && inp.value.trim()) || albumDiscogsToken();
+      if (!A || typeof A.discogsTestToken !== 'function') { toast('The album lookup is not available.'); return; }
+      if (!tok) { discogsTokenMsg = 'Paste your Discogs token first.'; refreshAlbumSourceUI(); toast(discogsTokenMsg); return; }
+      discogsTokenMsg = 'Testing the token…';
+      refreshAlbumSourceUI();
+      (async () => {
+        const r = await A.discogsTestToken(tok);
+        discogsTokenMsg = r && r.ok ? (r.message || 'Token works. Discogs answered.') : ((r && r.error) || 'Discogs did not answer.');
+        refreshAlbumSourceUI();
+        toast(discogsTokenMsg);
+      })();
+      return;
+    }
+    if (a === 'folder-cover-more') {
+      const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
+      const target = state.entries.find((x) => x.id === eid) || entry;
+      const node = target ? findFolderNode(target.node, btn.dataset.path || '') : null;
+      if (node && folderCoverScanMore(target, node)) { renderMain(); toast('Checked the next 20 audio files for a cover.'); }
       return;
     }
     if (a === 'album-lookup') {
@@ -7905,6 +8052,46 @@
     if (a === 'te-save') { openTagSaveConfirm(); return; }
     if (a === 'te-mask-read') { tagEditorMaskRead(); return; }
     if (a === 'te-mask-names') { tagEditorMaskNames(); return; }
+    if (a === 'te-layout-save') {
+      const te = state.tagEditor;
+      if (!te) return;
+      const t = tagEditorTools(te);
+      const mask = String(t.nameMask || '').trim();
+      const nameInp = $('fc-te-layout-name');
+      const name = String((nameInp && nameInp.value) || t.layoutName || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      te.toolsOpen = true;
+      if (!name) { te.message = 'Type a layout name first.'; syncTagEditorDialog(); return; }
+      if (!mask) { te.message = 'Type a mask for the new names first.'; syncTagEditorDialog(); return; }
+      const saved = tagLayoutsAll();
+      const i = saved.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (i >= 0) saved[i] = { name: name, mask: mask }; else saved.push({ name: name, mask: mask });
+      const clean = tagLayoutsWrite(saved);
+      t.layoutName = name;
+      te.message = 'Layout "' + name + '" saved in this browser (' + clean.length + ' saved layout' + (clean.length === 1 ? '' : 's') + ').';
+      syncTagEditorDialog();
+      toast(te.message);
+      return;
+    }
+    if (a === 'te-layout-del') {
+      const te = state.tagEditor;
+      if (!te) return;
+      const t = tagEditorTools(te);
+      const saved = tagLayoutsAll();
+      const nameInp = $('fc-te-layout-name');
+      const name = String((nameInp && nameInp.value) || t.layoutName || '').replace(/\s+/g, ' ').trim();
+      let idx = name ? saved.findIndex((x) => x.name.toLowerCase() === name.toLowerCase()) : -1;
+      if (idx < 0) idx = saved.findIndex((x) => x.mask === String(t.nameMask || '').trim());
+      te.toolsOpen = true;
+      if (idx < 0) { te.message = 'Pick a saved layout in Folder templates or type its name, then select Delete layout.'; syncTagEditorDialog(); return; }
+      const gone = saved[idx].name;
+      saved.splice(idx, 1);
+      const clean = tagLayoutsWrite(saved);
+      if (t.layoutName && t.layoutName.toLowerCase() === gone.toLowerCase()) t.layoutName = '';
+      te.message = 'Layout "' + gone + '" deleted. ' + clean.length + ' saved layout' + (clean.length === 1 ? '' : 's') + ' left.';
+      syncTagEditorDialog();
+      toast(te.message);
+      return;
+    }
     if (a === 'te-all-set') { teAlbumSetAll(); return; }
     if (a === 'te-all-number') { teAlbumNumberTracks(); return; }
     if (a === 'te-all-fill') { teAlbumFillFromFirst(); return; }
@@ -7959,6 +8146,7 @@
     if (a === 'album-pick-use') { albumPickUse(btn.dataset.ci); return; }
     if (a === 'album-cover-pick') { openAlbumCoverPicker(Number(btn.dataset.index), btn.dataset.mbid || '', btn.dataset.source || '', btn.dataset.release || ''); return; }
     if (a === 'album-discogs-details') { openDiscogsDetails(btn.dataset.release || '', btn.dataset.from === 'pick'); return; }
+    if (a === 'album-mb-details') { openMbDetails(btn.dataset.mbid || '', btn.dataset.from === 'pick'); return; }
     if (a === 'album-cover-next') { albumCoverNext(); return; }
     if (a === 'album-cover-write') { runAlbumCoverWrite(); return; }
     if (a === 'album-cover-back') { albumCoverBack(); return; }
@@ -8172,7 +8360,7 @@
       onAction(btn, e);
     });
     const dlgEl = $('fc-dialog');
-    if (dlgEl) dlgEl.addEventListener('mousedown', (e) => { if (e.target === dlgEl) closeDialog(); });
+    if (dlgEl) dlgEl.addEventListener('mousedown', (e) => { if (e.target === dlgEl) dialogBackdropClose(); });
     /* A cover picture that does not load (no cover in the archive) is hidden. */
     document.addEventListener('error', (e) => {
       const t = e.target;
@@ -8305,7 +8493,13 @@
       else if (t && t.id === 'fc-te-field' && state.tagEditor) tagEditorTools(state.tagEditor).field = t.value;
       else if (t && t.id === 'fc-te-cs' && state.tagEditor) tagEditorTools(state.tagEditor).cs = !!t.checked;
       else if (t && t.id === 'fc-te-saved' && state.tagEditor) tagEditorTools(state.tagEditor).saved = t.value;
-      else if (t && t.id === 'fc-te-preset' && state.tagEditor) { tagEditorTools(state.tagEditor).nameMask = t.value; const mi = $('fc-te-namemask'); if (mi) mi.value = t.value; }
+      else if (t && t.id === 'fc-te-preset' && state.tagEditor) {
+        const tl = tagEditorTools(state.tagEditor);
+        tl.nameMask = t.value;
+        const mi = $('fc-te-namemask'); if (mi) mi.value = t.value;
+        const sv = tagLayoutsAll().find((x) => x.mask === t.value);
+        if (sv) { tl.layoutName = sv.name; const ni = $('fc-te-layout-name'); if (ni) ni.value = sv.name; }
+      }
       else if (t && t.id === 'fc-caa-size' && state.albumCover) { state.albumCover.size = Number(t.value) || 500; renderAlbumCoverPicker(); }
       else if (t && t.dataset && t.dataset.caaImage !== undefined && state.albumCover) { state.albumCover.sel = Number(t.dataset.caaImage) || 0; if (state.albumCover.step === 'pick') renderAlbumCoverPicker(); }
       else if (t && t.id === 'fc-te-cover-file' && state.tagEditor) tagCoverFile(t.files && t.files[0]);
@@ -8387,6 +8581,7 @@
       else if (t.id === 'fc-te-arg1') tl.arg1 = t.value;
       else if (t.id === 'fc-te-arg2') tl.arg2 = t.value;
       else if (t.id === 'fc-te-action-name') tl.actionName = t.value;
+      else if (t.id === 'fc-te-layout-name') tl.layoutName = t.value;
       else if (t.id === 'fc-te-all-val') tl.allVal = t.value;
       else if (t.id === 'fc-te-all-field') tl.allField = t.value;
       else if (t.id === 'fc-acoustid-key') tl.key = t.value;
@@ -8394,7 +8589,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target && e.target.id === 'fc-hist-q') { e.preventDefault(); histState().q = e.target.value; runHistorySearch(false); return; }
       if (e.key === 'Escape') {
-        if (state.dialog) { closeDialog(); return; }
+        if (state.dialog) { dialogBackdropClose(); return; }
         hideTreeCtx();
         const m = $('fc-types'); if (m && !m.hidden) closeTypes();
       }

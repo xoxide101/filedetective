@@ -115,6 +115,25 @@ test('kindle: malformed HUFF/CDIC data is refused instead of looping', async () 
   }
 });
 
+test('archive: an unpacker that never answers is given up on and closed', async () => {
+  let closed = false;
+  const connect = async () => ({ client: { hasEncryptedData: () => new Promise(() => {}) }, failed: new Promise(() => {}), close: () => { closed = true; } });
+  await assert.rejects(LibArchive.open({ size: 10 }, { connect, timeout: 20 }), /did not answer/);
+  assert.equal(closed, true);
+});
+
+test('kindle: a compressed resource cannot expand past the limit', async () => {
+  const packed = require('node:zlib').deflateSync(Buffer.alloc(100000));
+  await assert.rejects(Kindle.unzlib(packed, 1000), /safety size limit/);
+  assert.equal((await Kindle.unzlib(packed)).length, 100000);
+});
+
+test('kindle: style sheet addresses become the book\'s own data', async () => {
+  const css = '@font-face{src:url(kindle:embed:0001?mime=font/ttf)} p{background:url("kindle:flow:0002?mime=image/svg+xml")}';
+  const load = async (address) => (address.startsWith('kindle:embed') ? 'data:font/ttf;base64,AAE=' : '');
+  assert.equal(await Kindle.inline(css, load), '@font-face{src:url(data:font/ttf;base64,AAE=)} p{background:url("")}');
+});
+
 test('art: sidecar front, spine and back are found, and folder-wide names only when the folder holds one title', () => {
   const files = new Map(['dune.epub', 'dune.front.jpg', 'dune-back.png', 'binder.jpg', 'back.jpg'].map((n) => [n, n]));
   assert.deepEqual(Art.sidecars(files, 'dune', true), { front: 'dune.front.jpg', spine: 'binder.jpg', back: 'dune-back.png' });

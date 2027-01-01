@@ -9,7 +9,7 @@
   async function open(blob) {
     if (root.location.protocol === 'file:') throw new Error('DjVu files need FileCraft to be served over http(s); a page opened straight from disk cannot start the decoder.');
     if (blob.size > MAX_FILE) throw new Error('This DjVu file is too large for the reader.');
-    const worker = new Worker(new URL('js/reader/djvu-worker.js?v=1', root.location.href), { type: 'module' });
+    const worker = new Worker(new URL('js/reader/djvu-worker.js?v=2', root.location.href), { type: 'module' });
     const waiting = new Map();
     let next = 0, dead = null;
     const stop = (error) => {
