@@ -712,6 +712,8 @@
     const x = q || {};
     const artist = cleanQuery(x.artist), album = cleanQuery(x.album), title = cleanQuery(x.title);
     const bits = [];
+    /* Amazon ASIN: MusicBrainz releases can hold the same ASIN as a barcode-like id. */
+    if (x.asin) bits.push('asin:' + cleanQuery(x.asin).toUpperCase());
     if (album) bits.push('release:"' + album + '"');
     else if (!artist && title) bits.push('release:"' + title + '"');
     if (artist) bits.push('artist:"' + artist + '"');
@@ -719,6 +721,46 @@
     /* Level-aware lookup: the release type of the folder level (EP, Single, Compilation) limits MusicBrainz results. */
     if (x.type) bits.push('type:"' + cleanQuery(x.type) + '"');
     return bits.join(' AND ');
+  }
+  /* One MusicBrainz JSON request with the 1 request per second gate. MusicBrainz answers HTTP 503 or 429 with a
+     "busy" message and a Retry-After header when its servers are under load; wait and try again (up to 6 tries, with a
+     longer wait after each 503: max(Retry-After, 0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s), at most 6 seconds). A last 503 gives
+     a clear "busy" message. */
+  function mbRetryMs(res, attempt) {
+    let ms = 0;
+    try {
+      const h = res && res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : '';
+      if (h != null && String(h).trim() !== '') {
+        const n = Number(h);
+        if (isFinite(n) && n >= 0) ms = n * 1000;
+        else { const t = Date.parse(h); if (isFinite(t)) ms = Math.max(0, t - Date.now()); }
+      }
+    } catch (e) { ms = 0; }
+    ms = Math.max(ms, 800 * (attempt + 1));
+    if (!ms) ms = 900;
+    return Math.min(6000, Math.max(300, ms));
+  }
+  async function mbFetchJson(fetchFn, url) {
+    let last = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const now = Date.now();
+      if (now < mbNextAt) await sleep(mbNextAt - now);
+      mbNextAt = Date.now() + 1100;
+      let res = null;
+      try { res = await fetchFn(url, { headers: { Accept: 'application/json' } }); }
+      catch (e) { throw new Error('Could not reach MusicBrainz. Check the network connection and try again.'); }
+      if (res && res.ok) return await res.json();
+      last = res;
+      const st = res ? res.status : 0;
+      if ((st === 503 || st === 429 || st === 502 || st === 504) && attempt < 5) {
+        await sleep(mbRetryMs(res, attempt));
+        continue;
+      }
+      break;
+    }
+    const st = last ? last.status : 0;
+    if (st === 503 || st === 429) throw new Error('MusicBrainz is busy right now (HTTP ' + st + '). It usually works again after a short wait. Try again.');
+    throw new Error('MusicBrainz answered with HTTP ' + st + '.');
   }
   function mbCandidate(r) {
     const artist = (r['artist-credit'] || []).map((a) => (a.name || (a.artist && a.artist.name) || '') + (a.joinphrase || '')).join('').replace(/\s+/g, ' ').trim();
@@ -764,6 +806,74 @@
       { id: 'freedb', label: 'freedb (gnudb)', url: 'https://gnudb.org/search.php?query=' + e },
       { id: 'musicbrainz', label: 'MusicBrainz', url: 'https://musicbrainz.org/search?query=' + e + '&type=release&method=indexed' },
     ];
+  }
+  /* Amazon links: a web page cannot read Amazon pages (they need a sign-in and block other sites), so the user pastes
+     the link from the Amazon page they have open. parseAmazon reads the ASIN, the product kind and the words of an
+     Amazon product link slug (amazon.com/Artist-Album/dp/B0XXXXXXXX) or an Amazon image link
+     (m.media-amazon.com/images/I/... or images-na.ssl-images-amazon.com/images/P/...). */
+  const AMZ_ASIN = /^[A-Z0-9]{10}$/;
+  function amazonSlugText(seg) {
+    let s = '';
+    try { s = decodeURIComponent(seg || ''); } catch (e) { s = String(seg || ''); }
+    s = s.replace(/[+_]+/g, ' ').replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return s.length > 100 ? s.slice(0, 100).trim() : s;
+  }
+  function parseAmazon(input) {
+    let raw = String(input == null ? '' : input).trim();
+    if (!raw) return null;
+    if (AMZ_ASIN.test(raw) && /\d/.test(raw)) {
+      return { kind: 'product', asin: raw, host: 'www.amazon.com', url: 'https://www.amazon.com/dp/' + raw, productUrl: 'https://www.amazon.com/dp/' + raw, text: '', imageUrl: '' };
+    }
+    if (!/^https?:\/\//i.test(raw)) {
+      if (!/^(?:[a-z0-9-]+\.)*(?:amazon\.[a-z.]+|media-amazon\.com|images-amazon\.com|ssl-images-amazon\.com)(?:\/|$)/i.test(raw)) return null;
+      raw = 'https://' + raw;
+    }
+    let u;
+    try { u = new URL(raw); } catch (e) { return null; }
+    const host = String(u.hostname || '').toLowerCase();
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (/(?:^|\.)(?:media-amazon\.com|images-amazon\.com|ssl-images-amazon\.com)$/.test(host)) {
+      if (!/^\/images\//.test(u.pathname)) return null;
+      const imageUrl = 'https://' + host + u.pathname + u.search;
+      return { kind: 'image', asin: '', host: host, url: imageUrl, productUrl: '', text: '', imageUrl: imageUrl };
+    }
+    if (!/(?:^|\.)amazon\.[a-z.]+$/.test(host)) return null;
+    let segs = [];
+    try { segs = u.pathname.split('/').filter(Boolean); } catch (e) { segs = []; }
+    let asin = '', kind = '', ai = -1;
+    for (let i = 0; i < segs.length; i++) {
+      const m = segs[i].match(/^([A-Za-z0-9]{10})$/);
+      if (!m) continue;
+      const prev = (segs[i - 1] || '').toLowerCase();
+      if (['dp', 'product', 'd', 'asin', 'albums', 'tracks'].indexOf(prev) >= 0) {
+        asin = m[1].toUpperCase();
+        kind = prev === 'albums' ? 'album' : (prev === 'tracks' ? 'track' : 'product');
+        ai = i;
+        break;
+      }
+    }
+    if (!asin) {
+      let qa = '';
+      try { qa = u.searchParams.get('asin') || u.searchParams.get('ASIN') || ''; } catch (e) { qa = ''; }
+      if (qa && AMZ_ASIN.test(qa.trim().toUpperCase())) { asin = qa.trim().toUpperCase(); kind = 'product';}
+    }
+    if (!asin) {
+      const k = (u.searchParams && u.searchParams.get && (u.searchParams.get('k') || u.searchParams.get('field-keywords'))) || '';
+      if (/^\/s(?:\/|$)/.test(u.pathname) || /search/i.test(u.pathname)) {
+        return { kind: 'search', asin: '', host: host, url: u.href, productUrl: '', text: collapse(k).slice(0, 100), imageUrl: '' };
+      }
+      return { kind: 'other', asin: '', host: host, url: u.href, productUrl: '', text: '', imageUrl: '' };
+    }
+    let text = '';
+    if (ai >= 2) {
+      const prev = (segs[ai - 1] || '').toLowerCase();
+      if (prev === 'dp' || prev === 'product' || prev === 'd') text = amazonSlugText(segs[ai - 2]);
+    } else if (ai === 1) {
+      const prev = (segs[0] || '').toLowerCase();
+      if (prev !== 'dp' && prev !== 'product' && prev !== 'albums' && prev !== 'tracks' && prev !== 'd' && prev !== 'asin') text = amazonSlugText(segs[0]);
+    }
+    const base = host.replace(/^music\./, 'www.');
+    return { kind: kind, asin: asin, host: host, url: u.href, productUrl: 'https://' + base + '/dp/' + asin, text: text, imageUrl: '' };
   }
   /* Cover Art Archive front cover of a MusicBrainz release (other sources have no MusicBrainz release id).
      Size can be 250, 500 or 1200; the default is 250. */
@@ -856,13 +966,8 @@
       const mq = musicbrainzQuery(x);
       if (mq) {
         try {
-          const now = Date.now();
-          if (now < mbNextAt) await sleep(mbNextAt - now);
-          mbNextAt = Date.now() + 1100;
           const url = 'https://musicbrainz.org/ws/2/release/?query=' + encodeURIComponent(mq) + '&fmt=json&limit=' + limit;
-          const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
-          if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
-          const data = await res.json();
+          const data = await mbFetchJson(fetchFn, url);
           const list = (data.releases || []).map(mbCandidate).filter((c) => c.title);
           if (list.length) return { source: 'MusicBrainz', query: mq, candidates: list, note: '' };
         } catch (e) { mbErr = (e && e.message) || String(e); }
@@ -959,14 +1064,14 @@
     const rid = str(id).trim();
     if (!MID_RE.test(rid)) return { ok: false, error: 'This is not a MusicBrainz release id.', tracks: [] };
     try {
-      const now = Date.now();
-      if (now < mbNextAt) await sleep(mbNextAt - now);
-      mbNextAt = Date.now() + 1100;
       const url = MB_API + '/release/' + encodeURIComponent(rid) + '?inc=recordings+artist-credits+labels+genres+release-groups+media&fmt=json';
-      const res = await fetchFn(url, { headers: { Accept: 'application/json' } });
-      if (res.status === 404) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
-      if (!res.ok) throw new Error('MusicBrainz answered with HTTP ' + res.status + '.');
-      const data = await res.json();
+      let data = null;
+      try { data = await mbFetchJson(fetchFn, url); }
+      catch (e) {
+        const msg = (e && e.message) || String(e);
+        if (/HTTP 404\b/.test(msg)) return { ok: false, error: 'MusicBrainz has no release with this id.', tracks: [] };
+        throw e;
+      }
       if (!data || !data.id) throw new Error('MusicBrainz gave no release data.');
       return normalizeRelease(data);
     } catch (e) {
@@ -1381,7 +1486,7 @@
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate, parseAmazon,
     mbRelease, normalizeRelease, matchReleaseFiles, sortName, caaRelease, caaImageUrl, caaTypeLabel,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
