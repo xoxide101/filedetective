@@ -10,7 +10,8 @@
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
-  const BUILD = 113;
+  const Covers = window.FileCraftCovers || null;
+  const BUILD = 114;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -509,7 +510,7 @@
     if (node.loading) return node.loadPromise || Promise.resolve();
     if (node.depth > FOLDER_DEPTH_LIMIT) { node.error = 'This folder is nested too deep to show.'; node.loaded = true; return Promise.resolve(); }
     node.loading = true;
-    node._folderCoverP = null;
+    resetFolderCovers(node);
     node._folderCoverLimit = 0;
     const scanKey = 'node:' + (node.path || node.name || 'folder');
     const scanLabel = node.path || node.name || 'folder';
@@ -1598,10 +1599,17 @@
         if (file.size && file.size > 64 * 1024 * 1024) return '';
         const buf = new Uint8Array(await file.arrayBuffer());
         const r = Tw.readCover(buf);
-        if (!r || !r.ok || !r.cover || !r.cover.bytes || !r.cover.bytes.length) return '';
-        if (r.cover.bytes.length > 8 * 1024 * 1024) return '';
-        return coverBlobUrl(r.cover.bytes, r.cover.mime);
+        if (r && r.ok && r.cover && r.cover.bytes && r.cover.bytes.length) {
+          if (r.cover.bytes.length > 8 * 1024 * 1024) return '';
+          return coverBlobUrl(r.cover.bytes, r.cover.mime);
+        }
+        /* Build 113: a folder image file (cover.jpg, folder.jpg, front.jpg ...) is a cover too. */
+        if (file.size && file.size <= 8 * 1024 * 1024) {
+          const info = Tw.imageInfo(buf, '');
+          if (/^image\/(?:jpeg|png|gif|webp|bmp)$/.test(info.mime) && info.width > 0 && info.height > 0) return coverBlobUrl(buf, info.mime);
+        }
       } catch (e) { return ''; }
+      return '';
     })();
     coverFileCache.set(file, p);
     return p;
@@ -1622,10 +1630,147 @@
   function folderCoverCanScanMore(node) {
     return folderCoverAudio(node).length > folderCoverLimit(node) && folderCoverLimit(node) < FOLDER_COVER_SCAN_MAX;
   }
+  /* Build 113: folder cover thumbnails. A folder shows a strip of cover candidates: its folder image files and
+     the embedded covers of its audio files (within folderCoverLimit). A click picks the folder cover for this folder
+     in this browser (localStorage fc.folderCovers.v1, key = folder path). The candidates are cached in IndexedDB
+     (covers store, key 'foldercovers|' + folder path, signature of the file list); a reload with the same signature
+     uses the cache. Display only: no file is changed and no cover is written to disk. */
+  const FOLDER_COVERS_KEY = 'fc.folderCovers.v1';
+  let folderPickMapCache = null;
+  const coverPickSlots = new Map();
+  let coverPickSeq = 0;
+  function folderCoverPickMap() {
+    if (!folderPickMapCache) {
+      try { const v = JSON.parse(localStorage.getItem(FOLDER_COVERS_KEY) || '{}'); folderPickMapCache = v && typeof v === 'object' ? v : {}; } catch (e) { folderPickMapCache = {}; }
+    }
+    return folderPickMapCache;
+  }
+  function saveFolderCoverPick(path, key) {
+    const map = folderCoverPickMap();
+    if (key) map[path] = key; else delete map[path];
+    try { localStorage.setItem(FOLDER_COVERS_KEY, JSON.stringify(map)); } catch (e) { /* private window: the pick stays for this page only */ }
+  }
+  function coverStore() { return window.FileCraftLibStore || null; }
+  function folderCoverCacheKey(node) { return 'foldercovers|' + String((node && node.path) || ''); }
+  function resetFolderCovers(node) {
+    if (!node) return;
+    node._folderCoverP = null;
+    node._folderCands = null;
+    node._folderCoverCandsP = null;
+    node._folderCoverActive = '';
+    /* Free the old candidate URLs after the page has drawn the new pictures, so no image on screen loses its URL. */
+    const old = Array.isArray(node._folderCoverUrls) ? node._folderCoverUrls : [];
+    node._folderCoverUrls = [];
+    if (old.length) setTimeout(() => { for (const u of old) { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } } }, 2000);
+  }
+  function clearFolderCoverCache(node) {
+    resetFolderCovers(node);
+    const store = coverStore();
+    if (node && store) { try { store.del('covers', folderCoverCacheKey(node)); } catch (e) { /* ignore */ } }
+  }
+  /* Cover bytes of an audio file. A large file is read from the first 1 MB first; the whole file only when the
+     cover is not in the head or the head read cut the picture off. */
+  const COVER_HEAD = 1024 * 1024;
+  async function coverBytesForFile(file) {
+    const Tw = window.FileCraftTagWrite;
+    if (!file || !Tw || typeof file.arrayBuffer !== 'function') return null;
+    if (!file.size || file.size > 64 * 1024 * 1024) return null;
+    try {
+      if (file.size > COVER_HEAD && typeof file.slice === 'function') {
+        const head = new Uint8Array(await file.slice(0, COVER_HEAD).arrayBuffer());
+        const r = Tw.readCover(head);
+        if (r && r.ok && r.cover && r.cover.bytes && r.cover.bytes.length && r.cover.bytes.length <= 8 * 1024 * 1024 && (!Covers || Covers.complete(r.cover.bytes, r.cover.mime))) return { bytes: r.cover.bytes, mime: r.cover.mime };
+      }
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const r = Tw.readCover(buf);
+      if (r && r.ok && r.cover && r.cover.bytes && r.cover.bytes.length && r.cover.bytes.length <= 8 * 1024 * 1024) return { bytes: r.cover.bytes, mime: r.cover.mime };
+    } catch (e) { /* no cover */ }
+    return null;
+  }
+  /* Find the cover candidates of a loaded folder: folder image files first, then embedded audio covers. */
+  async function scanFolderCoverCands(node) {
+    const list = [], max = Covers ? Covers.CAND_MAX : 8, blobMax = Covers ? Covers.BLOB_MAX : 2 * 1024 * 1024;
+    const add = (c) => (Covers ? Covers.add(list, c, max) : (list.length < max && !list.some((x) => x.key === c.key) ? (list.push(c), true) : false));
+    for (const f of (node.files || [])) {
+      if (!f || !f.file || !FOLDER_COVER_RE.test(f.name)) continue;
+      const url = await coverUrlForFile(f.file);
+      if (!url) continue;
+      add({ key: 'file:' + f.name, label: f.name, kind: 'image', name: f.name, url: url, blob: (f.file.size || 0) <= blobMax ? f.file : null });
+      if (list.length >= max) break;
+    }
+    for (const f of folderCoverAudio(node).slice(0, folderCoverLimit(node))) {
+      if (list.length >= max) break;
+      const cv = await coverBytesForFile(f.file);
+      if (!cv) continue;
+      const key = Covers ? Covers.byteKey(cv.bytes, cv.mime) : ('audio:' + f.name);
+      add({ key: key, label: f.name, kind: 'audio', name: f.name, url: coverBlobUrl(cv.bytes, cv.mime), blob: cv.bytes.length <= blobMax ? new Blob([cv.bytes], { type: cv.mime }) : null });
+    }
+    return list;
+  }
+  function folderCoverActiveOf(node) {
+    const list = (node && node._folderCands) || [];
+    if (!list.length) return null;
+    const picked = folderCoverPickMap()[node.path || ''] || '';
+    return (Covers ? Covers.pick(list, picked) : (list.find((x) => x.key === picked) || list[0])) || null;
+  }
+  /* Resolve the folder cover candidates: from the browser cache when the file list signature matches, else a fresh scan
+     (then saved to the cache). The candidate URLs stay on the node and are revoked on reset. */
+  function loadFolderCoverCands(node) {
+    if (node._folderCoverCandsP) return node._folderCoverCandsP;
+    const p = (async () => {
+      const sig = Covers ? Covers.digest(node.files || []) : '';
+      const store = coverStore();
+      let list = null, hit = false;
+      if (sig && store && Covers) {
+        try {
+          const rec = await store.get('covers', folderCoverCacheKey(node));
+          if (rec && rec.sig === sig && Array.isArray(rec.cands) && rec.cands.length) {
+            list = rec.cands.map((x) => ({ key: x.key, label: x.label || x.name || 'cover', kind: x.kind || 'audio', name: x.name || '', url: '', blob: x.blob || null }));
+            hit = true;
+          }
+        } catch (e) { list = null; hit = false; }
+      }
+      if (!list) list = await scanFolderCoverCands(node);
+      if (!Array.isArray(node._folderCoverUrls)) node._folderCoverUrls = [];
+      for (const x of list) {
+        if (!x.url && x.blob) { try { x.url = URL.createObjectURL(x.blob); } catch (e) { x.url = ''; } }
+        if (x.url) node._folderCoverUrls.push(x.url);
+      }
+      node._folderCands = list;
+      if (!hit && sig && store && Covers) {
+        const cands = [];
+        for (const x of list) { if (cands.length >= Covers.CACHE_MAX) break; if (x.blob) cands.push({ key: x.key, label: x.label, kind: x.kind, name: x.name, blob: x.blob }); }
+        if (cands.length) { try { await store.put('covers', folderCoverCacheKey(node), { sig: sig, cands: cands, at: Date.now() }); } catch (e) { /* cache is best effort */ } }
+      }
+      return list;
+    })();
+    node._folderCoverCandsP = p;
+    /* No candidates yet (folder not loaded, or none): do not keep the empty answer, so the next render scans again. */
+    p.then((list) => { if (!list.length && node._folderCoverCandsP === p) node._folderCoverCandsP = null; });
+    p.catch(() => { if (node._folderCoverCandsP === p) node._folderCoverCandsP = null; });
+    return p;
+  }
+  function folderCoverCandidates(entry, node) {
+    if (!node) return Promise.resolve({ list: [], active: '', activeUrl: '' });
+    return loadFolderCoverCands(node).catch(() => []).then((list) => {
+      const act = folderCoverActiveOf(node);
+      const active = act ? act.key : '';
+      node._folderCoverActive = act && act.url ? act.url : '';
+      return { list: list.map((x) => ({ key: x.key, label: x.label, kind: x.kind, name: x.name, url: x.url, active: x.key === active })), active: active, activeUrl: node._folderCoverActive };
+    });
+  }
+  function pickFolderCover(entry, node, key) {
+    if (!node || !key) return false;
+    const list = node._folderCands || [];
+    if (list.length && !list.some((x) => x.key === key)) return false;
+    saveFolderCoverPick(node.path || '', key);
+    node._folderCoverP = null;
+    return true;
+  }
   function folderCoverScanMore(entry, node) {
     if (!node || !folderCoverCanScanMore(node)) return false;
     node._folderCoverLimit = Math.min(FOLDER_COVER_SCAN_MAX, folderCoverLimit(node) + FOLDER_COVER_SCAN);
-    node._folderCoverP = null;
+    resetFolderCovers(node);
     return true;
   }
   function folderCoverUrl(entry, node) {
@@ -1633,6 +1778,11 @@
     if (node._folderCoverP) return node._folderCoverP;
     const p = (async () => {
       try {
+        const picked = folderCoverPickMap()[node.path || ''] || '';
+        if (picked || (Array.isArray(node._folderCands) && node._folderCands.length)) {
+          const data = await folderCoverCandidates(entry, node);
+          if (data && data.activeUrl) return data.activeUrl;
+        }
         const im = ((node.files || []).find((f) => f && f.file && FOLDER_COVER_RE.test(f.name))) || null;
         if (im) { const u = await coverUrlForFile(im.file); if (u) return u; }
         const audio = folderCoverAudio(node).slice(0, folderCoverLimit(node));
@@ -1650,12 +1800,22 @@
     coverSlots.set(id, factory);
     return '<span class="fc-covs ' + (cls || '') + '" data-cov="' + id + '" aria-hidden="true"></span>';
   }
+  function coverPickHTML(factory) {
+    const id = 'cp' + (++coverPickSeq);
+    coverPickSlots.set(id, factory);
+    return '<span class="fc-cov-picks" data-covpick="' + id + '" role="group" aria-label="Folder cover pictures"></span>';
+  }
   function hydrateCovers(root) {
     const scope = root || document;
     const all = Array.from(document.querySelectorAll('[data-cov]'));
     if (coverSlots.size > all.length) {
       const live = new Set(all.map((e) => e.dataset.cov));
       for (const id of Array.from(coverSlots.keys())) if (!live.has(id)) coverSlots.delete(id);
+    }
+    const allPick = Array.from(document.querySelectorAll('[data-covpick]'));
+    if (coverPickSlots.size > allPick.length) {
+      const liveP = new Set(allPick.map((e) => e.dataset.covpick));
+      for (const id of Array.from(coverPickSlots.keys())) if (!liveP.has(id)) coverPickSlots.delete(id);
     }
     if (!scope || !scope.querySelectorAll) return;
     scope.querySelectorAll('[data-cov]').forEach((el) => {
@@ -1668,6 +1828,28 @@
         const img = document.createElement('img');
         img.className = 'fc-covthumb'; img.src = url; img.alt = ''; img.decoding = 'async';
         el.appendChild(img); el.classList.add('has');
+      });
+    });
+    /* Build 113: cover candidate strip under a folder header. One button per picture; the active one is marked. */
+    scope.querySelectorAll('[data-covpick]').forEach((el) => {
+      if (el.dataset.covpickDone) return;
+      const factory = coverPickSlots.get(el.dataset.covpick);
+      if (!factory) { el.remove(); return; }
+      el.dataset.covpickDone = '1';
+      Promise.resolve().then(factory).catch(() => null).then((data) => {
+        if (!data || !data.list || data.list.length < 2) { el.remove(); return; }
+        el.replaceChildren();
+        data.list.forEach((c) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'fc-cov-pick' + (c.active ? ' on' : '');
+          b.setAttribute('data-action', 'folder-cover-pick');
+          b.dataset.key = c.key; b.dataset.id = String(data.entryId); b.dataset.path = data.path || '';
+          b.title = (c.active ? 'Current folder cover: ' : 'Use as the folder cover: ') + (c.label || c.name || 'cover') + (c.kind === 'audio' ? ' (inside the audio file)' : '');
+          b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(Boolean(c.active)));
+          const img = document.createElement('img'); img.src = c.url; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+          b.appendChild(img); el.appendChild(b);
+        });
+        el.classList.add('has');
       });
     });
   }
@@ -1719,9 +1901,10 @@
       ' title="Save all files in this folder into database &quot;' + esc(lib.name) + '&quot; (' + where + '). Case files stay here for inspection.">Add folder to "' + esc(lib.name) + '"</button>';
   }
   function folderVerdictHTML(entry, node) {
-    const moreCover = folderCoverCanScanMore(node) ? '<button class="btn sm fc-cov-more" type="button" data-action="folder-cover-more" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Check the next 20 audio files for an embedded cover">Scan more cover files</button>' : '';
+    const moreCover = folderCoverCanScanMore(node) ? '<button class="btn sm fc-cov-more" type="button" data-action="folder-cover-more" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Check the next 20 audio files for more covers">Scan more cover files</button>' : '';
     const audioN = node && node.loaded ? (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name)).length : 0;
     return coverSlotHTML(() => folderCoverUrl(entry, node), 'fc-cov-hero') + moreCover +
+      coverPickHTML(() => folderCoverCandidates(entry, node).then((d) => ({ entryId: entry.id, path: node.relPath || '', list: d.list }))) +
       '<span class="fc-chip" style="--k:#8a6d1f">DIR</span>' +
       '<div class="fc-vtext">' +
       '<h2 title="' + esc(node.path) + '">' + esc(node.name) + '</h2>' +
@@ -3602,7 +3785,7 @@
     if (fatal) { cov.error = fatal; cov.step = 'confirm'; renderAlbumCoverPicker(); return; }
     cov.result = res;
     cov.step = 'done';
-    ctx.node._folderCoverP = null;
+    clearFolderCoverCache(ctx.node);
     for (const f of ctx.node.files || []) if (f && f.file) coverFileCache.delete(f.file);
     ctx.node.loaded = false; ctx.node._albumItems = null; ctx.node._tagsDone = false; ctx.node._tagsBusy = false; ctx.node.error = '';
     try { await loadFolderNode(ctx.node); } catch (e) { /* shown on the next open */ }
@@ -4765,7 +4948,7 @@
       } catch (e) { errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
     }
     te.running = false;
-    te.node._folderCoverP = null;
+    clearFolderCoverCache(te.node);
     te.node._tagsDone = true; te.node._tagsBusy = false;
     {
       const cnt = await undoPush(run);
@@ -5695,7 +5878,11 @@
   function historyResultsHTML(res) {
     const H = window.FileCraftHistory;
     const st = res.stats || {};
-    let out = '<div class="fc-hist-results"><div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + res.total + ' result' + (res.total === 1 ? '' : 's') + ' for "' + esc(res.q) + '"' + (res.rows.length < res.total ? ' (first ' + res.rows.length + ')' : '') +
+    const frows = res.folderRows || [];
+    const fTot = Number(res.folderTotal) || 0, fileTot = Number(res.total) || 0, total = fTot + fileTot;
+    const bit = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+    const shown = (res.rows || []).length + frows.length;
+    let out = '<div class="fc-hist-results"><div class="fc-album-bar fc-album-foldbar"><span class="fc-dim">' + bit(total, 'result') + ' for "' + esc(res.q) + '"' + (total ? ' (' + [fTot ? bit(fTot, 'folder') : '', fileTot ? bit(fileTot, 'file') : ''].filter(Boolean).join(', ') + ')' : '') + (shown < total ? ' (first ' + shown + ')' : '') +
       ' · ' + (st.folders || 0) + ' folder' + (st.folders === 1 ? '' : 's') + ' read, ' + (st.scanned || 0) + ' file' + (st.scanned === 1 ? '' : 's') + ' checked, ' + (st.textFiles || 0) + ' with text' + (st.truncated ? ' · some folders were cut short (Read folders again for more)' : '') + '</span></div>';
     if (res.noAccess && res.noAccess.length) {
       out += '<div class="fc-album-err">Content not searched in: ';
@@ -5703,10 +5890,18 @@
       out += '. Names from these folders still match.</div>';
     }
     if (res.errors && res.errors.length) out += '<div class="fc-album-err">' + res.errors.map(esc).join('<br>') + '</div>';
-    if (!res.rows.length) out += '<p class="fc-dim">No name or content match in the remembered folders. Try other words, or press Read folders again.</p>';
+    if (!res.rows.length && !frows.length) out += '<p class="fc-dim">No name or content match in the remembered folders. Try other words, or press Read folders again.</p>';
+    /* Build 113: folder hits show the items in the folder and its tree; file hits show the counts of the folder that holds them. */
+    frows.forEach((r) => {
+      const cnt = Counts && r.counts ? Counts.describe(r.counts) : '';
+      out += '<div class="fc-hist-hit fc-hist-folderhit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#8a6d1f">DIR</span><b>' + esc(r.name) + '</b> <span class="fc-dim">' + esc((r.folderName || 'Folder') + (r.rel ? ' / ' + r.rel : '')) + (cnt ? ' · <span class="fc-hist-cnt" title="Items in this folder and in its tree">' + esc(cnt) + '</span>' : '') + '</span></div>' +
+        '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="history-folder-open" data-id="' + esc(r.folderId) + '" title="Ask the browser for read access and open this folder in the Explorer">Open folder</button></div></div>';
+    });
+    if (frows.length && !(res.rows || []).length) out += '<p class="fc-dim">No file name or content match. Folders are above.</p>';
     res.rows.forEach((r) => {
       const where = (r.folderName || 'Folder') + (r.rel ? ' / ' + r.rel : '');
-      out += '<div class="fc-hist-hit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#57534e">' + (r.inText ? 'TEXT' : 'NAME') + '</span><b>' + esc(r.name || r.rel) + '</b> <span class="fc-dim">' + esc(where) + ' · ' + esc(Hash.size(r.size || 0)) + (r.noAccess ? ' · name only, content needs access' : '') + '</span></div>';
+      const fc = r.folderCounts && Counts ? Counts.short(r.folderCounts) : '';
+      out += '<div class="fc-hist-hit"><div class="fc-hist-hit-head"><span class="fc-chip sm" style="--k:#57534e">' + (r.inText ? 'TEXT' : 'NAME') + '</span><b>' + esc(r.name || r.rel) + '</b> <span class="fc-dim">' + esc(where) + ' · ' + esc(Hash.size(r.size || 0)) + (fc ? ' · <span class="fc-hist-cnt" title="Items in the folder that holds this file and in its tree">' + esc(fc) + '</span>' : '') + (r.noAccess ? ' · name only, content needs access' : '') + '</span></div>';
       if (r.snippet) out += '<div class="fc-hist-snip">' + histMarked(r.snippet) + '</div>';
       out += '<div class="fc-album-item-act"><button class="btn sm" type="button" data-action="history-hit-open" data-id="' + esc(r.folderId) + '" data-rel="' + esc(r.rel) + '" data-name="' + esc(r.name || '') + '">Open</button>' +
         (r.noAccess ? '<button class="btn sm" type="button" data-action="history-folder-allow" data-id="' + esc(r.folderId) + '">Allow access</button>' : '') + '</div></div>';
@@ -5784,8 +5979,13 @@
     if (!q) { toast('Type words to search in names and content.'); return; }
     hs.busy = true; hs.busyText = 'Reading remembered folders…'; hs.results = null; hs.note = ''; hs.showAll = false;
     syncHistoryDialog();
-    const docs = [], noAccess = [], errors = [];
+    const docs = [], noAccess = [], errors = [], lists = new Map();
     const stats = { folders: 0, scanned: 0, textFiles: 0, skipped: 0, truncated: 0 };
+    const keepList = (f, files, dirs) => {
+      const fl = Array.isArray(files) ? files : [];
+      const dd = Array.from(new Set([].concat(Array.isArray(dirs) ? dirs : [], H.dirsFromRels(fl.map((x) => (typeof x === 'string' ? x : (x && x.rel) || ''))))));
+      lists.set(f.id, { files: fl, dirs: dd });
+    };
     for (const f of hs.folders) {
       let scan = force ? null : hs.cache[f.id];
       if (!scan) {
@@ -5796,11 +5996,12 @@
         catch (e) { scan = { id: f.id, name: f.name, error: (e && e.message) || String(e), docs: [], scanned: 0, textFiles: 0, skipped: 0 }; }
         hs.cache[f.id] = scan;
       }
-      if (scan.needAccess) { noAccess.push({ id: f.id, name: f.name, state: scan.state }); continue; }
-      if (scan.error) { errors.push(f.name + ': ' + scan.error); continue; }
+      if (scan.needAccess) { noAccess.push({ id: f.id, name: f.name, state: scan.state }); keepList(f, f.files, f.dirs); continue; }
+      if (scan.error) { errors.push(f.name + ': ' + scan.error); keepList(f, scan.files && scan.files.length ? scan.files : f.files, scan.dirs && scan.dirs.length ? scan.dirs : f.dirs); continue; }
       stats.folders++; stats.scanned += scan.scanned || 0; stats.textFiles += scan.textFiles || 0; stats.skipped += scan.skipped || 0;
       if (scan.truncated || (scan.total && scan.total > (scan.scanned || 0))) stats.truncated++;
       (scan.docs || []).forEach((d) => docs.push(d));
+      keepList(f, scan.files && scan.files.length ? scan.files : f.files, scan.dirs && scan.dirs.length ? scan.dirs : f.dirs);
     }
     /* Folders without access: names come from the saved list (no content). */
     hs.folders.forEach((f) => {
@@ -5808,11 +6009,24 @@
       (f.files || []).forEach((x) => docs.push({ key: 'idx:' + f.id + ':' + x.rel, folderId: f.id, folderName: f.name, rel: x.rel, name: x.name || String(x.rel).split('/').pop(), size: x.size || 0, mtimeMs: x.mtimeMs || 0, text: '', noAccess: true }));
     });
     const res = H.searchDocs(docs, q, { limit: 60 });
-    hs.results = { q: q, rows: res.rows, total: res.total, tookMs: res.tookMs, noAccess: noAccess, errors: errors, stats: stats };
+    /* Build 113: counts for folder hits and for the folder that holds each file hit. */
+    const dirOf = (rel) => { const s = H.normRel(rel); const i = s.lastIndexOf('/'); return i < 0 ? '' : s.slice(0, i); };
+    const rows = res.rows.map((r) => { const L = lists.get(r.folderId); return L ? Object.assign({}, r, { folderCounts: H.dirCounts(L.files, L.dirs, dirOf(r.rel)) }) : r; });
+    const fInput = [];
+    for (const f of hs.folders) {
+      const L = lists.get(f.id);
+      if (!L) continue;
+      fInput.push({ folderId: f.id, folderName: f.name, rel: '', name: f.name });
+      for (const rel of L.dirs) fInput.push({ folderId: f.id, folderName: f.name, rel: rel, name: String(rel).split('/').pop() });
+    }
+    const fh = H.folderHits(fInput, q, { limit: 20 });
+    const folderRows = fh.rows.map((r) => { const L = lists.get(r.folderId); return { folderId: r.folderId, folderName: r.folderName, rel: r.rel, name: r.name, counts: L ? H.dirCounts(L.files, L.dirs, r.rel) : null }; });
+    hs.results = { q: q, rows: rows, total: res.total, folderRows: folderRows, folderTotal: fh.total, tookMs: res.tookMs, noAccess: noAccess, errors: errors, stats: stats };
     hs.busy = false; hs.busyText = '';
     await loadHistoryData();
     if (state.dialog === hs.cfg) syncHistoryDialog();
-    toast(res.total ? res.total + ' result' + (res.total === 1 ? '' : 's') + ' for "' + q + '".' : 'No name or content match for "' + q + '".');
+    const allHits = res.total + fh.total;
+    toast(allHits ? allHits + ' result' + (allHits === 1 ? '' : 's') + ' for "' + q + '".' : 'No name or content match for "' + q + '".');
   }
   async function allowHistoryFolder(id) {
     const cat = window.FileCraftBrowser, hs = histState();
@@ -8635,7 +8849,14 @@
       const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
       const target = state.entries.find((x) => x.id === eid) || entry;
       const node = target ? findFolderNode(target.node, btn.dataset.path || '') : null;
-      if (node && folderCoverScanMore(target, node)) { renderMain(); toast('Checked the next 20 audio files for a cover.'); }
+      if (node && folderCoverScanMore(target, node)) { renderMain(); toast('Checked the next 20 audio files for more covers.'); }
+      return;
+    }
+    if (a === 'folder-cover-pick') {
+      const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
+      const target = state.entries.find((x) => x.id === eid) || entry;
+      const node = target ? findFolderNode(target.node, btn.dataset.path || '') : null;
+      if (node && pickFolderCover(target, node, btn.dataset.key || '')) { renderMain(); toast('Folder cover set in this browser. The files are not changed.'); }
       return;
     }
     if (a === 'album-lookup') {

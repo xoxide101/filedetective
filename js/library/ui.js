@@ -596,13 +596,14 @@
   }
 
   function folderCard(dir, sel) {
-    const sub = el('small', { text: 'Folder' });
+    const sub = el('small', { text: 'Folder', title: 'Folder' });
     const holder = el('div', { class: 'lib-card is-group' });
     const update = () => {
       const files = (dir.files || []).filter((f) => f.file);
       const tracks = files.filter((f) => isAudio(f.name)).length;
       const c = Counts && Counts.nodeCounts(dir);
       sub.textContent = [dir.dirs.length ? count(dir.dirs.length, 'folder') : '', tracks ? count(tracks, 'track') : files.length ? count(files.length, 'file') : '', Counts && c ? Counts.treeOnly(c) : ''].filter(Boolean).join(' · ') || 'Empty';
+      sub.title = sub.textContent;
       holder.classList.toggle('square', tracks > 0);
     };
     if (dir.loaded || dir.fcCounts) update();
@@ -762,6 +763,8 @@
     const entries = view.query ? Core.sortItems(found, order) : Core.group(found, order);
     if (view.sort === 'art') entries.sort(byFlag);
     if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : view.art ? 'No covers here are ' + window.FileCraftArtModel.FLAGS[view.art] + '.' : 'Nothing on this shelf yet.' }));
+    /* Build 113: the number of matches for the search text. */
+    if (view.query && found.length) body.append(el('p', { class: 'lib-facts lib-search-count', text: (Counts ? Counts.count(found.length, 'item') : count(found.length, 'item')) + ' for “' + view.query + '”.' }));
     if (view.shelf !== 'all' && entries.length && window.FileCraftFind) body.append(el('div', { class: 'lib-actions' }, btn('Find missing covers…', () => window.FileCraftFind.batch(entries))));
     body.append(grid(entries.slice(0, view.limit)));
     if (entries.length > view.limit) body.append(btn('Show more (' + (entries.length - view.limit) + ')', () => { view.limit += PAGE; render(); }));

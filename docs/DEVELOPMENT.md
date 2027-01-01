@@ -16,15 +16,15 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 113** · 293 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 113** · 297 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
 
-Build 113 keeps one Undo history for every change on disk (`js/undolog.js`). See row D11 in `docs/CHANGES.md`.
+Build 113 adds **folder cover thumbnails**, fixes the clipped Library folder card counts, and adds counts to History search hits. The folder header shows up to 8 cover thumbnails: folder image files (`cover.jpg`, `folder.jpg`, …) and the covers inside its audio files; a click picks the folder cover for this browser (no file is changed). Folder image covers now show in FileCraft for the first time (before, only covers inside audio files did). **Scan more cover files** stays visible when a cover is found. History search lists matching folders with their item counts and an **Open folder** button, and file hits show the counts of the folder that holds them; the result line shows folder and file counts. Library folder card count lines wrap to the next line instead of being cut off, and Library search shows the number of matches.
 
-Build 112 makes book spines readable (`js/library/art.js`, `js/library/core.js`). See row A29 in `docs/CHANGES.md`.
+Build 112 makes the **Spines** view readable: titles on two lines, a format label (PDF, EPUB and so on) at the foot of every spine, and one spine for the same title in different formats.
 
-Build 111 adds art source flags and the text-page cover check (`js/library/art.js`). See row A28 in `docs/CHANGES.md`.
+Build 111 marks every Library cover **Original**, **Found**, **Attached**, **Generated** or **Unknown**, and lets you filter, sort and correct it. A book whose first page is only text now gets a made cover instead, with **Use the page anyway**.
 
-Build 110 adds the artwork search (`js/library/find.js`, relay in `server/art-pages.js`). See row A27 in `docs/CHANGES.md` for what is sent where and what is stored.
+Build 110 adds **Find artwork** and **Find missing covers…** in the Library: one search over Open Library, iTunes, Internet Archive, Wikimedia Commons, Google Books, Cover Art Archive, Openverse, Discogs and TMDB, shown by source with filters, for you to pick from. You can add your own search sites and drag or paste a picture. It sends only the words you see to the ticked sites, when you press Search. With the local server it also reads pictures from a page you name and searches Deezer. Keys are optional and stay in your browser; Google Books often refuses searches without one.
 
 Build 109 adds **Organize music…**: choose your music folder, create the layout, and sort and rename releases into it with your own naming formats, a preview first and **Undo last run** afterwards. Writing to disk needs Chrome or Edge on `https` or `localhost`; other browsers show the preview only. Book items now list cover and binding source links, each marked *free/public domain*, *check licence* or *paid/reference only*.
 
@@ -1732,8 +1732,9 @@ js/names.js                clean file names: romanize, safe names, unique paths,
 js/ai.js                   Language AI: local LLMs (Ollama, LM Studio, llama.cpp), Gemini, Cloudflare, Hugging Face, Transformers.js
 js/names-han.js            Han readings table from Unicode Unihan (pinyin, Japanese on), made by tools/build-names-han.py
 js/tables.js               CSV/TSV/JSON/spreadsheet-cell helpers
-js/history.js              document history helpers: text-file check, search in names and content, snippets, view list merge, when labels
+js/history.js              document history helpers: text-file check, search in names and content, folder hit search and folder counts, snippets, view list merge, when labels
 js/counts.js              item counts per folder, per loaded folder tree and per album (with a + for unknown parts)
+js/covers.js              folder cover thumbnail helpers: picture key, whole-picture check, folder signature, candidate list and pick
 js/testfiles.js            test files and name-only samples: one small sample for each of the 682 extensions (real BMP/PNG/GIF, WAV/AIFF/MIDI/MP3, real ZIP packages, 72 name-only samples), shared by the app and the checker
 js/app.js                  screen, previews, conversions, samples, extension list, events
 js/catalog.js              file library page: sources, browse, search, storage, upload, OCR text

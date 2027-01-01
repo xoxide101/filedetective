@@ -61,6 +61,45 @@ test('history: snippet and view list merge', () => {
   assert.equal(H.mergeViews(list, { id: 'd', lastViewedAt: 500 }, 10)[0].id, 'd');
 });
 
+test('history: counts of one remembered folder and its tree', () => {
+  const files = [
+    { rel: 'readme.txt' },
+    { rel: 'Disc 1/01.mp3' },
+    { rel: 'Disc 1/02.mp3' },
+    { rel: 'Disc 2/03.mp3' },
+    { rel: 'Disc 2/Extras/cover.jpg' },
+  ];
+  const dirs = ['Disc 1', 'Disc 2', 'Disc 2/Extras'];
+  assert.deepStrictEqual(H.dirCounts(files, dirs, ''), { files: 1, folders: 2, items: 3, treeFiles: 5, treeFolders: 3, treeItems: 8, complete: true });
+  assert.deepStrictEqual(H.dirCounts(files, dirs, 'Disc 1'), { files: 2, folders: 0, items: 2, treeFiles: 2, treeFolders: 0, treeItems: 2, complete: true });
+  assert.deepStrictEqual(H.dirCounts(files, dirs, 'Disc 2'), { files: 1, folders: 1, items: 2, treeFiles: 2, treeFolders: 1, treeItems: 3, complete: true });
+  assert.deepStrictEqual(H.dirCounts(files, [], 'Disc 2/Extras'), { files: 1, folders: 0, items: 1, treeFiles: 1, treeFolders: 0, treeItems: 1, complete: true });
+  assert.deepStrictEqual(H.dirCounts([], dirs, ''), { files: 0, folders: 2, items: 2, treeFiles: 0, treeFolders: 3, treeItems: 3, complete: true });
+  assert.deepStrictEqual(H.dirCounts([], [], ''), { files: 0, folders: 0, items: 0, treeFiles: 0, treeFolders: 0, treeItems: 0, complete: true });
+  assert.strictEqual(H.dirCounts(['a/b/x.txt'], [], 'a').treeItems, 2);
+});
+
+test('history: folder hits by name and path', () => {
+  const rows = [
+    { folderId: 'f1', folderName: 'Music', rel: '', name: 'Music' },
+    { folderId: 'f1', folderName: 'Music', rel: 'Disc 1', name: 'Disc 1' },
+    { folderId: 'f1', folderName: 'Music', rel: 'Disc 2', name: 'Disc 2' },
+    { folderId: 'f1', folderName: 'Music', rel: 'Disc 2/Extras', name: 'Extras' },
+    { folderId: 'f2', folderName: 'Docs', rel: 'invoice', name: 'invoice' },
+  ];
+  const disc = H.folderHits(rows, 'disc', { limit: 10 });
+  assert.equal(disc.total, 3);
+  assert.deepEqual(disc.rows.map((r) => r.name), ['Disc 1', 'Disc 2', 'Extras']);
+  assert.equal(disc.rows[0].inName, true);
+  const ex = H.folderHits(rows, 'music extras');
+  assert.deepEqual(ex.rows.map((r) => r.rel), ['Disc 2/Extras']);
+  assert.equal(H.folderHits(rows, 'invoice').rows[0].folderId, 'f2');
+  assert.equal(H.folderHits(rows, 'zzz').total, 0);
+  assert.equal(H.folderHits(rows, '').total, 0);
+  assert.equal(H.folderHits(rows, 'disc', { limit: 2 }).rows.length, 2);
+  assert.equal(H.folderHits(rows, 'disc 1', { mode: 'phrase' }).total, 1);
+});
+
 test('history: when labels', () => {
   const now = 1767225600000; /* 2026-01-01 00:00 UTC */
   assert.equal(H.when(now - 10000, now), 'just now');

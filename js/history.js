@@ -80,6 +80,69 @@
     rows.sort((a, b) => b.score - a.score || (b.mtimeMs || 0) - (a.mtimeMs || 0) || String(a.name).localeCompare(String(b.name)) || String(a.rel).localeCompare(String(b.rel)));
     return { rows: rows.slice(0, lim), total: rows.length, limit: lim, tookMs: Date.now() - started };
   }
+  /* Counts of one folder in a remembered folder list. dir is a relative folder path ('' is the root folder).
+     files: [{ rel }] (or relative path strings), dirs: relative folder paths. Same shape as js/counts.js counts. */
+  function dirCounts(files, dirs, dir) {
+    const base = normRel(dir || '');
+    const prefix = base ? base + '/' : '';
+    const fileRels = [];
+    for (const f of files || []) {
+      const rel = normRel(typeof f === 'string' ? f : (f && f.rel));
+      if (rel) fileRels.push(rel);
+    }
+    const folders = new Set();
+    for (const x of dirs || []) { const rel = normRel(x); if (rel) folders.add(rel); }
+    for (const rel of fileRels) {
+      let cur = rel;
+      while (cur.includes('/')) { cur = cur.slice(0, cur.lastIndexOf('/')); if (cur) folders.add(cur); }
+    }
+    let nFiles = 0, treeFiles = 0, nFolders = 0, treeFolders = 0;
+    for (const rel of fileRels) {
+      if (base && !rel.startsWith(prefix)) continue;
+      treeFiles++;
+      if (!rel.slice(prefix.length).includes('/')) nFiles++;
+    }
+    for (const rel of folders) {
+      if (base && !rel.startsWith(prefix)) continue;
+      const rest = rel.slice(prefix.length);
+      if (!rest) continue;
+      treeFolders++;
+      if (!rest.includes('/')) nFolders++;
+    }
+    return { files: nFiles, folders: nFolders, items: nFiles + nFolders, treeFiles: treeFiles, treeFolders: treeFolders, treeItems: treeFiles + treeFolders, complete: true };
+  }
+  /* Folder hits for a search in remembered folders. rows: [{ folderId, folderName, rel, name }].
+     Every search word must be in the folder name or its path (mode 'all'), or the full search text (mode 'phrase'). */
+  function folderHits(rows, q, opts) {
+    const started = Date.now();
+    const o = opts || {}, lim = Math.max(1, Number(o.limit) || 20), mode = o.mode || 'all';
+    const toks = tokens(q), phrase = String(q || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const hits = [];
+    for (const f of rows || []) {
+      if (!f) continue;
+      const name = String(f.name || '').toLowerCase();
+      const path = ((f.folderName || '') + '/' + (f.rel || '')).toLowerCase();
+      const all = name + ' ' + path;
+      let score = 0, ok = true, inName = false;
+      if (!toks.length && !phrase) ok = false;
+      else if (mode === 'phrase') {
+        ok = all.indexOf(phrase) >= 0;
+        inName = name.indexOf(phrase) >= 0;
+        score += inName ? 4 : 0; score += ok ? 2 : 0;
+      } else {
+        for (const t of toks) {
+          const a = name.indexOf(t) >= 0, b = path.indexOf(t) >= 0;
+          if (!a && !b) { ok = false; break; }
+          if (a) { inName = true; score += 4; }
+          if (b) score += 2;
+        }
+      }
+      if (!ok) continue;
+      hits.push(Object.assign({}, f, { score: score, inName: inName }));
+    }
+    hits.sort((a, b) => b.score - a.score || String(a.name).localeCompare(String(b.name)) || String(a.rel).localeCompare(String(b.rel)));
+    return { rows: hits.slice(0, lim), total: hits.length, limit: lim, tookMs: Date.now() - started };
+  }
   /* Put one viewed document on top of the history list, replace an older row with the same id, keep at most cap rows. */
   function mergeViews(list, rec, cap) {
     const max = Math.max(1, Number(cap) || 600);
@@ -102,7 +165,7 @@
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
-  const api = { TEXT_EXT, extOf, isTextName, tokens, normRel, dirsFromRels, snippet, searchDocs, mergeViews, when };
+  const api = { TEXT_EXT, extOf, isTextName, tokens, normRel, dirsFromRels, snippet, searchDocs, dirCounts, folderHits, mergeViews, when };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftHistory = api;
 })(typeof window !== 'undefined' ? window : globalThis);

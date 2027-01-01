@@ -287,3 +287,16 @@ test('CHANGES.md and code cover item counts per folder, tree and album (Build 10
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'counts.js')) && fs.existsSync(path.join(ROOT, 'test', 'counts.test.js')), 'counts files exist');
   assert.ok(read('README.md').includes('item counts') && doc.includes('N items'), 'docs mention item counts');
 });
+
+test('CHANGES.md and code cover folder covers, search hit counts and card count wrap (Build 113)', () => {
+  const app = read('js/app.js'), ui = read('js/library/ui.js'), css = read('js/library/library.css'), acss = read('app.css'), hist = read('js/history.js'), cov = read('js/covers.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **A30** |') && doc.includes('| A30 |') && doc.includes('js/covers.js') && doc.includes('cover thumbnails') && doc.includes('History search lists folder hits with their item counts'), 'doc A30 and code map');
+  assert.ok(cov.includes('FileCraftCovers') && cov.includes('function byteKey(') && cov.includes('function complete(') && cov.includes('function digest(') && cov.includes('function pick('), 'covers.js module');
+  assert.ok(app.includes('function coverPickHTML(') && app.includes('function folderCoverCandidates(') && app.includes('fc.folderCovers.v1') && app.includes('foldercovers|') && app.includes("b.setAttribute('data-action', 'folder-cover-pick')"), 'folder cover candidates and pick');
+  assert.ok(app.includes("Tw.imageInfo(buf, '')") && acss.includes('.fc-cov-pick.on') && acss.includes('.fc-covs.fc-cov-hero.has + .fc-cov-more { display: inline-flex; }'), 'folder image files as covers and candidate CSS');
+  assert.ok(hist.includes('function dirCounts(') && hist.includes('function folderHits(') && app.includes('folderCounts: H.dirCounts') && app.includes('folderHits(fInput, q') && app.includes('fc-hist-cnt') && app.includes('history-folder-open'), 'history search hit counts');
+  assert.ok(css.includes('.lib-card.is-group .lib-open small { white-space: normal;') && ui.includes('lib-search-count') && ui.includes('sub.title = sub.textContent'), 'library card count wrap and search count');
+  assert.ok(idx.includes('./js/covers.js?v=113') && /id="fc-build">Build 11[3-9]</.test(idx) && /js\/library\/ui\.js\?v=1[5-9]/.test(idx) && idx.includes('./js/library/library.css?v=17'), 'index Build 113');
+  assert.ok(fs.existsSync(path.join(ROOT, 'js', 'covers.js')) && fs.existsSync(path.join(ROOT, 'test', 'covers.test.js')), 'covers files exist');
+  assert.ok(read('README.md').includes('folder cover thumbnails') && doc.includes('fc.folderCovers.v1'), 'docs mention folder covers');
+});
