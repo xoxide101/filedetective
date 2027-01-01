@@ -13,7 +13,7 @@ computer. **File library** has a built-in database in each browser by
 default. An optional local Node server adds typed folder paths, OCR and
 SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 
-**Build 88** · 172 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
+**Build 89** · 172 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists).
 
 ## Run it
 
@@ -849,7 +849,9 @@ Build 55 makes the database in use stay after a refresh, and adds **Use…**.
   **Make "<database>" the primary (Master) database** (checked by default) on its options
   step, so the loaded source is still there after a refresh.
 
-Build 88 makes MusicBrainz lookups handle “busy” answers. MusicBrainz answers HTTP 503 with a Retry-After header when its search servers are under load (the JSON says “The MusicBrainz web server is currently busy”). FileCraft now waits for the Retry-After time (or 0.9 s, then 1.8 s, then 2.7 s; at most 6 s) and tries again, up to 4 tries, for the release search, release details and Amazon ASIN lookups. If all tries get 503, the message says **MusicBrainz is busy right now (HTTP 503). It usually works again after a short wait. Try again.** instead of the bare HTTP error. In the Album names dialog and the tag editor Cover panel, an Amazon ASIN lookup that stays busy shows the busy text and suggests pasting the Amazon cover image link instead. Other errors (for example HTTP 500) are not retried, and HTTP 404 still says there is no release.
+Build 89 raises the MusicBrainz busy retry from 4 to 6 tries with growing waits, because the live MusicBrainz search answered HTTP 503 four times in a row from this VM. After each 503 FileCraft waits the larger of the Retry-After time and 0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s (at most 6 s). The rest stays as in Build 88: a clear busy message after the last 503, no retry for a 500 error, and a 404 still says there is no release.
+
+Build 88 and 89 make MusicBrainz lookups handle “busy” answers. MusicBrainz answers HTTP 503 with a Retry-After header when its search servers are under load (the JSON says “The MusicBrainz web server is currently busy”). FileCraft waits for the larger of the Retry-After time and a growing wait (0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s; at most 6 s) and tries again, up to 6 tries, for the release search, release details and Amazon ASIN lookups. Build 89 raised the count from 4 tries with about 1 s between them, because the live MusicBrainz search answered 503 four times in a row from this VM. If all tries get 503, the message says **MusicBrainz is busy right now (HTTP 503). It usually works again after a short wait. Try again.** instead of the bare HTTP error. In the Album names dialog and the tag editor Cover panel, an Amazon ASIN lookup that stays busy shows the busy text and suggests pasting the Amazon cover image link instead. Other errors (for example HTTP 500) are not retried, and HTTP 404 still says there is no release.
 
 Build 87 is a fix for the Explorer file tree. A folder row that is expanded and still reading its files now shows the files by itself when the read ends. This also works when another item is opened while the folder is still reading, when an expanded folder is drawn again, or after a reload. Before, the row could stay on “Reading folder…” until the folder was clicked. No new files or tests.
 

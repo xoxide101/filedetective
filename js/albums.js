@@ -723,8 +723,9 @@
     return bits.join(' AND ');
   }
   /* One MusicBrainz JSON request with the 1 request per second gate. MusicBrainz answers HTTP 503 or 429 with a
-     "busy" message and a Retry-After header when its servers are under load; wait and try again (up to 4 tries, at
-     most 6 seconds between tries). A last 503 gives a clear "busy" message. */
+     "busy" message and a Retry-After header when its servers are under load; wait and try again (up to 6 tries, with a
+     longer wait after each 503: max(Retry-After, 0.8 s, 1.6 s, 2.4 s, 3.2 s, 4 s), at most 6 seconds). A last 503 gives
+     a clear "busy" message. */
   function mbRetryMs(res, attempt) {
     let ms = 0;
     try {
@@ -735,12 +736,13 @@
         else { const t = Date.parse(h); if (isFinite(t)) ms = Math.max(0, t - Date.now()); }
       }
     } catch (e) { ms = 0; }
-    if (!ms) ms = 900 * (attempt + 1);
+    ms = Math.max(ms, 800 * (attempt + 1));
+    if (!ms) ms = 900;
     return Math.min(6000, Math.max(300, ms));
   }
   async function mbFetchJson(fetchFn, url) {
     let last = null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
       const now = Date.now();
       if (now < mbNextAt) await sleep(mbNextAt - now);
       mbNextAt = Date.now() + 1100;
@@ -750,7 +752,7 @@
       if (res && res.ok) return await res.json();
       last = res;
       const st = res ? res.status : 0;
-      if ((st === 503 || st === 429 || st === 502 || st === 504) && attempt < 3) {
+      if ((st === 503 || st === 429 || st === 502 || st === 504) && attempt < 5) {
         await sleep(mbRetryMs(res, attempt));
         continue;
       }

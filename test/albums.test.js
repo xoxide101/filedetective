@@ -891,6 +891,9 @@ test('Build 86: lookup by Amazon ASIN asks MusicBrainz with asin: and returns it
 });
 
 test('Build 88: MusicBrainz 503 busy answers are tried again and show a clear busy message when they stay', async () => {
+  const realST = global.setTimeout;
+  global.setTimeout = (fn, ms, ...a) => realST(fn, 0, ...a);
+  try {
   const rel = { id: '44444444-4444-4444-4444-444444444444', title: 'Albums', date: '2020-09-02', score: 100, 'artist-credit': [{ name: 'Sangatsu no Phantasia' }], 'release-group': { 'primary-type': 'Album' }, 'track-count': 2 };
   const busyRes = () => ({ ok: false, status: 503, headers: { get: (h) => (/retry-after/i.test(h) ? '0' : '') }, json: async () => ({ error: 'The MusicBrainz web server is currently busy. Please try again later.' }) });
   const okRes = (data) => ({ ok: true, status: 200, headers: { get: () => '' }, json: async () => data });
@@ -904,7 +907,7 @@ test('Build 88: MusicBrainz 503 busy answers are tried again and show a clear bu
   /* 503 on every try: no hang, clear busy message. */
   calls = 0;
   const r2 = await Albums.lookup({ text: 'Albums' }, { source: 'musicbrainz', limit: 8, fetch: async () => { calls++; return busyRes(); } });
-  assert.equal(calls, 4);
+  assert.equal(calls, 6);
   assert.equal(r2.candidates.length, 0);
   assert.match(r2.note, /busy right now \(HTTP 503\)/);
   /* Release details: 503 once then the release; 503 always gives ok: false with the busy message. */
@@ -927,4 +930,5 @@ test('Build 88: MusicBrainz 503 busy answers are tried again and show a clear bu
   const nf = await Albums.mbRelease(id, { fetch: async () => ({ ok: false, status: 404, headers: { get: () => '' }, json: async () => ({}) }) });
   assert.equal(nf.ok, false);
   assert.match(nf.error, /no release/);
+  } finally { global.setTimeout = realST; }
 });
