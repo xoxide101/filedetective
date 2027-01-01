@@ -4,13 +4,13 @@ html.lib-open-page { overflow: hidden; }
 .fc-tshelf, .lib-tag { display: inline-block; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 11px; color: var(--amber); white-space: nowrap; }
 /* The reading type: an icon the size of the file type chip (Bk, Mg, Np, Cm), each in its own colour. */
 .fc-typecol { display: flex; align-items: center; gap: 2px; flex: none; }
-/* A compact two-line row: tick box, thumbnail, file type and reading icons side by side, then name over info. */
+/* A compact two-line row: tick box, file type, then its reading icon or picture, then name over info. */
 #fc-list .fc-tree-row .fc-item-main { padding: 2px 3px; gap: 4px; }
-#fc-list .fc-tree-row .fc-item-main > .fc-chip.sm, #fc-list .fc-typecol .fc-chip.sm { min-width: 27px; height: 16px; padding: 0 3px; border-radius: 4px; }
-#fc-list .fc-typecol .fc-chip.fc-read { min-width: 21px; font-size: 9px; letter-spacing: 0; }
-/* Rows without a reading icon leave its place empty, so the names line up. */
-#fc-list:has(.fc-read) .fc-item-main > .fc-chip.sm { margin-right: 23px; }
-#fc-list .fc-covs.fc-cov-tree { width: 20px; height: 20px; margin: 0; }
+#fc-list .fc-typecol .fc-chip.sm { min-width: 27px; height: 18px; padding: 0 3px; border-radius: 4px; }
+#fc-list .fc-typecol .fc-chip.fc-read { min-width: 22px; font-size: 9px; letter-spacing: 0; }
+#fc-list .fc-covs.fc-cov-tree { width: 22px; height: 18px; margin: 0; }
+/* When any row fills the second slot, every row keeps its room, so the names line up. */
+#fc-list:has(.fc-read, .fc-covs.has) .fc-typecol { min-width: 51px; }
 /* The blank spacer only lines files up with folder arrows; without folders it is wasted room. */
 #fc-list:not(:has(button.fc-twisty)) .fc-twisty-gap { display: none; }
 #fc-list:not(:has(button.fc-twisty)) .fc-tree-row .fc-selbox { margin-right: 3px; }
@@ -24,6 +24,14 @@ html.lib-open-page { overflow: hidden; }
 .lib-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .lib-open .fc-tsave { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+.lib[hidden] { display: none; }
+/* In the right-hand pane, switched with "File details / Library view". */
+.lib.is-pane { position: static; height: max(520px, calc(100vh - 80px)); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.lib.is-pane .lib-back { display: none; }
+.fc-main.show-lib > :not(.fc-viewswitch):not(.lib) { display: none !important; }
+.fc-viewswitch { display: flex; align-self: flex-start; width: max-content; margin-bottom: 10px; padding: 3px; gap: 3px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--card); }
+.fc-viewswitch button { border: 0; border-radius: 999px; padding: 5px 16px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; }
+.fc-viewswitch button[aria-pressed="true"] { background: var(--amber-2); color: #fff; }
 .lib-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--card); }
 .lib-bar b { font-family: var(--serif); font-size: 20px; }
 .lib input, .lib select { background: var(--paper-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 8px; font: inherit; }

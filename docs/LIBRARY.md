@@ -1,6 +1,8 @@
 # Library mode
 
-Open it with the Library button, or add `#library` to the page address. Library mode shelves music, movies and TV, books, comics, magazines and newspapers, and opens them in its own reader or player. It works offline and never writes to your files or to another app's library.
+Open it with **Library view** at the top of the right-hand side (or the Library mode button at the top of the page), or add `#library` to the page address. **File details** switches back, as does picking a file in the list. The choice is remembered. Before any file is open, the Library fills the window and **‹ Files** closes it.
+
+Library mode shelves music, movies and TV, books, comics, magazines and newspapers, and opens them in its own reader or player. It works offline and never writes to your files or to another app's library.
 
 ## Adding things
 
@@ -16,7 +18,7 @@ The two views say the same things about a file:
 - The **Read:** tick boxes show any of the ticked types, and folders that hold one. Typing `magazine` (or another type) in the list's search box finds them too. **Sort** orders the list by type or name; folders stay first.
 - A magazine or newspaper filed as a book can be moved with right-click. The guess comes from folder names, then known titles.
 - On a Library card, a chip says `in "database"`, `Temp` or `Not in File library`. The `⋯` menu (or right-click) adds where it was found, and **Show in Files** goes back to it without adding a second copy.
-- **‹ Files** at the top left closes the Library.
+- **Show in Files** and picking a file in the list both go back to **File details**.
 
 ### Other ways
 
