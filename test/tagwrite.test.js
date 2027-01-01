@@ -608,6 +608,44 @@ test('namesFromMask makes subfolders when the mask has / and drops empty parts',
   assert.equal(Tw.qualityOf('opus'), 'Lossy');
 });
 
+/* A folder that ignores capitals in names, as on Windows and macOS. */
+function caseBlindDir(entries, failWrite) {
+  const files = new Map(Object.entries(entries));
+  const find = (n) => Array.from(files.keys()).find((k) => k.toLowerCase() === n.toLowerCase());
+  const dir = {
+    files,
+    async *values() { for (const n of files.keys()) yield { name: n, kind: 'file' }; },
+    async getDirectoryHandle() { throw new Error('NotFoundError'); },
+    async getFileHandle(name, opts) {
+      let key = find(name);
+      if (key === undefined) {
+        if (!(opts && opts.create)) throw new Error('NotFoundError');
+        files.set(name, ''); key = name;
+      }
+      return {
+        async getFile() { const data = files.get(key); return { arrayBuffer: async () => data }; },
+        async createWritable() { return { async write(x) { if (failWrite) throw new Error('disk full'); files.set(key, x); }, async close() {} }; },
+      };
+    },
+    async removeEntry(name) { const key = find(name); if (key === undefined) throw new Error('NotFoundError'); files.delete(key); },
+  };
+  return dir;
+}
+
+test('moveFileInDir renames a file when only the capitals change, and leaves no half copy when a copy fails', async () => {
+  const dir = caseBlindDir({ 'song.mp3': 'data' });
+  await Tw.moveFileInDir(dir, 'song.mp3', 'Song.mp3');
+  assert.deepEqual(Array.from(dir.files), [['Song.mp3', 'data']]);
+  const full = caseBlindDir({ 'a.mp3': 'data' }, true);
+  await assert.rejects(Tw.moveFileInDir(full, 'a.mp3', 'b.mp3'), /disk full/);
+  assert.deepEqual(Array.from(full.files), [['a.mp3', 'data']]);
+});
+
+test('namesFromMask gives no name when the tags leave the file name empty', () => {
+  assert.equal(Tw.namesFromMask('%quality%/%genre%/%title%', { genre: 'Synthpop' }, '.aiff'), '');
+  assert.equal(Tw.namesFromMask('%title%', {}, '.mp3'), '');
+});
+
 test('cleanLayouts keeps saved layouts clean and namesFromMask makes file names safe (Build 103)', () => {
   const list = Tw.cleanLayouts([
     { name: '  My   Tree ', mask: ' Music/%quality%/%albumartist%/%album%/$num(%track%,2) - %title% ' },

@@ -389,6 +389,17 @@ test('renameEntriesInDir renames files and folders, swaps names and reports conf
   }
 });
 
+test('renameEntriesInDir changes only the capitals of a name on a disk that ignores capitals', async () => {
+  const dir = fakeAlbumDir({ 'erasure.mp3': 'x' }, false);
+  const find = (n) => Array.from(dir.files.keys()).find((k) => k.toLowerCase() === n.toLowerCase()) || n;
+  const get = dir.getFileHandle, remove = dir.removeEntry;
+  dir.getFileHandle = (n, o) => get(find(n), o);
+  dir.removeEntry = (n) => remove(find(n));
+  const res = await Albums.renameEntriesInDir(dir, [{ oldName: 'erasure.mp3', newName: 'Erasure.mp3', kind: 'file' }]);
+  assert.deepEqual(res.errors, []);
+  assert.deepEqual(Array.from(dir.files.keys()), ['Erasure.mp3']);
+});
+
 test('folder levels: guess a level from a folder name', () => {
   assert.equal(Albums.guessLevel('Sangatsu no Phantasia - Discography'), 'discography');
   assert.equal(Albums.guessLevel('Great Hits (Compilation)'), 'compilation');

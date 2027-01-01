@@ -1347,11 +1347,11 @@
     /* Empty brackets from an empty token (for example a missing year) go away, so "(%year%) - Album" becomes "Album". */
     m = m.replace(/\(\s*\)|\[\s*\]/g, ' ').replace(/\s+/g, ' ');
     /* A / in the mask makes subfolders: each part is a folder name and the last part is the file name. */
-    const segs = [];
-    for (const part of m.split('/')) {
-      const seg = safeName(part.replace(/^[\s\-_.]+|[\s\-_.]+$/g, ''));
-      if (seg) segs.push(seg);
-    }
+    const parts = m.split('/').map((p) => safeName(p.replace(/^[\s\-_.]+|[\s\-_.]+$/g, '')));
+    /* Nothing left for the file name: no new name, else a folder name would become the file name.
+       A mask without an extension is a folder path, and a mask written with a / at its end keeps its last folder part. */
+    if (ext && !parts[parts.length - 1] && !/\/\s*$/.test(str(mask))) return '';
+    const segs = parts.filter(Boolean);
     if (!segs.length) return '';
     const e = str(ext || '');
     let dot = '';
@@ -1403,6 +1403,29 @@
     }
     return buf;
   }
+  /* True when the folder lists an entry spelled exactly like name. A folder that cannot be listed counts as true. */
+  async function hasExactName(dir, name) {
+    if (typeof dir.values !== 'function') return true;
+    for await (const h of dir.values()) if (h && h.name === name) return true;
+    return false;
+  }
+  async function moveHandle(sdir, oldName, ddir, newName) {
+    const fh = await sdir.getFileHandle(oldName, { create: false });
+    if (fh && typeof fh.move === 'function') {
+      try { await fh.move(ddir, newName); return; } catch (e) { /* copy below */ }
+    }
+    const file = await fh.getFile();
+    const dest = await ddir.getFileHandle(newName, { create: true });
+    try {
+      const w = await dest.createWritable();
+      await w.write(await file.arrayBuffer());
+      await w.close();
+    } catch (e) {
+      try { await ddir.removeEntry(newName); } catch (e2) { /* ignore */ }
+      throw e;
+    }
+    await sdir.removeEntry(oldName);
+  }
   /* Move a file inside a folder tree (File System Access handles). oldRel and newRel are paths from dir, with / between folders.
      It makes the folders of newRel and does not overwrite a file that is already there. */
   async function moveFileInDir(dir, oldRel, newRel) {
@@ -1419,17 +1442,17 @@
     for (const seg of dp) ddir = await ddir.getDirectoryHandle(seg, { create: true });
     let exists = true;
     try { await ddir.getFileHandle(newName, { create: false }); } catch (e) { exists = false; }
-    if (exists) throw new Error('A file named "' + newName + '" is already in that folder.');
-    const fh = await sdir.getFileHandle(oldName, { create: false });
-    if (fh && typeof fh.move === 'function') {
-      try { await fh.move(ddir, newName); return { moved: true }; } catch (e) { /* copy below */ }
+    if (exists) {
+      /* On Windows and macOS a name that differs only in capitals finds the file itself: go through a temporary name. */
+      if (src.toLowerCase() !== dst.toLowerCase() || await hasExactName(ddir, newName)) throw new Error('A file named "' + newName + '" is already in that folder.');
+      if (oldName === newName) return { moved: false, same: true };
+      const tmp = '.fc-case-' + Date.now().toString(36) + '-' + oldName.slice(-40);
+      await moveHandle(sdir, oldName, sdir, tmp);
+      try { await moveHandle(sdir, tmp, sdir, newName); }
+      catch (e) { try { await moveHandle(sdir, tmp, sdir, oldName); } catch (e2) { /* the temporary name stays */ } throw e; }
+      return { moved: true };
     }
-    const file = await fh.getFile();
-    const dest = await ddir.getFileHandle(newName, { create: true });
-    const w = await dest.createWritable();
-    await w.write(await file.arrayBuffer());
-    await w.close();
-    await sdir.removeEntry(oldName);
+    await moveHandle(sdir, oldName, ddir, newName);
     return { moved: true };
   }
 

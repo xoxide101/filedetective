@@ -1683,8 +1683,23 @@
     }
     return true;
   }
+  async function hasExactName(dir, name) {
+    if (typeof dir.values !== 'function') return true;
+    for await (const h of dir.values()) if (h && h.name === name) return true;
+    return false;
+  }
   async function renameOneEntry(dir, oldName, newName, kind) {
-    if (!(await entryMissing(dir, newName))) throw new Error('a ' + (kind === 'folder' ? 'folder' : 'file') + ' named "' + newName + '" already exists there.');
+    if (!(await entryMissing(dir, newName))) {
+      /* On Windows and macOS a name that differs only in capitals finds the entry itself: go through a temporary name. */
+      if (oldName !== newName && oldName.toLowerCase() === newName.toLowerCase() && !(await hasExactName(dir, newName))) {
+        const tmp = '.fc-case-' + Date.now().toString(36) + '-' + oldName.slice(-40);
+        await renameOneEntry(dir, oldName, tmp, kind);
+        try { await renameOneEntry(dir, tmp, newName, kind); }
+        catch (e) { try { await renameOneEntry(dir, tmp, oldName, kind); } catch (e2) { /* the temporary name stays */ } throw e; }
+        return;
+      }
+      throw new Error('a ' + (kind === 'folder' ? 'folder' : 'file') + ' named "' + newName + '" already exists there.');
+    }
     if (kind === 'folder') {
       const dh = await dir.getDirectoryHandle(oldName);
       let moved = false;
