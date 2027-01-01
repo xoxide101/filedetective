@@ -644,6 +644,7 @@ test('moveFileInDir renames a file when only the capitals change, and leaves no 
 test('namesFromMask gives no name when the tags leave the file name empty', () => {
   assert.equal(Tw.namesFromMask('%quality%/%genre%/%title%', { genre: 'Synthpop' }, '.aiff'), '');
   assert.equal(Tw.namesFromMask('%title%', {}, '.mp3'), '');
+  assert.equal(Tw.namesFromMask('%albumartist%/%title%', { artist: 'Erasure', title: 'Song' }, '.mp3'), 'Erasure/Song.mp3');
 });
 
 test('cleanLayouts keeps saved layouts clean and namesFromMask makes file names safe (Build 103)', () => {

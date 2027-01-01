@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="./app.css?v=105">
 <link rel="stylesheet" href="./js/library/library.css?v=12">
 <link rel="stylesheet" href="./js/reader/reader.css?v=4">
+<link rel="stylesheet" href="./js/organize/organize.css?v=1">
 </head>
 <body>
 
@@ -40,6 +41,7 @@
     <button class="btn ghost" id="fc-open-folder" data-action="folder" title="Add a folder to the Explorer. It is kept in Temp (this browser), also when a database is in use. Right-click a row to put a copy in a database.">Add folder…</button>
     <button class="btn ghost" id="fc-sample" data-action="sample">Try sample files</button>
     <button class="btn ghost" id="fc-names-btn" data-action="names" title="Make file names easy to read in English letters and safe on every system. Also cleans names inside ZIP archives. Files are not uploaded.">Clean names…</button>
+    <button class="btn ghost" id="fc-org-btn" type="button" title="Sort and rename a music folder into your own layout, with a preview first and undo afterwards. Nothing is uploaded.">Organize music…</button>
     <button class="btn ghost" id="fc-ai-btn" type="button" title="Choose the engine for English words: a local LLM (Ollama, LM Studio, llama.cpp), a free API key (Google Gemini, Cloudflare Workers AI), or a model in this browser (Transformers.js).">Language AI…</button>
     <button class="btn ghost" id="fc-library-btn" data-action="library">File library</button>
     <button class="btn ghost" id="fc-libmode-btn" type="button" title="Shelves for your music, films, books, comics, magazines and newspapers, with a reader and player. Nothing is uploaded.">Library mode</button>
@@ -553,5 +555,7 @@
 <script src="./js/library/art.js?v=1"></script>
 <script src="./js/library/preview.js?v=1"></script>
 <script src="./js/library/ui.js?v=10"></script>
+<script src="./js/organize/core.js?v=1"></script>
+<script src="./js/organize/ui.js?v=1"></script>
 </body>
 </html>

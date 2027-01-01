@@ -1710,6 +1710,7 @@
       '<div class="fc-vflags"><span class="fc-pill dim">' + esc(folderMetaText(node)) + '</span>' + folderLevelChipHTML(entry, node) +
       '<button class="btn sm" type="button" data-action="album-folder" data-id="' + entry.id + '" title="Guess the album name and artist of each folder and audio file here, look them up on MusicBrainz, iTunes or Discogs, and compare the names and years.">Album names…</button>' +
       '<button class="btn sm" type="button" data-action="tag-edit" data-id="' + entry.id + '" title="Edit the audio tags in this folder in a table, save them into the audio files, use masks and functions, and look up tracks on AcoustID.">Tag editor…</button>' +
+      '<button class="btn sm" type="button" data-action="organize" data-id="' + entry.id + '" data-path="' + esc(node.relPath || '') + '" title="Sort and rename the music in this folder into your layout. Preview first; you can undo.">Organize…</button>' +
       dbAddCaseBtnHTML(entry, node) + LIB_ADD_BTN + '</div>';
   }
   /* Tags of the audio files in a folder, shown as a table with columns (read once per folder). */
@@ -4122,7 +4123,7 @@
     { label: 'Music / Lossless or Lossy / Compilations / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Compilations/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Lossless or Lossy / Soundtracks / Album artist / (Year) Album / Track - Title', mask: 'Music/%quality%/Soundtracks/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Lossless or Lossy / Various Artists / (Year) Album / Track - Title', mask: 'Music/%quality%/Various Artists/(%year%) %album%/$num(%track%,2) - %title%' },
-    { label: 'Music / Lossless or Lossy / Record Labels / Label / (Year) Album / Track - Title', mask: 'Music/%quality%/Record Labels/%label%/(%year%) %album%/$num(%track%,2) - %title%' },
+    { label: 'Music / Lossless or Lossy / Music Labels / Label / (Year) Album / Track - Title', mask: 'Music/%quality%/Music Labels/%label%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Live Recordings / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Live Recordings/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Demos / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Demos/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },
     { label: 'Music / Other / Bootlegs / Album artist / (Year) Album / Track - Title', mask: 'Music/Other/Bootlegs/%albumartist%/(%year%) %album%/$num(%track%,2) - %title%' },

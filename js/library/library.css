@@ -114,6 +114,9 @@ html.lib-open-page { overflow: hidden; }
 .lib-spine:hover, .lib-spine:focus-visible { transform: translateY(-6px); outline: 2px solid var(--amber); }
 .lib-case { width: min(520px, calc(100vw - 24px)); }
 .lib-case .lib-tabs { padding: 4px 0; }
+.lib-sources ul { margin: 6px 0; padding-left: 18px; }
+.lib-sources li { margin: 4px 0; }
+.lib-sources summary { cursor: pointer; }
 .lib-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 300px; perspective: 900px; overflow: hidden; }
 .lib-face { flex: none; background: center / 100% 100% no-repeat; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
 .lib-wrap { display: flex; }
