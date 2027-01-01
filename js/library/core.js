@@ -175,6 +175,48 @@
     return item;
   }
 
+  /* The title as shown on a spine: format words, ISBNs and export timestamps dropped. Nothing is renamed. */
+  function spineTitle(title) {
+    const raw = String(title == null ? '' : title);
+    const trim = (v) => v.replace(/\(\s*\)|\[\s*\]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–—.,:;]+|[\s\-–—.,:;(\[]+$/g, '');
+    let s = trim(raw.replace(/_/g, ' ')
+      .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d[-:.]\d\d(?:[-:.]\d\d(?:\.\d+)?)?Z?(?![A-Za-z0-9])/gi, ' ')
+      .replace(/\b(?:e?isbn(?:[- ]?1[03])?[-: ]*)?(?:97[89](?:[- ]?\d){10}|\d{9}[\dX])\b/gi, ' ')
+      .replace(/\bweb[- ]?pdf\b/gi, ' '));
+    for (;;) {
+      const m = /([\s\-–—.,(\[]+)(?:pdf|epub|mobi|azw3|e-?book|retail)[)\]]?$/i.exec(s);
+      if (!m) break;
+      const rest = trim(s.slice(0, m.index));
+      // "Learning PDF" is a title; a bracketed or dashed "PDF" is only a label.
+      if (!rest || (!/[\-–—.,(\[]/.test(m[1]) && !/\s/.test(rest))) break;
+      s = rest;
+    }
+    return s || raw;
+  }
+
+  /* Shelf entries for one spine each: the same title in different formats shares a spine.
+     Returns arrays; every entry is kept. */
+  function spineSets(entries) {
+    const sets = [], byKey = new Map();
+    const exts = (e) => e.formats || [e.ext];
+    for (const e of entries) {
+      const key = e.group ? '' : spineTitle(e.title).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      if (key.length < 4) { sets.push([e]); continue; }
+      const k = e.shelf + '|' + key;
+      const who = String(e.author || e.artist || '').toLowerCase();
+      const hit = (byKey.get(k) || []).find((set) => set.every((o) => {
+        const other = String(o.author || o.artist || '').toLowerCase();
+        return (!who || !other || who === other) && !exts(o).some((x) => exts(e).includes(x));
+      }));
+      if (hit) { hit.push(e); continue; }
+      const set = [e];
+      sets.push(set);
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(set);
+    }
+    return sets;
+  }
+
   /* Merge metadata over an item; empty values never erase what is known. */
   function applyMeta(item, meta) {
     for (const k of Object.keys(meta || {})) if (meta[k] !== '' && meta[k] != null) item[k] = meta[k];
@@ -325,7 +367,7 @@
     return actions.filter((a) => { try { return a.test(item); } catch (e) { return false; } });
   }
 
-  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor };
+  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor, spineTitle, spineSets };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
