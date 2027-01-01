@@ -10,7 +10,7 @@ const doc = read('docs/CHANGES.md');
 test('CHANGES.md has every FROM -> TO row and the key rules', () => {
   const rows = ['D1.1', 'D1.2', 'D1.3', 'D1.4', 'D1 limit', 'D2.1', 'D2.2', 'D2.3', 'D3.1', 'D3.2', 'D3 limit',
     'D4', 'D5', 'D6', 'D7.1', 'D7.2', 'D7.3', 'D8.1', 'D8.2', 'D8.3', 'D8.4', 'D8.5',
-    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9'];
+    'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11', 'A12'];
   for (const id of rows) assert.ok(doc.includes('| **' + id + '** |'), 'row ' + id + ' is in CHANGES.md');
   for (const word of ['FROM', 'TO', 'no undo', 'No overwrite', 'preview and a confirm button', 'FileCraft-<db>-<tag>.filedb.json']) {
     assert.ok(doc.toLowerCase().includes(word.toLowerCase()), 'CHANGES.md mentions ' + word);
@@ -102,4 +102,20 @@ test('CHANGES.md and code cover the boolean type and name-language flags (Build 
   assert.ok(names.includes('function langFlag') && names.includes("en: 'English'"), 'names.js has the name language flag');
   assert.ok(app.includes('treeKinds') && app.includes('treeLangs') && app.includes('buildTreeFlagControls') && app.includes('fc-tree-kinds'), 'app.js wires the tick boxes');
   assert.ok(idx.includes('./js/flags.js?v=') && idx.includes('id="fc-tree-kinds"') && idx.includes('id="fc-tree-langs"'), 'index has the flag script and rows');
+});
+
+test('CHANGES.md and code cover folder views, album edit actions, real-file test and WAV tag read (Build 96)', () => {
+  const flags = read('js/flags.js');
+  const app = read('js/app.js');
+  const albums = read('js/albums.js');
+  const idx = read('index.html');
+  assert.ok(doc.includes('| **A10** |') && doc.includes('**Views**') && doc.includes('**Music folders**'), 'doc has the A10 folder views row');
+  assert.ok(doc.includes('| **A11** |') && doc.includes('**Album edit actions**') && doc.includes('**Set all rows**'), 'doc has the A11 album edit actions row');
+  assert.ok(doc.includes('| **A12** |') && doc.includes('LIST INFO') && doc.includes('`ID3 ` chunk'), 'doc has the A12 WAV/AIFF read row');
+  assert.ok(flags.includes('const VIEWS') && flags.includes('viewById') && flags.includes('viewFor'), 'flags.js has folder views');
+  assert.ok(app.includes('applyTreeView') && app.includes('syncTreeFlagBoxes') && app.includes('fc-tree-views'), 'app.js wires folder views');
+  assert.ok(app.includes('teAlbumSetAll') && app.includes('teAlbumNumberTracks') && app.includes('teAlbumFillFromFirst') && app.includes('te-all-set'), 'app.js has album edit actions');
+  assert.ok(albums.includes('put(k, v, true)') && albums.includes('The ID3 chunk wins over an old LIST INFO chunk'), 'albums.js lets the ID3 chunk win over LIST INFO');
+  assert.ok(idx.includes('id="fc-tree-views"') && idx.includes('./js/flags.js?v='), 'index has the folder views row');
+  assert.ok(fs.existsSync(path.join(ROOT, 'test', 'real-files.test.js')) && fs.existsSync(path.join(ROOT, 'test', 'fixtures', 'real', 'real-id3.mp3')), 'real-file test and fixtures exist');
 });

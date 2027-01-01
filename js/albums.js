@@ -328,7 +328,8 @@
       const sz = be ? (((b[p + 4] << 24) | (b[p + 5] << 16) | (b[p + 6] << 8) | b[p + 7]) >>> 0) : (((b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) >>> 0));
       const cs = p + 8, ce = Math.min(b.length, cs + sz);
       if (/^ID3 $/i.test(id) && sz >= 10 && b[cs] === 0x49 && b[cs + 1] === 0x44 && b[cs + 2] === 0x33) {
-        id3v2(b.subarray(cs, ce), put);
+        /* The ID3 chunk wins over an old LIST INFO chunk in the same WAV or AIFF file. */
+        id3v2(b.subarray(cs, ce), (k, v) => put(k, v, true));
       }
       if (id === 'LIST' && cs + 4 <= ce) {
         const lt = String.fromCharCode(b[cs], b[cs + 1], b[cs + 2], b[cs + 3]);
@@ -413,10 +414,10 @@
   function parseTags(input) {
     const b = bytesOf(input);
     const raw = {}, totals = {};
-    const put = (k, v) => {
+    const put = (k, v, force) => {
       const key = k === 'albumartist' || k === 'album_artist' ? 'albumArtist' : k;
-      if (key === 'trackTotal' || key === 'discTotal') { const m = String(v == null ? '' : v).match(/\d+/); if (m && !totals[key]) totals[key] = m[0]; return; }
-      if (FIELD_KEYS.indexOf(key) < 0 || raw[key] !== undefined) return;
+      if (key === 'trackTotal' || key === 'discTotal') { const m = String(v == null ? '' : v).match(/\d+/); if (m && (!totals[key] || force)) totals[key] = m[0]; return; }
+      if (FIELD_KEYS.indexOf(key) < 0 || (raw[key] !== undefined && !force)) return;
       raw[key] = v;
     };
     if (!b.length) return {};

@@ -44,6 +44,24 @@ test('matchesKind needs every ticked kind inside the folder', () => {
   assert.equal(Flags.matchesKind(null, []), true);
 });
 
+test('folder views map to Inside and Name ticks', () => {
+  assert.equal(Flags.viewById('music').kinds.join(','), 'music');
+  assert.equal(Flags.viewById('en').langs.join(','), 'en');
+  assert.equal(Flags.viewById('music-en').kinds.join(','), 'music');
+  assert.equal(Flags.viewById('music-en').langs.join(','), 'en');
+  assert.deepEqual(Flags.viewById('other-lang').langs, ['ja', 'zh', 'ko', 'other']);
+  assert.equal(Flags.viewById('nope'), null);
+  assert.equal(Flags.viewFor([], []), 'all');
+  assert.equal(Flags.viewFor(['music'], []), 'music');
+  assert.equal(Flags.viewFor(['music'], ['en']), 'music-en');
+  assert.equal(Flags.viewFor(['image'], ['ja']), '');
+  assert.equal(Flags.VIEWS[0].id, 'all');
+  for (const v of Flags.VIEWS) {
+    for (const k of v.kinds) assert.ok(Flags.GROUPS.some((g) => g.id === k), v.id + ' kind ' + k);
+    for (const l of v.langs) assert.ok(Flags.LANGS.some((x) => x.id === l), v.id + ' lang ' + l);
+  }
+});
+
 test('name language flag and matchesLang buckets', () => {
   assert.equal(Names.langFlag('Live Copy'), 'en');
   assert.equal(Names.langFlag('01 - Live One'), 'en');

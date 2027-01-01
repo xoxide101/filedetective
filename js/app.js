@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 95;
+  const BUILD = 96;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1833,28 +1833,59 @@
     if (treeFilterActive()) loadAllTreeNodes();
     else { state.treeToken++; state.treeBusy = false; renderSidebar(); }
   }
-  /* Tick boxes for the boolean kind and name-language flags of the Case files filter. */
+  /* Tick boxes and folder view buttons for the boolean kind and name-language flags of the Case files filter. */
+  function syncTreeFlagBoxes() {
+    const F = window.FileCraftFlags;
+    if (!F) return;
+    document.querySelectorAll('#fc-tree-kinds input').forEach((c) => { c.checked = state.treeKinds.has(c.dataset.treeKind); });
+    document.querySelectorAll('#fc-tree-langs input').forEach((c) => { c.checked = state.treeLangs.has(c.dataset.treeLang); });
+    const cur = F.viewFor(state.treeKinds, state.treeLangs);
+    document.querySelectorAll('#fc-tree-views [data-tree-view]').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.treeView === cur ? 'true' : 'false'); });
+  }
+  /* Folder views: one press sets the Inside and Name ticks; press the active view again to go back to All. */
+  function applyTreeView(id) {
+    const F = window.FileCraftFlags;
+    if (!F) return;
+    const v = F.viewById(id) || F.viewById('all');
+    const cur = F.viewFor(state.treeKinds, state.treeLangs);
+    const pick = (v.id !== 'all' && cur === v.id) ? F.viewById('all') : v;
+    state.treeKinds = new Set(pick.kinds);
+    state.treeLangs = new Set(pick.langs);
+    syncTreeFlagBoxes();
+    treeFilterChanged();
+  }
   function buildTreeFlagControls() {
     const F = window.FileCraftFlags;
-    const kinds = $('fc-tree-kinds'), langs = $('fc-tree-langs');
+    const kinds = $('fc-tree-kinds'), langs = $('fc-tree-langs'), views = $('fc-tree-views');
     if (!F || !kinds || !langs) return;
     kinds.innerHTML = '<span class="fc-flaglab" title="A folder shows when every ticked kind is inside it at any depth. A file shows when its own kind is ticked.">Inside:</span>' +
       F.GROUPS.map((g) => '<label class="fc-flagpick"><input type="checkbox" data-tree-kind="' + g.id + '"> ' + esc(g.label) + '</label>').join('');
     langs.innerHTML = '<span class="fc-flaglab" title="A folder or file shows when its name language is one of the ticked ones. EN = English letters or words.">Name:</span>' +
       F.LANGS.map((l) => '<label class="fc-flagpick"><input type="checkbox" data-tree-lang="' + l.id + '"> ' + esc(l.label) + '</label>').join('');
+    if (views) {
+      views.innerHTML = '<span class="fc-flaglab" title="Folder views set the Inside and Name ticks for you. Press the active view again to show all.">Views:</span>' +
+        F.VIEWS.map((v) => '<button class="fc-viewbtn" type="button" data-tree-view="' + v.id + '" aria-pressed="false" title="' + esc(v.hint) + '">' + esc(v.label) + '</button>').join('');
+      views.addEventListener('click', (e) => {
+        const b = e.target && e.target.closest ? e.target.closest('[data-tree-view]') : null;
+        if (b) applyTreeView(b.dataset.treeView);
+      });
+    }
     const onChange = (e) => {
       const t = e.target;
       if (!t || !t.dataset) return;
       if (t.dataset.treeKind) {
         if (t.checked) state.treeKinds.add(t.dataset.treeKind); else state.treeKinds.delete(t.dataset.treeKind);
+        syncTreeFlagBoxes();
         treeFilterChanged();
       } else if (t.dataset.treeLang) {
         if (t.checked) state.treeLangs.add(t.dataset.treeLang); else state.treeLangs.delete(t.dataset.treeLang);
+        syncTreeFlagBoxes();
         treeFilterChanged();
       }
     };
     kinds.addEventListener('change', onChange);
     langs.addEventListener('change', onChange);
+    syncTreeFlagBoxes();
   }
   function renderSidebar() {
     const list = $('fc-list');
@@ -3222,6 +3253,7 @@
 
   /* ---------- Tag editor: edit tag cells, save tags into the audio files, masks, functions, Actions, AcoustID ---------- */
   const TAG_ACTIONS_KEY = 'fc.tagActions.v1';
+  const TE_ALBUM_FIELDS = ['album', 'albumArtist', 'year', 'genre', 'label', 'disc', 'comment'];
   const ACOUSTID_KEY = 'fc.acoustidKey.v1';
   function tagActionsAll() {
     try { const a = JSON.parse(localStorage.getItem(TAG_ACTIONS_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string' && Array.isArray(x.steps)) : []; } catch (e) { return []; }
@@ -3300,7 +3332,7 @@
     { label: 'Album artist / Album / Disc folder for disc 2+ / Track - Title', mask: '%albumartist%/%album%/$ifgt(%disc%,1,Disc %disc%/,)$num(%track%,2) - %title%' },
   ];
   function tagEditorTools(te) {
-    if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
+    if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', allField: 'album', allVal: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
     return te.tools;
   }
   function teOrig(it, f) { return String((it.tags && it.tags[f]) || ''); }
@@ -3388,6 +3420,13 @@
       '<button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
     if (te.cover) out += tagCoverPanelHTML(te);
     if (te.message) out += '<div class="fc-fold-note" id="fc-te-msg">' + esc(te.message) + '</div>';
+    const tAllField = TE_ALBUM_FIELDS.indexOf(t.allField) >= 0 ? t.allField : 'album';
+    out += '<div class="fc-album-bar fc-te-albumacts" id="fc-te-albumacts"><b class="fc-dim">Album edit actions</b>' +
+      '<label for="fc-te-all-field">Field</label><select id="fc-te-all-field" aria-label="Field for all rows">' + TE_ALBUM_FIELDS.map((f) => '<option value="' + f + '"' + (tAllField === f ? ' selected' : '') + '>' + Tw.FIELD_LABELS[f] + '</option>').join('') + '</select>' +
+      '<input id="fc-te-all-val" value="' + esc(t.allVal || '') + '" placeholder="Value for every row (empty clears)" autocomplete="off" spellcheck="false" aria-label="Value for every row">' +
+      '<button class="btn sm" type="button" data-action="te-all-set"' + (te.running ? ' disabled' : '') + ' title="Put this value in the cell for every row. The cells are unsaved edits until Save tags">Set all rows</button>' +
+      '<button class="btn sm" type="button" data-action="te-all-number"' + (te.running ? ' disabled' : '') + ' title="Number Track 01, 02, ... in row order; a track total stays">Number tracks</button>' +
+      '<button class="btn sm" type="button" data-action="te-all-fill"' + (te.running ? ' disabled' : '') + ' title="Copy album, album artist, year, genre and label from row 1 into empty cells">Fill empty from row 1</button></div>';
     out += '<details class="fc-te-tools" id="fc-te-tools"' + (te.toolsOpen ? ' open' : '') + '><summary>Masks, functions and Actions, AcoustID</summary>';
     out += '<div class="fc-te-group"><h4>Masks</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %label% %catno% %comment% %composer% %bpm% %musicbrainz_trackid% %musicbrainz_albumid% %titlesort% %artistsort% %albumartistsort% %albumsort%</span></div>' +
@@ -3639,6 +3678,60 @@
       c.error = 'No cover image was found on the web for "' + [artist, album || title].filter(Boolean).join(' — ') + '"' + (tried ? ' (' + tried + ' cover link' + (tried === 1 ? '' : 's') + ' did not give an image)' : '') + '.' + (lastNote ? ' ' + lastNote : '');
       syncTagEditorDialog();
     }
+  }
+  /* Album edit actions: bulk edits for one field in every row, track numbers and empty album tags from row 1.
+     They change the cells only (unsaved edits). Save tags writes them to the files. */
+  function teAlbumSetAll() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw) return;
+    const t = tagEditorTools(te);
+    const f = TE_ALBUM_FIELDS.indexOf(t.allField) >= 0 ? t.allField : 'album';
+    let val = Tw.clean(t.allVal);
+    if (val && f === 'disc') val = Tw.formatDisc(val) || val;
+    if (val && f === 'track') val = Tw.formatTrack(val) || val;
+    let n = 0;
+    te.files.forEach((it) => {
+      it.edits[f] = val;
+      if (teIsDirty(it, f)) n++;
+    });
+    te.message = n
+      ? 'Set ' + Tw.FIELD_LABELS[f] + ' to ' + (val ? '"' + val + '"' : 'empty') + ' in ' + n + ' row' + (n === 1 ? '' : 's') + '. Nothing is saved yet: select Save tags to write the files.'
+      : 'No cell changed: ' + Tw.FIELD_LABELS[f] + ' already has ' + (val ? '"' + val + '"' : 'no value') + ' in every row.';
+    syncTagEditorDialog();
+  }
+  function teAlbumFillFromFirst() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw || !te.files.length) return;
+    const first = teMerged(te.files[0]);
+    const fields = ['album', 'albumArtist', 'year', 'genre', 'label'];
+    let cells = 0;
+    te.files.forEach((it, i) => {
+      if (i === 0) return;
+      const cur = teMerged(it);
+      for (const f of fields) {
+        if (cur[f] || !first[f]) continue;
+        it.edits[f] = first[f];
+        cells++;
+      }
+    });
+    te.message = cells
+      ? 'Filled ' + cells + ' empty cell' + (cells === 1 ? '' : 's') + ' from row 1 ("' + te.files[0].name + '"). Nothing is saved yet: select Save tags to write the files.'
+      : 'No empty album, album artist, year, genre or label cell to fill from row 1.';
+    syncTagEditorDialog();
+  }
+  function teAlbumNumberTracks() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!te || !Tw || !te.files.length) return;
+    let n = 0;
+    te.files.forEach((it, i) => {
+      const cur = Tw.splitNumTotal(teVal(it, 'track'));
+      const total = cur && cur.total ? cur.total : 0;
+      it.edits.track = Tw.formatTrack(String(i + 1) + (total ? '/' + total : ''));
+      if (teIsDirty(it, 'track')) n++;
+    });
+    const last = Tw.formatTrack(String(te.files.length));
+    te.message = 'Numbered Track 01 to ' + last + ' in row order (' + n + ' row' + (n === 1 ? '' : 's') + ' changed). Nothing is saved yet: select Save tags to write the files.';
+    syncTagEditorDialog();
   }
   function tagEditorMaskRead() {
     const Tw = window.FileCraftTagWrite, te = state.tagEditor;
@@ -7295,8 +7388,7 @@
     state.treeKinds.clear(); state.treeLangs.clear();
     if ($('fc-tree-q')) $('fc-tree-q').value = '';
     if ($('fc-tree-type')) $('fc-tree-type').value = '';
-    const flagBoxes = document.querySelectorAll('#fc-tree-kinds input, #fc-tree-langs input');
-    for (const c of flagBoxes) c.checked = false;
+    syncTreeFlagBoxes();
     const mainEl = document.querySelector('.fc-main');
     if (mainEl) mainEl.classList.remove('preview-on');
     state.docs.clear();
@@ -7442,6 +7534,9 @@
     if (a === 'te-save') { openTagSaveConfirm(); return; }
     if (a === 'te-mask-read') { tagEditorMaskRead(); return; }
     if (a === 'te-mask-names') { tagEditorMaskNames(); return; }
+    if (a === 'te-all-set') { teAlbumSetAll(); return; }
+    if (a === 'te-all-number') { teAlbumNumberTracks(); return; }
+    if (a === 'te-all-fill') { teAlbumFillFromFirst(); return; }
     if (a === 'te-fn-add') { tagEditorFnAdd(); return; }
     if (a === 'te-fn-apply') { tagEditorFnApply(); return; }
     if (a === 'te-step-del') { tagEditorStepDel(Number(btn.dataset.index)); return; }
@@ -7918,6 +8013,8 @@
       else if (t.id === 'fc-te-arg1') tl.arg1 = t.value;
       else if (t.id === 'fc-te-arg2') tl.arg2 = t.value;
       else if (t.id === 'fc-te-action-name') tl.actionName = t.value;
+      else if (t.id === 'fc-te-all-val') tl.allVal = t.value;
+      else if (t.id === 'fc-te-all-field') tl.allField = t.value;
       else if (t.id === 'fc-acoustid-key') tl.key = t.value;
     });
     document.addEventListener('keydown', (e) => {
