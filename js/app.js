@@ -123,6 +123,11 @@
   }
 
   /* ---------- state ---------- */
+  /* Library mode follows what is loaded here. */
+  let casesRestored;
+  const restored = new Promise((resolve) => { casesRestored = resolve; });
+  window.FileCraftCases = async () => { await restored; return { entries: state.entries, load: loadFolderNode }; };
+
   const state = {
     entries: [],
     active: null,
@@ -9017,7 +9022,7 @@
     initSideResize();
     render();
     refreshDbBar();
-    restoreCaseStore();
+    restoreCaseStore().finally(casesRestored);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

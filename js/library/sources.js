@@ -288,7 +288,7 @@
 
   /* Only files of the same size can be identical, so only those are read. */
   async function markDuplicates(onProgress) {
-    const local = new Set((await Store.all('sources')).filter((s) => s.type === 'folder' || s.type === 'files' || s.type === 'picked').map((s) => s.id));
+    const local = new Set((await Store.all('sources')).filter((s) => s.type === 'folder' || s.type === 'files' || s.type === 'picked' || isLinked(s)).map((s) => s.id));
     const bySize = new Map();
     for (const i of await Store.all('items')) {
       if (!i.size || !local.has(i.source)) continue;
@@ -386,6 +386,122 @@
     const source = sources.find((s) => s.type === 'server') || { id: 'server', type: 'server', name: 'This FileCraft server' };
     await replaceItems(source, await buildItems(source.id, entries, onProgress));
     return source;
+  }
+
+  /* ---------- what FileCraft already has: case files and the File library ---------- */
+  const isLinked = (source) => source.type === 'cases' || source.type === 'filedb';
+  /* Loose text files are mostly not reading matter; they can still be added by hand. */
+  const wanted = (name, path) => !/\.(txt|md|html?|xhtml)$/i.test(name) && (Core.shelfFor(name, path) || IMAGE.test(name) || /\.(opf|nfo|xml)$/i.test(name) || name.toLowerCase() === 'metadata.db');
+  const libraryReaders = new Map(); // sourceId -> open(fileId, ask)
+
+  async function caseFiles() {
+    if (!root.FileCraftCases) return null;
+    const cases = await Promise.race([root.FileCraftCases(), new Promise((resolve) => setTimeout(resolve, 15000, null))]);
+    if (!cases) return null;
+    const files = new Map();
+    const add = (path, file) => {
+      if (files.size >= MAX_ITEMS || !(file instanceof Blob) || !wanted(file.name, path)) return;
+      let unique = path;
+      for (let n = 2; files.has(unique); n++) unique = path.replace('/', '/' + n + '/');
+      files.set(unique, file);
+    };
+    const walk = async (node, prefix) => {
+      if (files.size >= MAX_ITEMS) return;
+      try { await cases.load(node); } catch (e) { return; }
+      for (const f of node.files || []) if (f.file) add(prefix + f.name, f.file);
+      for (const d of node.dirs || []) await walk(d, prefix + d.name + '/');
+    };
+    for (const entry of cases.entries) {
+      if (!entry || entry.hidden) continue;
+      if (entry.type === 'folder') await walk(entry.node, 'Case files/' + entry.name + '/');
+      else add('Case files/' + entry.name, entry.file);
+    }
+    return files;
+  }
+
+  /* Bring one linked source up to date. Details are read again only when its file list changed. */
+  async function follow(source, entries, onProgress, force) {
+    const old = await Store.get('sources', source.id);
+    if (!entries.length) {
+      if (old) await forget(source.id);
+      return !!old;
+    }
+    const list = new TextEncoder().encode(entries.map((e) => e.path + '|' + e.size + '|' + e.mtime).sort().join('\n'));
+    const signature = root.FileCraftHash.md5Hex(list);
+    const next = Object.assign({}, old, source, { signature });
+    await Store.put('sources', next.id, next); // opening a file needs the source record
+    if (old && old.signature === signature && !force) return false;
+    const items = await buildItems(next.id, entries, onProgress);
+    const hashes = new Map(entries.filter((e) => e.hash).map((e) => [e.path, e.hash]));
+    for (const item of items) {
+      item.linked = true;
+      if (hashes.has(item.path)) item.hash = hashes.get(item.path);
+    }
+    await replaceItems(next, items);
+    return true;
+  }
+
+  /* Read-only, and nothing is asked for: a folder still needing permission is read on click.
+     Returns true when the library changed. */
+  async function syncFileCraft(onProgress, force) {
+    let changed = false;
+
+    const files = await caseFiles();
+    if (files) {
+      memoryFiles.set('fc-cases', files);
+      const entries = Array.from(files, ([path, file]) => fileEntry(path, file));
+      if (await follow({ id: 'fc-cases', type: 'cases', name: 'Case files' }, entries, onProgress, force)) changed = true;
+    }
+
+    const browser = root.FileCraftBrowser;
+    if (browser && browser.libraryFiles) {
+      const { databases } = await browser.api('/api/databases');
+      const present = new Set();
+      for (const db of databases) {
+        const id = 'fc-db-' + db.slug;
+        present.add(id);
+        const library = await browser.libraryFiles(db.slug);
+        libraryReaders.set(id, library.open);
+        const ids = {};
+        const entries = [];
+        for (const f of library.files) {
+          if (!wanted(f.name, f.path) || entries.length >= MAX_ITEMS) continue;
+          let path = f.path;
+          for (let n = 2; ids[path] != null; n++) path = f.path.replace('/', '/' + n + '/');
+          ids[path] = f.id;
+          const blob = () => library.open(f.id, false);
+          entries.push({
+            path, name: f.name, size: f.size, mtime: f.mtime, blob,
+            head: async (n) => new Uint8Array(await (await blob()).slice(0, n).arrayBuffer()),
+            // The catalog hashes small files the same way contentHash does.
+            hash: f.size <= PIECE && root.crypto && root.crypto.subtle ? f.sha256 : '',
+          });
+        }
+        if (await follow({ id, type: 'filedb', name: 'File library: ' + db.name, slug: db.slug, ids }, entries, onProgress, force)) changed = true;
+      }
+      for (const s of await Store.all('sources')) {
+        if (s.type === 'filedb' && !present.has(s.id)) { await forget(s.id); changed = true; }
+      }
+    }
+
+    /* The local server's catalog, only for people who use the File library that way. */
+    let usesServer = false;
+    try { usesServer = root.localStorage.getItem('fc-lib-mode') === 'server'; } catch (e) { /* storage blocked */ }
+    if (usesServer) {
+      try {
+        const entries = await serverEntries(onProgress);
+        if (await follow({ id: 'server', type: 'server', name: 'This FileCraft server' }, entries, onProgress, force)) changed = true;
+      } catch (e) { /* server not running: keep what is there */ }
+    }
+    return changed;
+  }
+
+  async function forget(id) {
+    memoryFiles.delete(id);
+    sessionHandles.delete(id);
+    libraryReaders.delete(id);
+    if (id === PICKED.id) for (const i of await Store.all('items')) if (i.source === id) await Store.del('covers', 'file\u0001' + i.id);
+    return Store.removeSource(id);
   }
 
   /* ---------- other library servers (only ever the address the user typed) ---------- */
@@ -487,6 +603,7 @@
 
   /* Rescan one source. Returns false when the user has to choose the files again. */
   async function rescan(source, onProgress) {
+    if (isLinked(source)) { await syncFileCraft(onProgress, true); return true; }
     if (source.type === 'server') { await addServer(onProgress); return true; }
     if (source.type === 'remote') { await addRemote(source.config, onProgress, source); return true; }
     if (source.type === 'folder') {
@@ -510,6 +627,16 @@
   /* The bytes of a file in a local source. `ask` is true after a click, so the
      browser may show its permission prompt. */
   async function localFile(source, path, ask) {
+    if (source.type === 'filedb') {
+      let open = libraryReaders.get(source.id);
+      if (!open) libraryReaders.set(source.id, open = (await root.FileCraftBrowser.libraryFiles(source.slug)).open);
+      return open(source.ids[path], ask);
+    }
+    if (source.type === 'cases') {
+      const f = memoryFiles.get(source.id) && memoryFiles.get(source.id).get(path);
+      if (!f) throw new Error('Open this file in FileCraft again: it was too large to keep.');
+      return f;
+    }
     if (source.type === 'files') {
       const f = memoryFiles.get(source.id) && memoryFiles.get(source.id).get(path);
       if (!f) throw new Error('Choose "' + source.name + '" again (Sources → Choose again). This browser cannot keep access after a reload.');
@@ -539,7 +666,7 @@
   async function blobFor(item, ask) {
     const source = await Store.get('sources', item.source);
     if (!source) throw new Error('This source was removed.');
-    if (source.type === 'folder' || source.type === 'files' || source.type === 'picked') return localFile(source, item.path, ask);
+    if (source.type === 'folder' || source.type === 'files' || source.type === 'picked' || isLinked(source)) return localFile(source, item.path, ask);
     const res = source.type === 'remote' ? await remoteFetch(source.config, item.url) : await fetch(item.url);
     if (!res.ok) throw new Error('The server could not read this file.');
     return res.blob();
@@ -652,7 +779,7 @@
       if (!side.url) return localFile(source, side.path, false);
       return (source.type === 'remote' ? await remoteFetch(source.config, side.url) : await fetch(side.url)).blob();
     }
-    if ((item.ext === 'cbz' || item.ext === 'epub') && (source.type === 'folder' || source.type === 'files')) {
+    if ((item.ext === 'cbz' || item.ext === 'epub') && (source.type === 'folder' || source.type === 'files' || isLinked(source))) {
       const zip = await root.FileCraftArchive.zip(await blobFor(item, false));
       const named = new RegExp('(^|[/_. -])' + (face === 'back' ? 'back([_ -]?cover)?' : 'spine') + '\\.(jpe?g|png|webp|gif)$', 'i');
       const hit = zip.entries.find((e) => named.test(e.name) && !e.name.startsWith('__MACOSX'));
@@ -682,7 +809,7 @@
       const source = await Store.get('sources', item.source);
       if (item.coverUrl) blob = await (source.type === 'remote' ? await remoteFetch(source.config, item.coverUrl) : await fetch(item.coverUrl)).blob();
       else if (item.coverPath) blob = await localFile(source, item.coverPath, false);
-      else if (source.type === 'folder' || source.type === 'files' || source.type === 'picked') blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
+      else if (source.type === 'folder' || source.type === 'files' || source.type === 'picked' || isLinked(source)) blob = await (packed || item.ext === 'cbz' ? inTurn(() => embeddedCover(item)) : embeddedCover(item));
       if (blob) blob = await shrink(blob);
     } catch (e) {
       if (/permission|again/i.test(e.message)) return null; // try again once access returns
@@ -698,11 +825,6 @@
     canPickFolders, addFolder, addFiles, addServer, addRemote, rescan, applyItunes, buildItems,
     blobFor, mediaUrl, coverFor, artFile, stateKey,
     addHandle, addPicked, findSimilar, setShelf, markDuplicates,
-    forget: async (id) => {
-      memoryFiles.delete(id);
-      sessionHandles.delete(id);
-      if (id === PICKED.id) for (const i of await Store.all('items')) if (i.source === id) await Store.del('covers', 'file\u0001' + i.id);
-      return Store.removeSource(id);
-    },
+    syncFileCraft, isLinked, forget,
   };
 })(window);

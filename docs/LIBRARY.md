@@ -4,6 +4,12 @@ Open it with the Library button, or add `#library` to the page address. Library 
 
 ## Adding things
 
+### What FileCraft already has
+
+Files open as case files, and everything in the **File library**, appear in Library mode by themselves: each time it is opened it reads those lists again, so nothing has to be added twice. Removing something there removes it here. This is read-only and never asks for folder permission on its own; a folder that needs it is read when you open one of its files. Loose `.txt`, `.md` and HTML files are left out (add them by hand if wanted). The local server's catalog is included when the File library is set to server mode.
+
+### Other ways
+
 | Source | How it behaves |
 |---|---|
 | Add folder | Uses the browser's folder picker. The folder is remembered; the browser may ask again before reading it. |

@@ -34,10 +34,25 @@
       const s = await Store.get('state', Sources.stateKey(i));
       if (s) progress[i.id] = s;
     }
-    /* Of identical files, show the one being read, then one that stays readable after a reload. */
-    const passing = new Set(srcs.filter((s) => s.type === 'files').map((s) => s.id));
-    items = Core.dedupe(all, (i) => (progress[i.id] ? 2 : 0) + (passing.has(i.source) ? 0 : 1));
+    /* Of identical files, show the one being read, then one added here, then one that stays readable after a reload. */
+    const passing = new Set(srcs.filter((s) => s.type === 'files' || s.type === 'cases').map((s) => s.id));
+    items = Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1));
     render();
+  }
+
+  /* Take in what the file pages hold, so nothing has to be added a second time. */
+  let following = Promise.resolve();
+  function follow() {
+    following = following.then(async () => {
+      try {
+        if (await Sources.syncFileCraft(say)) {
+          await Sources.markDuplicates(say);
+          await reload();
+        }
+        if (!busy) say('');
+      } catch (e) { say('Could not read FileCraft’s own files: ' + e.message); }
+    });
+    return following;
   }
 
   async function saveState(item, patch) {
@@ -54,6 +69,7 @@
     busy = true;
     try {
       say('Working…');
+      await following;
       const source = await fn(say);
       await Sources.markDuplicates(say);
       await reload();
@@ -298,13 +314,13 @@
   /* ---------- sources and connections ---------- */
   function sourcesDialog() {
     const rows = sources.map((s) => el('div', { class: 'lib-source' },
-      el('div', {}, el('b', { text: s.name }), el('small', { text: (s.count || 0) + ' items' + (s.type === 'files' ? ' · needs choosing again after a reload' : '') })),
+      el('div', {}, el('b', { text: s.name }), el('small', { text: (s.count || 0) + ' items' + (s.type === 'files' ? ' · needs choosing again after a reload' : Sources.isLinked(s) ? ' · follows FileCraft' : '') })),
       s.type === 'picked'
         ? null
         : s.type === 'files'
           ? btn('Choose again', () => { d.close(); pickFiles(true, (f) => task((p) => Sources.addFiles(f, p))); })
           : btn('Rescan', () => { d.close(); task(async (p) => { await Sources.rescan(s, p); return s; }); }),
-      btn('Remove', async () => { d.close(); await Sources.forget(s.id); await reload(); say('Removed ' + s.name + '. Your files were not touched.'); })));
+      Sources.isLinked(s) ? null : btn('Remove', async () => { d.close(); await Sources.forget(s.id); await reload(); say('Removed ' + s.name + '. Your files were not touched.'); })));
     const d = dialog('Sources',
       rows.length ? el('div', {}, ...rows) : el('p', { text: 'No sources yet.' }),
       el('h4', { text: 'Other apps' }),
@@ -505,7 +521,8 @@
     if (!box) build();
     box.hidden = false;
     document.documentElement.classList.add('lib-open-page');
-    try { await reload(); } catch (e) { say('The library could not be read: ' + e.message); }
+    try { await reload(); } catch (e) { say('The library could not be read: ' + e.message); return; }
+    follow();
   }
   function hide() {
     if (!box) return;

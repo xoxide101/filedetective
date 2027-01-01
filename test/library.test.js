@@ -208,6 +208,13 @@ test('identical files show once with their other paths; similar names are found'
   assert.equal(Core.similar('nytimes_20261223.pdf', like), true);
   assert.equal(Core.similar('wallstreetjournal_20261224.epub', like), false);
   assert.equal(Core.similar('vol 2.cbr', 'vol 1.cbz'), true);
+  // A file FileCraft already had, not yet readable to hash, is not shown a second time.
+  const both = Core.dedupe([
+    { id: 'add', name: 'A.pdf', size: 10, shelf: 'books', path: 'x/A.pdf' },
+    { id: 'db', name: 'a.pdf', size: 10, shelf: 'books', path: 'lib/a.pdf', linked: true },
+    { id: 'other', name: 'b.pdf', size: 10, shelf: 'books', path: 'lib/b.pdf', linked: true },
+  ], (i) => (i.linked ? 0 : 1));
+  assert.deepEqual(both.map((i) => i.id), ['add', 'other']);
 });
 
 test('names give series, numbers and dates', () => {

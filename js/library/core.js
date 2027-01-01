@@ -275,10 +275,17 @@
      `score` picks which copy to show (higher wins). */
   function dedupe(items, score) {
     const rank = score || (() => 0);
+    /* A file FileCraft already had may not be readable yet to hash: same name and size is enough for those. */
+    const named = (it) => String(it.name).toLowerCase() + '|' + it.size + '|' + it.shelf;
+    const linked = new Set(items.filter((i) => i.linked && i.size).map(named));
+    const hashed = new Map();
+    for (const it of items) if (it.hash) hashed.set(named(it), it.hash + '|' + it.size + '|' + it.shelf);
     const byHash = new Map();
     for (const it of items) {
-      if (!it.hash) continue;
-      const k = it.hash + '|' + it.size + '|' + it.shelf;
+      let k;
+      if (it.hash) k = it.hash + '|' + it.size + '|' + it.shelf;
+      else if (linked.has(named(it))) k = hashed.get(named(it)) || 'named|' + named(it);
+      else continue;
       if (!byHash.has(k)) byHash.set(k, []);
       byHash.get(k).push(it);
     }
