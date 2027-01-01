@@ -241,8 +241,8 @@ test('the Library flow of Build 106: Back closes the reader, albums play through
   const reader = read('js/reader/reader.js'), ui = read('js/library/ui.js'), idx = read('index.html');
   assert.ok(reader.includes("addEventListener('popstate'"), 'Back closes the reader');
   assert.ok(ui.includes('Play album') && ui.includes('function search_('), 'album play and search from a selection');
-  assert.ok(idx.includes('id="fc-build">Build 106<'), 'index is Build 106');
-  assert.ok(read('js/app.js').includes('const BUILD = 106;'), 'app.js writes the same number into the header');
+  assert.ok(/id="fc-build">Build 10[6-9]</.test(idx), 'index is Build 106 or later');
+  assert.ok(/const BUILD = 10[6-9];/.test(read('js/app.js')), 'app.js writes the same number into the header');
 });
 
 test('File details has a Read tab, and the Library view previews the selected item without running its content', () => {
@@ -250,6 +250,7 @@ test('File details has a Read tab, and the Library view previews the selected it
   assert.ok(idx.includes('data-action="read"') && app.includes('FileCraftLibrary.canRead(entry.file.name)') && ui.includes('canRead, read'), 'Read tab');
   assert.ok(idx.includes('js/library/preview.js') && ui.includes('window.FileCraftPreview'), 'preview in the Library view');
   assert.ok(peek.includes("sandbox: ''") && peek.includes("default-src \\'none\\'"), 'preview frame has no scripts and no network');
+
 });
 
 test('CHANGES.md and code cover test files for all extensions (Build 105)', () => {
@@ -259,7 +260,17 @@ test('CHANGES.md and code cover test files for all extensions (Build 105)', () =
   assert.ok(app.includes('function makeTypeTestFiles(') && app.includes("if (a === 'types-make-one')") && app.includes("if (a === 'types-make-all')") && app.includes('TestFiles.build(list[i], all)'), 'Extension list test file actions');
   assert.ok(app.includes('addFiles(files, { byNameOnly: true })') && app.includes('opts.byNameOnly') && doc.includes('`byNameOnly`'), 'test files add by name only');
   assert.ok(css.includes('.fc-tmake') && css.includes('.fc-types-make'), 'test file buttons CSS');
-  assert.ok(idx.includes('id="fc-types-make-all"') && idx.includes('./js/testfiles.js?v=105') &&   /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
+  assert.ok(idx.includes('id="fc-types-make-all"') && /\.\/js\/testfiles\.js\?v=10[5-7]/.test(idx) && /id="fc-build">Build 10[5-9]</.test(idx), 'index Build 105 or later');
   assert.ok(read('test/testfiles.test.js').includes('BMP test file is a real 64 x 40 picture'), 'testfiles test exists');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'testfiles.js')), 'testfiles.js exists');
+});
+
+test('CHANGES.md and code cover name-only samples and real ZIP package parts (Build 107)', () => {
+  const app = read('js/app.js'), tf = read('js/testfiles.js'), idx = read('index.html');
+  assert.ok(doc.includes('| **A25** |') && doc.includes('name-only sample'), 'doc A25 names name-only samples');
+  assert.ok(tf.includes('function nameOnlyBytes(') && tf.includes('FileCraft name-only sample') && tf.includes("if (type.how === 'name') return true;"), 'name-only sample builder');
+  assert.ok(tf.includes('function contentTypesXml(') && tf.includes('function rootRels(') && tf.includes('PPT_THEME') && tf.includes('OEBPS/toc.ncx') && tf.includes('mergedimage.png'), 'valid ZIP package parts');
+  assert.ok(app.includes("'Make test files (' + c.total + ')'") && app.includes("t.how === 'name'") && app.includes('>Sample</button>'), 'Extension list counts all 682 and has Sample buttons');
+  assert.ok(app.includes('makeTypeTestFiles(Types.types)') && app.includes('test files and samples'), 'Make all makes all 682 samples');
+  assert.ok(idx.includes('./js/testfiles.js?v=107') && idx.includes('id="fc-build">Build 107<') && idx.includes('>Make test files (682)<'), 'index Build 107');
 });

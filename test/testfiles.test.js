@@ -29,9 +29,9 @@ function riffChunks(bytes) {
   return out;
 }
 
-test('test files cover every supported extension and pass the detector', async () => {
+test('samples cover every extension: test files and name-only samples', async () => {
   const list = await all();
-  assert.equal(list.length, 610);
+  assert.equal(list.length, 682);
   assert.equal(list.length, TF.count(Types.types));
   const names = list.map((s) => s.name);
   assert.equal(new Set(names).size, names.length, 'file names are unique');
@@ -39,6 +39,17 @@ test('test files cover every supported extension and pass the detector', async (
     assert.ok(s.size > 0 && s.bytes.length === s.size, s.name + ' has bytes');
     assert.ok(s.mime, s.name + ' has a MIME type');
     const v = I.identify(s.bytes, s.name);
+    if (s.how === 'name') {
+      assert.equal(s.nameOnly, true, s.name + ' is marked as a name-only sample');
+      assert.equal(v.ext, s.ext, s.name + ' stays ' + s.ext + ' (' + v.evidence + ')');
+      assert.equal(v.confidence, 'guess', s.name + ' is a guess from the name');
+      assert.equal(v.via, 'extension', s.name + ' is found from the extension');
+      assert.notEqual(v.nameMatches, false, s.name + ' does not mismatch the name');
+      assert.equal(v.mismatch, false, s.name + ' has no mismatch');
+      assert.equal(v.text, null, s.name + ' is not read as text');
+      continue;
+    }
+    assert.equal(s.nameOnly, false, s.name + ' is not a name-only sample');
     if (s.how === 'alias') {
       const t = Types.types.find((x) => x.ext === s.ext && x.how === 'alias');
       assert.equal(I.canonExt(v.ext), I.canonExt(t.aliasOf), s.name + ' alias');
@@ -53,8 +64,52 @@ test('test files cover every supported extension and pass the detector', async (
   assert.equal((await sample('txt')).name, 'test.txt');
   const once = await TF.build(Types.types.find((x) => x.ext === 'bmp' && x.how === 'bytes'));
   assert.deepEqual(Array.from(once.bytes), Array.from((await sample('bmp')).bytes), 'building is repeatable');
-  assert.equal(TF.has({ ext: 'tga', how: 'name' }), false);
-  assert.equal(await TF.build({ ext: 'tga', how: 'name' }), null);
+  const ace = { ext: 'ace', how: 'name' };
+  assert.equal(TF.has(ace), true);
+  const made = await TF.build(ace);
+  assert.equal(made.name, 'test.ace');
+  assert.equal(made.nameOnly, true);
+  assert.equal(made.isText, false);
+  assert.ok(made.size > 0);
+});
+
+test('name-only samples exist for all 72 name-only types and stay Name only', async () => {
+  const list = await all();
+  const only = list.filter((s) => s.how === 'name');
+  assert.equal(only.length, 72);
+  for (const s of only) {
+    assert.equal(s.name, 'test.' + s.ext);
+    assert.equal(s.nameOnly, true);
+    assert.equal(s.isText, false);
+    assert.ok(s.size >= 8, s.name + ' has bytes');
+    const v = I.identify(s.bytes, s.name);
+    assert.equal(v.ext, s.ext);
+    assert.equal(v.confidence, 'guess');
+    assert.equal(v.mismatch, false);
+    assert.equal(v.via, 'extension');
+    assert.ok(v.evidence.indexOf('do not prove') >= 0, s.name + ' says the bytes do not prove it');
+  }
+  const pick = (ext) => only.find((s) => s.ext === ext);
+  const d = pick('dib');
+  assert.equal(d.size, 7734 - 14, 'DIB is the BMP body');
+  assert.equal(new DataView(ab(d.bytes)).getUint32(0, true), 40, 'DIB starts with BITMAPINFOHEADER');
+  assert.equal(new DataView(ab(d.bytes)).getInt32(4, true), 64, 'DIB width');
+  assert.equal(new DataView(ab(d.bytes)).getInt32(8, true), 40, 'DIB height');
+  const com = pick('com');
+  assert.equal(com.bytes[0], 0xBA, 'DOS COM starts with mov dx, ...');
+  assert.equal(com.bytes[1], 0x09, 'DOS COM dx low byte');
+  assert.ok(text(com.bytes).indexOf('FileCraft test$') >= 0, 'DOS COM message');
+  const lz = pick('lz');
+  assert.equal(text(lz.bytes.subarray(0, 4)), 'LZIP');
+  assert.deepEqual(Array.from(lz.bytes.subarray(4, 6)), [1, 0x0C]);
+  assert.deepEqual(Array.from(pick('lzo').bytes.subarray(0, 9)), [0x89, 0x4C, 0x5A, 0x4F, 0x00, 0x0D, 0x0A, 0x1A, 0x0A]);
+  assert.deepEqual(Array.from(pick('hdf').bytes.subarray(0, 4)), [0x0E, 0x03, 0x13, 0x01]);
+  assert.deepEqual(Array.from(pick('vpk').bytes.subarray(0, 8)), [0x34, 0x12, 0xAA, 0x55, 1, 0, 0, 0]);
+  const wad = pick('wad');
+  assert.equal(text(wad.bytes.subarray(0, 4)), 'PWAD');
+  const one = pick('one');
+  assert.deepEqual(Array.from(one.bytes.subarray(0, 4)), [0, 0, 0, 0]);
+  assert.ok(text(one.bytes).indexOf('FileCraft name-only sample: .one') >= 0);
 });
 
 test('BMP test file is a real 64 x 40 picture', async () => {
@@ -228,4 +283,62 @@ test('ZIP package test files are real ZIP archives', async () => {
   const ora = await pick('ora');
   const rz = Zip.read(ora.bytes);
   assert.equal(text(await Zip.extract(ora.bytes, rz.entries.find((e) => e.name === 'mimetype'))), 'image/openraster');
+
+  /* Build 106: package parts and order that real readers and apps expect. */
+  const entry = async (s, n) => {
+    const z = Zip.read(s.bytes);
+    const e = z.entries.find((x) => x.name === n);
+    assert.ok(e, s.name + ' holds ' + n);
+    const raw = await Zip.extract(s.bytes, e);
+    return { e, z, raw, txt: text(raw) };
+  };
+  const docxCT = (await entry(docx, '[Content_Types].xml')).txt;
+  assert.ok(docxCT.indexOf('wordprocessingml.document.main+xml') >= 0, 'docx main content type');
+  assert.ok((await entry(docx, '_rels/.rels')).txt.indexOf('Target="word/document.xml"') >= 0, 'docx main rel');
+  const xlsx = await pick('xlsx');
+  assert.ok((await entry(xlsx, '[Content_Types].xml')).txt.indexOf('spreadsheetml.sheet.main+xml') >= 0, 'xlsx main content type');
+  assert.ok((await entry(xlsx, '[Content_Types].xml')).txt.indexOf('/xl/worksheets/sheet1.xml') >= 0, 'xlsx sheet content type');
+  assert.ok((await entry(xlsx, '_rels/.rels')).txt.indexOf('Target="xl/workbook.xml"') >= 0, 'xlsx main rel');
+  assert.ok((await entry(xlsx, 'xl/workbook.xml')).txt.indexOf('Sheet1') >= 0, 'xlsx workbook');
+  assert.ok((await entry(xlsx, 'xl/worksheets/sheet1.xml')).txt.indexOf('FileCraft test sheet') >= 0, 'xlsx sheet text');
+  const pptx = await pick('pptx');
+  assert.ok((await entry(pptx, '[Content_Types].xml')).txt.indexOf('presentationml.presentation.main+xml') >= 0, 'pptx main content type');
+  assert.ok((await entry(pptx, 'ppt/presentation.xml')).txt.indexOf('sldMasterIdLst') >= 0, 'pptx presentation has a slide master');
+  assert.ok((await entry(pptx, 'ppt/_rels/presentation.xml.rels')).txt.indexOf('slides/slide1.xml') >= 0, 'pptx slide rel');
+  assert.ok((await entry(pptx, 'ppt/slides/slide1.xml')).txt.indexOf('FileCraft test slide') >= 0, 'pptx slide text');
+  for (const n of ['ppt/slideLayouts/slideLayout1.xml', 'ppt/slideMasters/slideMaster1.xml', 'ppt/theme/theme1.xml']) {
+    assert.ok((await entry(pptx, n)).raw.length > 100, 'pptx holds ' + n);
+  }
+  const firstMime = [['odt', 'application/vnd.oasis.opendocument.text'], ['ods', 'application/vnd.oasis.opendocument.spreadsheet'], ['odp', 'application/vnd.oasis.opendocument.presentation'], ['odg', 'application/vnd.oasis.opendocument.graphics'], ['epub', 'application/epub+zip'], ['ibooks', 'application/epub+zip'], ['ora', 'image/openraster'], ['kra', 'application/x-krita']];
+  for (const [ext, mime] of firstMime) {
+    const s = await pick(ext);
+    const { e, z, txt } = await entry(s, 'mimetype');
+    assert.equal(z.entries[0].name, 'mimetype', ext + ' mimetype is the first entry');
+    assert.equal(e.method, 0, ext + ' mimetype is stored, not compressed');
+    assert.equal(txt, mime, ext + ' mimetype');
+  }
+  for (const ext of ['odt', 'ods', 'odp', 'odg']) {
+    const s = await pick(ext);
+    assert.ok((await entry(s, 'styles.xml')).txt.indexOf('office:document-styles') >= 0, ext + ' styles.xml');
+    assert.ok((await entry(s, 'meta.xml')).txt.indexOf('office:document-meta') >= 0, ext + ' meta.xml');
+    assert.ok((await entry(s, 'META-INF/manifest.xml')).txt.indexOf('styles.xml') >= 0, ext + ' manifest lists styles.xml');
+  }
+  const epubS = await pick('epub');
+  assert.ok((await entry(epubS, 'OEBPS/content.opf')).txt.indexOf('toc="ncx"') >= 0, 'EPUB spine points at the NCX');
+  assert.ok((await entry(epubS, 'OEBPS/toc.ncx')).txt.indexOf('navMap') >= 0, 'EPUB toc.ncx');
+  assert.ok((await entry(await pick('ora'), 'mergedimage.png')).raw.subarray(0, 4).join(',') === '137,80,78,71', 'ORA mergedimage.png is a PNG');
+  const kraS = await pick('kra');
+  assert.ok((await entry(kraS, 'maindoc.xml')).txt.indexOf('paintlayer') >= 0, 'KRA layer in maindoc');
+  assert.ok((await entry(kraS, 'layers/layer1')).raw.subarray(0, 4).join(',') === '137,80,78,71', 'KRA layer is a PNG');
+  /* Office alias packages use the matching content type for the file name. */
+  const byExt = (e) => list.find((s) => s.ext === e);
+  assert.ok((await entry(byExt('docm'), '[Content_Types].xml')).txt.indexOf('macroEnabled.main+xml') >= 0, 'docm content type');
+  assert.ok((await entry(byExt('docm'), '[Content_Types].xml')).txt.indexOf('word/document.xml') >= 0, 'docm points at word/document.xml');
+  assert.ok((await entry(byExt('dotx'), '[Content_Types].xml')).txt.indexOf('wordprocessingml.template.main+xml') >= 0, 'dotx content type');
+  assert.ok((await entry(byExt('xlsm'), '[Content_Types].xml')).txt.indexOf('excel.sheet.macroEnabled.main+xml') >= 0, 'xlsm content type');
+  assert.ok((await entry(byExt('xltx'), '[Content_Types].xml')).txt.indexOf('spreadsheetml.template.main+xml') >= 0, 'xltx content type');
+  assert.ok((await entry(byExt('pptm'), '[Content_Types].xml')).txt.indexOf('powerpoint.presentation.macroEnabled.main+xml') >= 0, 'pptm content type');
+  assert.ok((await entry(byExt('ppsx'), '[Content_Types].xml')).txt.indexOf('presentationml.slideshow.main+xml') >= 0, 'ppsx content type');
+  assert.ok((await entry(byExt('potx'), '[Content_Types].xml')).txt.indexOf('presentationml.template.main+xml') >= 0, 'potx content type');
+  assert.ok((await entry(byExt('ppam'), '[Content_Types].xml')).txt.indexOf('powerpoint.addin.macroEnabled.main+xml') >= 0, 'ppam content type');
 });

@@ -1,6 +1,6 @@
 # FileCraft extension list
 
-This list is made from `js/types.js`. Every extension with **Bytes**, **Text** or **Alias** has a made test file in `js/testfiles.js` (the same file the Extension list makes). The checker runs the detector on that file and ticks the entry off only when the detector finds the right type, agrees with the file name, and does not guess.
+This list is made from `js/types.js`. Every extension with **Bytes**, **Text** or **Alias** has a made test file in `js/testfiles.js` (the same file the Extension list makes). The checker runs the detector on that file and ticks the entry off only when the detector finds the right type, agrees with the file name, and does not guess. Every **Name only** row also has a small sample file in `js/testfiles.js`; the detector must still say "Name only" for it.
 
 Run `node tools/check-types.js` in `apps/filecraft` to check again and rewrite this file. `npm test` runs it too.
 
@@ -17,13 +17,13 @@ Run `node tools/check-types.js` in `apps/filecraft` to check again and rewrite t
 - **Bytes**: the detector finds this type from a byte signature or file structure.
 - **Text**: the detector finds this type from readable text.
 - **Alias**: another file extension for a type in `alias_of`. The test file uses the same bytes.
-- **Name only (unsupported)**: FileCraft has no byte test for it. The guess comes from the name alone and says "Name only".
+- **Name only (unsupported)**: FileCraft has no byte test for it. The guess comes from the name alone and says "Name only". The **Sample** button makes a small sample file; it stays **Name only**.
 - **Preview** and **Convert** show what FileCraft offers for that type. Every file can also be saved with the right name and as Base64.
 - **Apps that open it** come from the public gist “Interactive Guide to File Extensions: Descriptions & Tools” by madhurimarawat (https://gist.github.com/madhurimarawat/f30f48d700a45f397b55f64adf841536), with our own picks for the 14 unsupported types and the 7 names added from the GeeksforGeeks page “File Formats with Types and Extensions” (https://www.geeksforgeeks.org/techtips/list-of-file-formats/). An alias name uses the apps of its type.
 
 ## Unsupported (name only) — 72
 
-These extensions have no byte test yet. FileCraft knows the name only and marks them **Name only**. In the app, press **Unsupported** in the Extension list to see this list, with the same app and next step for each row.
+These extensions have no byte test yet. FileCraft knows the name only and marks them **Name only**. In the app, press **Unsupported** in the Extension list to see this list, with the same app and next step for each row. Each row has a **Sample** button that makes a small sample file; it stays **Name only**.
 
 | Extension | Type | Apps that open it | Next step |
 | --- | --- | --- | --- |

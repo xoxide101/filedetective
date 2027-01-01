@@ -814,18 +814,10 @@ const TEXT = {
 
   /* ---------- real ZIP packages ---------- */
   const XMLS = {
-    '[Content_Types].xml': XH + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>',
-    '_rels/.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
     'xl/_rels/workbook.xml.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-    'word/document.xml': XH + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FileCraft test document</w:t></w:r></w:p><w:sectPr/></w:body></w:document>',
     'xl/workbook.xml': XH + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
-    'xl/worksheets/sheet1.xml': XH + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>FileCraft test sheet</t></is></c></row></sheetData></worksheet>',
-    'ppt/presentation.xml': XH + '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:sldIdLst/><p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>',
     'META-INF/container.xml': XH + '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
-    'OEBPS/content.opf': XH + '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>FileCraft test book</dc:title><dc:language>en</dc:language><dc:identifier id="id">filecraft-test</dc:identifier></metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>',
     'OEBPS/ch1.xhtml': XH + '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter 1</title></head><body><h1>Chapter 1</h1><p>FileCraft test book.</p></body></html>',
-    'META-INF/manifest.xml': XH + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>',
-    'maindoc.xml': XH + '<image xmlns="http://www.calligra.org/DTD/krita" width="64" height="40" colorspacename="RGBA" name="test"><layers/></image>',
     'stack.xml': XH + '<image version="0.0.3" w="64" h="40"><stack><layer name="Layer 1" src="data/layer0.png" x="0" y="0" opacity="1.0" visibility="visible" composite-op="svg:src-over"/></stack></image>',
     'install.rdf': XH + '<RDF xmlns="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><Description about="urn:mozilla:install-manifest"><name>FileCraft test</name></Description></RDF>',
     'extension.vsixmanifest': XH + '<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><DisplayName>FileCraft test</DisplayName></Metadata></PackageManifest>',
@@ -840,11 +832,93 @@ const TEXT = {
     'Payload/Demo.app/Info.plist': XH + '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.filecraft.demo</string><key>CFBundleName</key><string>Demo</string></dict></plist>',
     '3D/3dmodel.model': XH + '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/><build/></model>',
   };
+  /* Build 106: package parts that real readers and apps expect. */
+  const ODF_EXT = ['odt', 'ods', 'odp', 'odg'];
+  const PPT_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  const PPT_TREE = '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+  const PPT_THEME = XH + '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="FileCraft"><a:themeElements><a:clrScheme name="FileCraft"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F2937"/></a:dk2><a:lt2><a:srgbClr val="F3F4F6"/></a:lt2><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="D97706"/></a:accent2><a:accent3><a:srgbClr val="059669"/></a:accent3><a:accent4><a:srgbClr val="DC2626"/></a:accent4><a:accent5><a:srgbClr val="7C3AED"/></a:accent5><a:accent6><a:srgbClr val="0891B2"/></a:accent6><a:hlink><a:srgbClr val="0000FF"/></a:hlink><a:folHlink><a:srgbClr val="800080"/></a:folHlink></a:clrScheme><a:fontScheme name="FileCraft"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="FileCraft"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="38100"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>';
+  const ZIPXML = {
+    'word/document.xml': XH + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FileCraft test document</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>',
+    'xl/worksheets/sheet1.xml': XH + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>FileCraft test sheet</t></is></c></row></sheetData></worksheet>',
+    'OEBPS/content.opf': XH + '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>FileCraft test book</dc:title><dc:language>en</dc:language><dc:identifier id="id">filecraft-test</dc:identifier></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="ch1"/></spine></package>',
+    'OEBPS/toc.ncx': XH + '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="filecraft-test"/></head><docTitle><text>FileCraft test book</text></docTitle><navMap><navPoint id="np1" playOrder="1"><navLabel><text>Chapter 1</text></navLabel><content src="ch1.xhtml"/></navPoint></navMap></ncx>',
+    'styles.xml': XH + '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:styles><style:style style:name="Standard" style:family="paragraph"/></office:styles></office:document-styles>',
+    'meta.xml': XH + '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.2"><office:meta><dc:title>FileCraft test</dc:title><meta:generator>FileCraft</meta:generator></office:meta></office:document-meta>',
+    'maindoc.xml': XH + '<image xmlns="http://www.calligra.org/DTD/krita" width="64" height="40" colorspacename="RGBA" name="test" version="3.0"><stack><layer name="Layer 1" opacity="255" composite-op="svg:src-over" nodetype="paintlayer" filename="layers/layer1" x="0" y="0"/></stack></image>',
+    'ppt/presentation.xml': XH + '<p:presentation ' + PPT_NS + '><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000" type="screen4x3"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>',
+    'ppt/_rels/presentation.xml.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+    'ppt/theme/theme1.xml': PPT_THEME,
+    'ppt/slideMasters/slideMaster1.xml': XH + '<p:sldMaster ' + PPT_NS + '><p:cSld>' + PPT_TREE + '</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>',
+    'ppt/slideMasters/_rels/slideMaster1.xml.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>',
+    'ppt/slideLayouts/slideLayout1.xml': XH + '<p:sldLayout ' + PPT_NS + ' type="blank" preserve="1"><p:cSld name="Blank">' + PPT_TREE + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>',
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
+    'ppt/slides/slide1.xml': XH + '<p:sld ' + PPT_NS + '><p:cSld>' + PPT_TREE + '<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="7315200" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"/><a:t>FileCraft test slide</a:t></a:r><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>',
+    'ppt/slides/_rels/slide1.xml.rels': XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>',
+  };
   const ZIP_EXTRA = {
     docx: ['[Content_Types].xml', '_rels/.rels'],
     xlsx: ['[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/worksheets/sheet1.xml'],
-    pptx: ['[Content_Types].xml', '_rels/.rels'],
+    pptx: ['[Content_Types].xml', '_rels/.rels', 'ppt/_rels/presentation.xml.rels', 'ppt/theme/theme1.xml', 'ppt/slideMasters/slideMaster1.xml', 'ppt/slideMasters/_rels/slideMaster1.xml.rels', 'ppt/slideLayouts/slideLayout1.xml', 'ppt/slideLayouts/_rels/slideLayout1.xml.rels', 'ppt/slides/slide1.xml', 'ppt/slides/_rels/slide1.xml.rels'],
+    odt: ['mimetype', 'styles.xml', 'meta.xml'],
+    ods: ['mimetype', 'styles.xml', 'meta.xml'],
+    odp: ['mimetype', 'styles.xml', 'meta.xml'],
+    odg: ['mimetype', 'styles.xml', 'meta.xml'],
+    epub: ['mimetype', 'OEBPS/toc.ncx'],
+    ibooks: ['mimetype', 'OEBPS/toc.ncx'],
+    ora: ['mimetype', 'mergedimage.png'],
+    '3mf': ['_rels/.rels'],
+    xps: ['_rels/.rels'],
   };
+  function zipMime(ext) {
+    if (ext === 'ora') return 'image/openraster';
+    if (ext === 'kra') return 'application/x-krita';
+    if (ext === 'epub' || ext === 'ibooks') return 'application/epub+zip';
+    if (ODF_EXT.includes(ext)) return 'application/vnd.oasis.opendocument.' + ({ odt: 'text', ods: 'spreadsheet', odp: 'presentation', odg: 'graphics' })[ext];
+    return 'application/octet-stream';
+  }
+  function odManifest(ext) {
+    return XH + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="' + zipMime(ext) + '"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>';
+  }
+  const OOXML_MAIN = {
+    docx: ['word/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'],
+    docm: ['word/document.xml', 'application/vnd.ms-word.document.macroEnabled.main+xml'],
+    dotx: ['word/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml'],
+    dotm: ['word/document.xml', 'application/vnd.ms-word.template.macroEnabledTemplate.main+xml'],
+    xlsx: ['xl/workbook.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'],
+    xlsm: ['xl/workbook.xml', 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'],
+    xltx: ['xl/workbook.xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml'],
+    xltm: ['xl/workbook.xml', 'application/vnd.ms-excel.template.macroEnabled.main+xml'],
+    xlam: ['xl/workbook.xml', 'application/vnd.ms-excel.addin.macroEnabled.main+xml'],
+    pptx: ['ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'],
+    pptm: ['ppt/presentation.xml', 'application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml'],
+    ppsx: ['ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml'],
+    ppsm: ['ppt/presentation.xml', 'application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml'],
+    potx: ['ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml'],
+    potm: ['ppt/presentation.xml', 'application/vnd.ms-powerpoint.template.macroEnabled.main+xml'],
+    ppam: ['ppt/presentation.xml', 'application/vnd.ms-powerpoint.addin.macroEnabled.main+xml'],
+  };
+  function contentTypesXml(ext) {
+    const d = '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>';
+    let o = '';
+    const oo = OOXML_MAIN[ext];
+    if (oo) {
+      o = '<Override PartName="/' + oo[0] + '" ContentType="' + oo[1] + '"/>';
+      if (oo[0].indexOf('xl/') === 0) o += '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+      else if (oo[0].indexOf('ppt/') === 0) o += '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>';
+    }
+    else if (ext === 'xps') o = '<Override PartName="/FixedDocumentSequence.fdseq" ContentType="application/vnd.ms-xpsdocument.fixeddocumentsequence+xml"/><Override PartName="/page.fpage" ContentType="application/vnd.ms-xpsdocument.fixedpage+xml"/>';
+    else if (ext === '3mf') o = '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>';
+    return XH + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' + d + o + '</Types>';
+  }
+  function rootRels(ext) {
+    const base = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+    let t = 'word/document.xml', ty = base + 'officeDocument';
+    if (OOXML_MAIN[ext]) t = OOXML_MAIN[ext][0];
+    else if (ext === 'xps') t = 'FixedDocumentSequence.fdseq';
+    else if (ext === '3mf') { t = '3D/3dmodel.model'; ty = 'http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel'; }
+    else if (ext === 'nupkg') { t = 'Package.nuspec'; ty = 'http://schemas.microsoft.com/packaging/2010/07/manifest'; }
+    return XH + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + ty + '" Target="' + t + '"/></Relationships>';
+  }
   function odContent(ext) {
     const body = ext === 'ods'
       ? '<office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="string"><text:p>FileCraft test sheet</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>'
@@ -854,8 +928,12 @@ const TEXT = {
     return XH + '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.2"><office:body>' + body + '</office:body></office:document-content>';
   }
   function zipEntryData(name, ext) {
-    if (name === 'mimetype') return utf8(ext === 'ora' ? 'image/openraster' : 'application/x-krita');
+    if (name === 'mimetype') return utf8(zipMime(ext));
     if (name === 'content.xml') return utf8(odContent(ext));
+    if (name === 'META-INF/manifest.xml') return utf8(odManifest(ext));
+    if (name === '[Content_Types].xml') return utf8(contentTypesXml(ext));
+    if (name === '_rels/.rels') return utf8(rootRels(ext));
+    if (ZIPXML[name]) return utf8(ZIPXML[name]);
     if (XMLS[name]) return utf8(XMLS[name]);
     const n = name.toLowerCase();
     if (n.endsWith('.png')) return pngPicture(64, 40);
@@ -868,22 +946,45 @@ const TEXT = {
     if (n.endsWith('.pb')) return S([0x0A, 0x04, 0x74, 0x65, 0x73, 0x74], Z(4));
     if (n.endsWith('.usdc')) return S('PXR-USDC', Z(40));
     if (n.endsWith('.jar')) return S('PK\x03\x04', Z(20));
-    if (n.endsWith('layer1')) return utf8(XH + '<layer name="Layer 1" opacity="1.0"/>');
+    if (n.endsWith('layer1')) return pngPicture(64, 40);
     if (n.endsWith('wheel')) return utf8('Wheel-Version: 1.0\nGenerator: FileCraft test\nRoot-Is-Purelib: true\nTag: py3-none-any\n');
     if (n.endsWith('pkg-info')) return utf8('Metadata-Version: 2.1\nName: filecraft-test\nVersion: 1.0\n');
     if (n === 'readme.txt') return utf8('FileCraft test archive.\n');
     return utf8('FileCraft test file: ' + name + '\n');
   }
-  async function buildZip(ext, names) {
+  async function buildZip(ext, names, targetExt) {
     const all = names.slice();
-    for (const x of ZIP_EXTRA[ext] || []) if (!all.includes(x)) all.push(x);
+    for (const x of ZIP_EXTRA[targetExt || ext] || []) if (!all.includes(x)) all.push(x);
+    if (all.includes('mimetype')) { const i = all.indexOf('mimetype'); if (i > 0) { all.splice(i, 1); all.unshift('mimetype'); } }
     const files = all.map((name) => ({ name, data: zipEntryData(name, ext) }));
     return Zip.make(files);
+  }
+
+  /* ---------- name-only samples (Build 106) ---------- */
+  /* A small binary sample for each name-only type. A few carry the known start block of the format
+     (DIB body, DOS COM, lzip, lzop, HDF4, VPK, Doom WAD); the rest are a neutral binary placeholder.
+     FileCraft has no byte check for these types, so the test sample stays Name only. */
+  function nameOnlyBytes(ext) {
+    if (ext === 'dib') return bmpPicture().slice(14);
+    if (ext === 'com') {
+      const b = new Uint8Array(280);
+      b.set([0xBA, 0x09, 0x01, 0xB4, 0x09, 0xCD, 0x21, 0xB8, 0x00, 0x4C, 0xCD, 0x21]);
+      const msg = 'FileCraft test$';
+      for (let i = 0; i < msg.length; i++) b[0x0109 + i] = msg.charCodeAt(i);
+      return b;
+    }
+    if (ext === 'lz') return S('LZIP', [1, 0x0C], Z(6));
+    if (ext === 'lzo') return S([0x89, 0x4C, 0x5A, 0x4F, 0x00, 0x0D, 0x0A, 0x1A, 0x0A], Z(24));
+    if (ext === 'hdf') return S([0x0E, 0x03, 0x13, 0x01], Z(32));
+    if (ext === 'vpk') return S([0x34, 0x12, 0xAA, 0x55, 1, 0, 0, 0], Z(8));
+    if (ext === 'wad') return S('PWAD', [0, 0, 0, 0, 12, 0, 0, 0], Z(4));
+    return S(Z(4), 'FileCraft name-only sample: .' + ext, Z(8));
   }
 
   /* ---------- public API ---------- */
   function has(type) {
     if (!type) return false;
+    if (type.how === 'name') return true;
     if (type.how === 'bytes') return !!(BYTES[type.ext] || type.ext === 'mid' || type.ext === 'mp3');
     if (type.how === 'text') return typeof TEXT[type.ext] === 'string';
     if (type.how === 'alias') {
@@ -905,8 +1006,12 @@ const TEXT = {
     }
     if (type.how === 'alias') {
       const tgt = Types && Types.byExt && Types.byExt[type.aliasOf];
-      return tgt ? bytesFor(tgt) : null;
+      if (!tgt) return null;
+      const base = BYTES[tgt.ext];
+      if (OOXML_MAIN[type.ext] && base && base.zipNames) return buildZip(type.ext, base.zipNames, tgt.ext);
+      return bytesFor(tgt);
     }
+    if (type.how === 'name') return nameOnlyBytes(type.ext);
     if (type.how !== 'bytes') return null;
     const ext = type.ext;
     if (ext === 'bmp') return bmpPicture();
@@ -931,7 +1036,7 @@ const TEXT = {
       const tgt = Types && Types.byExt && Types.byExt[type.aliasOf];
       if (tgt) { if (tgt.mime) mime = tgt.mime; isText = tgt.how === 'text'; }
     }
-    return { ext: type.ext, how: type.how, name: sampleName(type, catalog), mime, bytes, size: bytes.length, isText };
+    return { ext: type.ext, how: type.how, name: sampleName(type, catalog), mime, bytes, size: bytes.length, isText, nameOnly: type.how === 'name' };
   }
   function count(catalog) {
     return (catalog || (Types && Types.types) || []).filter((t) => has(t)).length;
