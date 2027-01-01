@@ -2807,7 +2807,7 @@
     const dbOut = await window.FileCraftBrowser.api('/api/databases', {}, dbSlug || L.db || '');
     const curSlug = (dbOut.current && dbOut.current.slug) || dbSlug || L.db || '';
     const isCur = !dbSlug || dbSlug === (L.db || '');
-    const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug, o.onProgress);
+    const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, curSlug, o.onProgress, { replaceLibId: o.replaceLibId });
     if (o.onProgress) o.onProgress({ phase: 'done', done: (entries.files || []).length, total: (entries.files || []).length });
     if (isCur && L.booted && L.bootedMode === 'browser') { try { await refreshLibraries(); renderDatabases(); } catch (e) { /* ignore */ } }
     window.dispatchEvent(new CustomEvent('fc-library-changed'));
@@ -3608,7 +3608,7 @@
       const lib = await window.FileCraftBrowser.addFolderFromFiles(name, entries, dbSlug(), onProgress);
       if ($('fc-lib-name')) $('fc-lib-name').value = '';
       err.textContent = '';
-      toast('Added "' + lib.name + '" to database "' + dbName + '" (' + lib.fileCount + ' files).' + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
+      toast('Added "' + lib.name + '" to database "' + dbName + '" (' + lib.fileCount + ' files).' + (lib.skippedDupes ? ' Skipped ' + lib.skippedDupes + ' already there.' : '') + (lib.dbFile ? '' : ' No database file was written into the folder in this mode.'));
       L.activeId = lib.id; L.needLoad = false;
       await refreshLibraries();
       await selectLibrary(lib.id);

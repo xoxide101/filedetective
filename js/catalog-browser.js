@@ -242,7 +242,8 @@
         sha256 = Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, '0')).join('');
       } catch (e) { /* no hash */ }
     }
-    return { name, relPath, ext, kind, mime, size: file.size || 0, mtimeMs: Math.round(file.lastModified || Date.now()), sha256, text, textSource, textState, textNote, ocr: false };
+    const qhash = !sha256 && window.FileCraftDupes ? await window.FileCraftDupes.quickHash(file) : '';
+    return { name, relPath, ext, kind, mime, size: file.size || 0, mtimeMs: Math.round(file.lastModified || Date.now()), sha256, qhash, text, textSource, textState, textNote, ocr: false };
   }
 
   async function walkHandle(dir, prefix, out, onFound) {
@@ -369,18 +370,49 @@
   async function addFolderFromHandle(handle, dbSlug, onProgress) {
     const { db } = await resolveDb(dbSlug);
     if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
+    for (const other of db.libraries) {
+      const h = await handleForLib(db, other);
+      let same = false;
+      try { same = Boolean(h) && await handle.isSameEntry(h); } catch (e) { /* treat as a different folder */ }
+      if (same) throw err(409, 'That folder is already in database "' + db.name + '" as "' + other.name + '". Not added again.');
+    }
     const walked = { files: [], dirs: [], errors: [] };
     const onFound = (n) => { if (typeof onProgress === 'function') { try { onProgress({ phase: 'reading', done: n, total: 0 }); } catch (e) { /* ignore */ } } };
     await walkHandle(handle, '', walked, onFound);
     return addLibrary(db, handle.name, walked, handle, onProgress);
   }
-  async function addFolderFromFiles(sourceName, entries, dbSlug, onProgress) {
+  /* Leave out files this database already holds. */
+  async function newFilesOnly(db, files, replaceLibId) {
+    const D = window.FileCraftDupes;
+    if (!D) return files;
+    const bySize = new Map();
+    for (const f of db.files) {
+      if (replaceLibId && f.libraryId === replaceLibId) continue;
+      if (!bySize.has(f.size)) bySize.set(f.size, []);
+      bySize.get(f.size).push(f);
+    }
+    const out = [];
+    for (const it of files) {
+      const same = bySize.get(it.file.size);
+      if (same) {
+        const info = await readFileInfo(it.file, it.rel);
+        if (same.some((f) => D.sameFile(info, f))) continue;
+      }
+      out.push(it);
+    }
+    return out;
+  }
+  async function addFolderFromFiles(sourceName, entries, dbSlug, onProgress, opts) {
     const { db } = await resolveDb(dbSlug);
-    const files = (entries.files || []).map((x) => ({ file: x.file, rel: String(x.rel || x.file.name).replace(/\\/g, '/').replace(/^\/+/, '') })).filter((x) => x.rel && !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop()));
+    let files = (entries.files || []).map((x) => ({ file: x.file, rel: String(x.rel || x.file.name).replace(/\\/g, '/').replace(/^\/+/, '') })).filter((x) => x.rel && !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop()));
     if (!files.length && !(entries.dirs || []).length) throw err(400, 'That folder has no files.');
+    const offered = files.length;
+    files = await newFilesOnly(db, files, opts && opts.replaceLibId);
+    if (offered && !files.length) throw err(409, (offered === 1 ? 'That file is' : 'All ' + offered + ' files are') + ' already in database "' + db.name + '". Not added again.');
     const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [] };
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
-    return addLibrary(db, sourceName || 'Chosen folder', walked, null, onProgress);
+    const lib = await addLibrary(db, sourceName || 'Chosen folder', walked, null, onProgress);
+    return Object.assign(lib, { skippedDupes: offered - files.length });
   }
   function makeLibRecord(db, name, handle) {
     const base = slugify(name) || 'folder';
@@ -2145,7 +2177,7 @@
     api, readFile, openBlob, libraryFiles, exportFile,
     parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
     addFolderFromHandle: (h, s, p) => dbChange(() => addFolderFromHandle(h, s, p)),
-    addFolderFromFiles: (n, e, s, p) => dbChange(() => addFolderFromFiles(n, e, s, p)),
+    addFolderFromFiles: (n, e, s, p, o) => dbChange(() => addFolderFromFiles(n, e, s, p, o)),
     useFolderDatabase: (h, f, t, s, o) => dbChange(() => useFolderDatabase(h, f, t, s, o)),
     useFolderDatabaseFromFiles: (f, d, n, t, s, o) => dbChange(() => useFolderDatabaseFromFiles(f, d, n, t, s, o)),
     saveAll: (s) => dbChange(() => saveAll(s)),

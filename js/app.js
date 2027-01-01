@@ -229,18 +229,58 @@
     if (!items.length) return;
     state.home = false;
     let firstId = null;
+    const already = [];
     for (const it of items) {
       const entry = await analyzeFile(it.file, it.name);
-      state.entries.push(entry);
-      persistEntry(entry);
-      if (firstId === null) firstId = entry.id;
+      const twin = await findTwinFile(entry);
+      if (twin) already.push(twin.name);
+      else { state.entries.push(entry); persistEntry(entry); }
+      if (firstId === null) firstId = (twin || entry).id;
     }
+    toastAlready(already);
     state.active = firstId;
     const first = activeEntry();
     if (first && first.type !== 'folder') state.tab = defaultTabFor(first);
     render();
     const a = activeEntry();
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
+  }
+
+  async function dupeInfo(entry) {
+    const h = entry.hashes || {};
+    return {
+      name: String(entry.name || '').split('/').pop(), size: entry.size || 0, mtimeMs: entry.mtime || 0,
+      sha256: h.sha256 || '', qhash: entry.big && !entry.remoteUrl ? await window.FileCraftDupes.quickHash(entry.file) : '',
+    };
+  }
+  /* The Case files item holding the same file, if there is one. */
+  async function findTwinFile(entry) {
+    if (!window.FileCraftDupes || entry.error || entry.remoteUrl) return null;
+    const mine = await dupeInfo(entry);
+    for (const other of state.entries) {
+      if (!other || other.hidden || other.type === 'folder' || other.remoteUrl || other.size !== entry.size) continue;
+      if (window.FileCraftDupes.sameFile(mine, await dupeInfo(other))) return other;
+    }
+    return null;
+  }
+  async function findTwinFolder(entry) {
+    const node = entry.node;
+    for (const other of state.entries) {
+      if (!other || other.type !== 'folder' || other.name !== entry.name || !other.node) continue;
+      try {
+        if (node.handle && other.node.handle && await node.handle.isSameEntry(other.node.handle)) return other;
+      } catch (e) { /* compare the contents instead */ }
+      const mine = window.FileCraftDupes ? window.FileCraftDupes.folderSignature(node.dropFiles) : '';
+      if (!mine) continue;
+      const theirs = { files: [], dirs: [], errors: [] };
+      try { await collectNodeEntries(other.node, '', theirs); } catch (e) { continue; }
+      if (window.FileCraftDupes.folderSignature(theirs.files) === mine) return other;
+    }
+    return null;
+  }
+  function toastAlready(names) {
+    if (!names.length) return;
+    toast(names.length === 1 ? '"' + names[0] + '" is already in Case files. Not added again.' : names.length + ' items are already in Case files. Not added again.');
   }
 
   function bigHashes(preSha256) {
@@ -638,12 +678,17 @@
       return;
     }
     let firstId = null;
+    const already = [];
     for (const it of items) {
       const entry = it.kind === 'folder' ? it.entry : await analyzeFile(it.file, it.name);
-      state.entries.push(entry);
-      persistEntry(entry);
-      if (it.kind === 'folder' && entry.node && entry.node.handle) rememberDroppedFolder(entry, entry.node.handle, entry.node.dropFiles || []);
-      if (firstId === null) firstId = entry.id;
+      const twin = it.kind === 'folder' ? await findTwinFolder(entry) : await findTwinFile(entry);
+      if (twin) already.push(twin.name);
+      else {
+        state.entries.push(entry);
+        persistEntry(entry);
+        if (it.kind === 'folder' && entry.node && entry.node.handle) rememberDroppedFolder(entry, entry.node.handle, entry.node.dropFiles || []);
+      }
+      if (firstId === null) firstId = (twin || entry).id;
     }
     state.home = false;
     state.active = firstId;
@@ -654,6 +699,7 @@
     const a = activeEntry();
     if (a) $('fc-verdict').scrollIntoView({ block: 'nearest' });
     if (skipped) toast('Skipped ' + skipped + ' item' + (skipped === 1 ? '' : 's') + ' that could not be read.');
+    else toastAlready(already);
   }
   function expandTreePath(entry, rel) {
     if (!entry || entry.type !== 'folder') return;
@@ -7766,7 +7812,14 @@
             continue;
           }
         }
+        /* Putting an item in again replaces its stored copy, so that copy does not count as a duplicate. */
+        const owner = job.item.entry;
+        const stored = job.kind === 'tree' || job.kind === 'file' ? savedList(owner)
+          : job.kind === 'node' ? (job.item.node.relPath ? mapSavedList(owner.savedPaths && owner.savedPaths.get(job.item.node.relPath)) : savedList(owner))
+            : mapSavedList(owner.savedFiles && owner.savedFiles.get((job.item.node.relPath ? job.item.node.relPath + '/' : '') + job.item.fileRec.name));
+        const replaced = stored.find((r) => r.slug === target.slug);
         const res = await cat.addFolderToDb(target.slug, job.name, entries, {
+          replaceLibId: replaced ? replaced.libId : 0,
           onProgress: (p) => {
             if (!state.dbAdding || !p) return;
             if (p.phase) state.dbAdding.phase = p.phase;
