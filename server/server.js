@@ -12,6 +12,7 @@ const { CatalogStore, applyPull } = require('./store');
 const { createOcrEngine } = require('./ocr');
 const { scanLibrary, ocrLibrary } = require('./scanner');
 const { DownloadManager } = require('./downloads');
+const { relay, byteRange } = require('./library-proxy');
 
 const BUILD = 18;
 const DEFAULT_PORT = 4318;
@@ -370,6 +371,8 @@ async function startServer(opts = {}) {
     const method = req.method || 'GET';
     const p = u.pathname;
 
+    if (p === '/api/library-proxy' && method === 'POST') return relay(req, res, await readJson(req));
+
     if (p === '/api/downloads') {
       if (method === 'GET') return sendJson(res, 200, downloads.list());
       if (method === 'POST') {
@@ -695,13 +698,19 @@ async function startServer(opts = {}) {
         const headWanted = u.searchParams.get('head') ? Math.floor(Number(u.searchParams.get('head')) || 0) : 0;
         const headLen = headWanted > 0 ? Math.min(headWanted, st.size, 64 * 1024 * 1024) : 0;
         const sendLen = headWanted > 0 ? headLen : st.size;
+        const range = headWanted > 0 ? null : byteRange(req.headers.range, st.size);
+        if (range && range.invalid) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); res.end(); return; }
         const asciiName = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\\r\n]/g, '_');
-        res.writeHead(200, {
-          'Content-Type': f.mime || 'application/octet-stream', 'Content-Length': sendLen,
+        const headers = {
+          'Content-Type': f.mime || 'application/octet-stream', 'Content-Length': range ? range.end - range.start + 1 : sendLen,
           'Content-Disposition': (dl ? 'attachment' : 'inline') + '; filename="' + asciiName + '"; filename*=UTF-8\'\'' + encodeURIComponent(f.name),
-          'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-        });
-        if (headWanted > 0) {
+          'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes',
+        };
+        if (range) headers['Content-Range'] = 'bytes ' + range.start + '-' + range.end + '/' + st.size;
+        res.writeHead(range ? 206 : 200, headers);
+        if (range) {
+          await pipeline(fs.createReadStream(abs, range), res).catch(() => {});
+        } else if (headWanted > 0) {
           if (headLen > 0) await pipeline(fs.createReadStream(abs, { start: 0, end: headLen - 1 }), res).catch(() => {});
           else res.end();
         } else {
