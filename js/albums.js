@@ -649,7 +649,7 @@
       year: (str(r.releaseDate).match(/(?:19|20)\d{2}/) || [''])[0], date: str(r.releaseDate).slice(0, 10),
       country: str(r.country), status: '', type: collapse(r.collectionType || 'Album'),
       tracks: Number(r.trackCount) || 0, formats: '', label: itLabel(r.copyright || ''), catno: '', score: 0,
-      source: 'iTunes', url: str(r.collectionViewUrl),
+      source: 'iTunes', url: str(r.collectionViewUrl), artwork: str(r.artworkUrl100),
     };
   }
   /* ---------- web search links, Discogs and cover art ---------- */
@@ -667,12 +667,27 @@
       { id: 'musicbrainz', label: 'MusicBrainz', url: 'https://musicbrainz.org/search?query=' + e + '&type=release&method=indexed' },
     ];
   }
-  /* Cover Art Archive front cover of a MusicBrainz release (other sources have no MusicBrainz release id). */
-  function coverUrl(rel) {
+  /* Cover Art Archive front cover of a MusicBrainz release (other sources have no MusicBrainz release id).
+     Size can be 250, 500 or 1200; the default is 250. */
+  function coverUrl(rel, size) {
     const r = rel || {};
     const id = str(r.id);
     if (r.source !== 'MusicBrainz' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return '';
-    return 'https://coverartarchive.org/release/' + id + '/front-250';
+    const sz = [250, 500, 1200].indexOf(Number(size)) >= 0 ? Number(size) : 250;
+    return 'https://coverartarchive.org/release/' + id + '/front-' + sz;
+  }
+  /* iTunes artwork link at a larger size (the search gives 100x100bb, the cover can be 600x600bb or more). */
+  function itunesArtwork(url, size) {
+    const u = str(url || '');
+    if (!/^https:\/\//i.test(u)) return '';
+    const sz = Number(size) > 0 ? Number(size) : 600;
+    return u.replace(/\/\d+x\d+bb\./, '/' + sz + 'x' + sz + 'bb.');
+  }
+  /* Cover link from a release found on the web: Cover Art Archive (MusicBrainz) or iTunes artwork. */
+  function webCoverUrl(rel, size) {
+    const r = rel || {};
+    if (r.source === 'iTunes' || str(r.artwork)) return itunesArtwork(r.artwork, Number(size) || 600);
+    return coverUrl(r, [250, 500, 1200].indexOf(Number(size)) >= 0 ? Number(size) : 500);
   }
   /* Discogs database search needs a free personal token. Artist and release title go in separate fields when both
      are known, else one text search. */
@@ -1113,7 +1128,7 @@
     AUDIO_EXT, parseTags, parseName, folderHint, guessHints, formatRelease, formatAlbumName, formatTrackName, splitVersion, trackPad,
     bilingual, withEnglish, compare, sameText, normKey, musicbrainzQuery, lookup,
     safeDiskName, renameNameFor, renameEntriesInDir, renameLevels, normalizeName, releaseTypeOf,
-    webSearchLinks, coverUrl, discogsQuery, discogsCandidate,
+    webSearchLinks, coverUrl, itunesArtwork, webCoverUrl, discogsQuery, discogsCandidate,
     LEVELS, levelInfo, levelTag, isReleaseLevel, isMediaLevel, levelHasRelease, guessLevel, levelContext, resolveLevels,
     folderGuessWithContext, fileGuessWithContext, folderLevelName, albumNameFor, trackLevelName,
   };

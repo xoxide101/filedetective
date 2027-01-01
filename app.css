@@ -1116,3 +1116,20 @@ body.fc-resizing, body.fc-resizing * { cursor: col-resize !important; user-selec
 .fc-hist-snip { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); margin: 2px 0 3px; overflow-wrap: anywhere; }
 .fc-hist-snip mark { background: #ffe08a; color: var(--ink); padding: 0 1px; border-radius: 2px; }
 .fc-hist-note { font-size: 11.5px; margin-top: 10px; }
+
+/* Build 84: cover panel, duplicates, library check */
+.fc-te-cover { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; font-size: 12.5px; }
+.fc-te-cover .fc-album-srcbar { margin: 0 0 6px; }
+.fc-te-covrow { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0; }
+.fc-te-covbox { min-width: 120px; }
+.fc-te-preview { display: block; max-width: 140px; max-height: 140px; border-radius: 6px; border: 1px solid var(--line); margin-top: 3px; background: #fff; }
+.fc-te-covnote { margin-top: 4px; font-weight: 600; color: var(--ink); }
+.fc-te-hint { margin: -2px 0 6px; }
+.fc-te-covdirty { border-color: #b45309; background: #fff7e6; }
+.fc-dup-group { margin: 8px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf8; }
+.fc-dup-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 12.5px; }
+.fc-dup-row span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fc-check-sec { margin: 10px 0; }
+.fc-check-sec h4 { margin: 0 0 4px; font: 600 12px/1.4 var(--sans); color: var(--ink-2); }
+.fc-check-list { margin: 0 0 4px; padding-left: 18px; font-size: 12.5px; }
+.fc-check-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }

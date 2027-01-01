@@ -674,3 +674,25 @@ test('Build 82: Discogs lookup uses the personal token and makes candidates', as
   const mb = await Albums.lookup({ artist: 'A', album: 'B' }, { fetch: async () => ({ ok: true, status: 200, json: async () => ({ releases: [{ id: 'mb-1', title: 'B', score: 100, 'artist-credit': [{ name: 'A' }] }] }) }) });
   assert.equal(mb.source, 'MusicBrainz');
 });
+
+test('cover links for covers from the web: Cover Art Archive sizes and iTunes artwork', async () => {
+  const id = '11111111-2222-3333-4444-555555555555';
+  const mb = { id: id, source: 'MusicBrainz', title: 'Alb', artist: 'Art' };
+  assert.equal(Albums.coverUrl(mb, 500), 'https://coverartarchive.org/release/' + id + '/front-500');
+  assert.equal(Albums.coverUrl(mb, 1200), 'https://coverartarchive.org/release/' + id + '/front-1200');
+  assert.equal(Albums.coverUrl(mb, 999), 'https://coverartarchive.org/release/' + id + '/front-250');
+  assert.equal(Albums.webCoverUrl(mb), 'https://coverartarchive.org/release/' + id + '/front-500');
+  assert.equal(Albums.webCoverUrl(mb, 250), 'https://coverartarchive.org/release/' + id + '/front-250');
+  const it = { source: 'iTunes', artwork: 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/100x100bb.jpg' };
+  assert.equal(Albums.itunesArtwork(it.artwork), 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/600x600bb.jpg');
+  assert.equal(Albums.itunesArtwork(it.artwork, 500), 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/500x500bb.jpg');
+  assert.equal(Albums.itunesArtwork('http://example.com/a/100x100bb.jpg'), '');
+  assert.equal(Albums.itunesArtwork(''), '');
+  assert.equal(Albums.webCoverUrl(it), 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/600x600bb.jpg');
+  assert.equal(Albums.webCoverUrl({ source: 'Discogs', id: 'discogs-1' }), '');
+  /* An iTunes lookup result keeps the artwork link for the cover. */
+  const res = await Albums.lookup({ artist: 'Art', album: 'Alb' }, { source: 'itunes', fetch: async () => ({ ok: true, status: 200, json: async () => ({ results: [{ collectionId: 42, collectionName: 'Alb', artistName: 'Art', releaseDate: '2020-05-01', trackCount: 10, artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/100x100bb.jpg', copyright: '℗ 2020 Label' }] }) }) });
+  assert.equal(res.source, 'iTunes');
+  assert.equal(res.candidates[0].artwork, 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/100x100bb.jpg');
+  assert.equal(Albums.webCoverUrl(res.candidates[0]), 'https://is1-ssl.mzstatic.com/image/thumb/Music/ab/cd/source/600x600bb.jpg');
+});

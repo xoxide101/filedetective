@@ -9,7 +9,7 @@
   const Tables = window.FileCraftTables;
   const Doc = window.CraftWorksImport;
   const Names = window.FileCraftNames || null;
-  const BUILD = 83;
+  const BUILD = 84;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -1189,7 +1189,7 @@
   function closeDialog() {
     const m = $('fc-dialog');
     if (m) m.hidden = true;
-    if (state.tagEditor && state.dialog && (state.dialog === state.tagEditor.cfg || state.dialog === state.tagEditor.saveCfg)) state.tagEditor = null;
+    if (state.tagEditor && state.dialog && (state.dialog === state.tagEditor.cfg || state.dialog === state.tagEditor.saveCfg || state.dialog === state.tagEditor.undoCfg || state.dialog === state.tagEditor.dupsCfg || state.dialog === state.tagEditor.checkCfg)) state.tagEditor = null;
     state.dialog = null;
   }
   async function openEmptyDbDialog(slug, name) {
@@ -2772,6 +2772,62 @@
   function tagActionsSave(list) { try { localStorage.setItem(TAG_ACTIONS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) { /* ignore */ } }
   function acoustidKey() { try { return localStorage.getItem(ACOUSTID_KEY) || ''; } catch (e) { return ''; } }
   function acoustidKeySet(v) { const t = String(v == null ? '' : v).trim(); try { if (t) localStorage.setItem(ACOUSTID_KEY, t); else localStorage.removeItem(ACOUSTID_KEY); } catch (e) { /* ignore */ } }
+  /* ---------- undo log for tag saves and moves (IndexedDB, this browser) ---------- */
+  const UNDO_DB = 'filecraft-undo';
+  let undoDbP = null;
+  function undoDb() {
+    if (undoDbP) return undoDbP;
+    undoDbP = new Promise((resolve) => {
+      try {
+        if (!window.indexedDB) { resolve(null); return; }
+        const rq = indexedDB.open(UNDO_DB, 1);
+        rq.onupgradeneeded = () => { const db = rq.result; if (!db.objectStoreNames.contains('undo')) db.createObjectStore('undo'); };
+        rq.onsuccess = () => resolve(rq.result);
+        rq.onerror = () => resolve(null);
+        rq.onblocked = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+    return undoDbP;
+  }
+  async function undoRead() {
+    const db = await undoDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const rq = db.transaction('undo', 'readonly').objectStore('undo').get('log');
+        rq.onsuccess = () => resolve(Array.isArray(rq.result) ? rq.result : []);
+        rq.onerror = () => resolve([]);
+      } catch (e) { resolve([]); }
+    });
+  }
+  async function undoWriteList(list) {
+    const db = await undoDb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('undo', 'readwrite');
+        tx.objectStore('undo').put(list, 'log');
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    });
+  }
+  /* Add an undo step. It keeps the folder handle, so undo works after a page reload. Returns the new count, or -1. */
+  async function undoPush(op) {
+    const list = await undoRead();
+    list.push(op);
+    const cut = list.slice(-30);
+    return (await undoWriteList(cut)) ? cut.length : -1;
+  }
+  const TAG_NAME_PRESETS = [
+    { label: 'Album artist / Album / Track - Title', mask: '%albumartist%/%album%/$num(%track%,2) - %title%' },
+    { label: 'Lossless or Lossy / Album artist / (Year) - Album / Disc-Track Title', mask: '%quality%/%albumartist%/(%year%) - %album%/%disc%-$num(%track%,2) %title%' },
+    { label: 'Artist / (Year) - Album / Track - Title', mask: '%artist%/(%year%) - %album%/$num(%track%,2) - %title%' },
+    { label: 'Label / Album / Track - Title', mask: '%label%/%album%/$num(%track%,2) - %title%' },
+    { label: 'Discography / Artist / (Year) - Album / Track Title', mask: 'Discography/%albumartist%/(%year%) - %album%/$num(%track%,2) %title%' },
+    { label: 'Artist - Album / Track - Title', mask: '%albumartist% - %album%/$num(%track%,2) - %title%' },
+  ];
   function tagEditorTools(te) {
     if (!te.tools) te.tools = { fn: 'replace', field: 'all', arg1: '', arg2: '', cs: false, actionName: '', saved: '', readMask: '%artist% - %album% - %track% - %title%', nameMask: '%albumartist% - $num(%track%,2) - %title%', key: acoustidKey() };
     return te.tools;
@@ -2780,7 +2836,8 @@
   function teVal(it, f) { return it.edits && Object.prototype.hasOwnProperty.call(it.edits, f) ? String(it.edits[f]) : teOrig(it, f); }
   function teIsDirty(it, f) { return teVal(it, f) !== teOrig(it, f); }
   function teDirtyFields(it) { return window.FileCraftTagWrite.FIELDS.filter((f) => teIsDirty(it, f)); }
-  function teDirtyRows(te) { return te.files.filter((it) => teDirtyFields(it).length > 0); }
+  function teDirtyRows(te) { return te.files.filter((it) => teDirtyFields(it).length > 0 || !!it.cover); }
+  function extOfName(name) { const m = String(name || '').match(/\.([A-Za-z0-9]{1,5})$/); return m ? m[1] : ''; }
   function teMerged(it) {
     const Tw = window.FileCraftTagWrite;
     const out = Object.assign({}, it.tags || {});
@@ -2807,13 +2864,14 @@
         catch (e) { tags = {}; }
         rec.tags = tags;
       }
-      files.push({ name: rec.name, rec: rec, tags: Object.assign({}, tags || {}), edits: {}, busy: false, res: null, error: '' });
+      files.push({ name: rec.name, rec: rec, tags: Object.assign({}, tags || {}), edits: {}, busy: false, res: null, error: '', cover: null });
     }
     const cfg = { title: 'Tag editor — "' + dirNode.name + '"', sub: 'Edit a cell, then select Save tags to write the changes into the audio files. Nothing is written to disk until you confirm.', html: '', msg: '', buttons: [{ label: 'Close', act: closeTagEditorDialog }], wide: true };
-    const te = { entryId: entry.id, node: dirNode, rootNode: rootNode, files: files, steps: [], message: '', running: false, cfg: cfg, tools: null, toolsOpen: false };
+    const te = { entryId: entry.id, node: dirNode, rootNode: rootNode, files: files, steps: [], message: '', running: false, cfg: cfg, tools: null, toolsOpen: false, cover: null, undo: { count: 0, busy: false }, dups: null, check: null };
     state.tagEditor = te;
     tagEditorTools(te);
     te.tools.saved = (tagActionsAll()[0] && tagActionsAll()[0].name) || '';
+    try { te.undo.count = (await undoRead()).length; } catch (e) { te.undo.count = 0; }
     showTagEditor();
   }
   function closeTagEditorDialog() {
@@ -2849,12 +2907,17 @@
     const Tw = window.FileCraftTagWrite, t = tagEditorTools(te), nDirty = teDirtyRows(te).length;
     let out = '';
     if (!te.node.handle) out += '<p class="fc-fold-note">This folder has no directory handle with edit access. FileCraft can change the cells, but it cannot write the tags into the files or rename them. Drop the folder in FileCraft again and keep Allow when the browser asks for edit access.</p>';
-    out += '<div class="fc-album-bar fc-te-bar"><span class="fc-dim" id="fc-te-count">' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' · ' + nDirty + ' with unsaved edits' + (te.running ? ' · working…' : '') + '</span><span class="fc-album-item-act"><button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
+    out += '<div class="fc-album-bar fc-te-bar"><span class="fc-dim" id="fc-te-count">' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' · ' + nDirty + ' with unsaved edits' + (te.running ? ' · working…' : '') + '</span><span class="fc-album-item-act">' +
+      '<button class="btn sm" type="button" data-action="te-check"' + (te.running ? ' disabled' : '') + ' title="Check albums (album artist, year, track order, cover), artist name styles and genres">Library check…</button>' +
+      '<button class="btn sm" type="button" data-action="te-dups"' + (te.running ? ' disabled' : '') + ' title="Find audio files with the same audio data and move the copies into a Duplicates folder">Find duplicates…</button>' +
+      '<button class="btn sm" type="button" data-action="te-undo"' + (te.running || te.undo.busy || !te.undo.count ? ' disabled' : '') + ' title="Undo the last tag save or move in this browser (works after a reload)">Undo last (' + te.undo.count + ')</button>' +
+      '<button class="btn sm primary" type="button" data-action="te-save"' + (te.running || !nDirty ? ' disabled' : '') + '>Save tags…</button></span></div>';
+    if (te.cover) out += tagCoverPanelHTML(te);
     if (te.message) out += '<div class="fc-fold-note" id="fc-te-msg">' + esc(te.message) + '</div>';
     out += '<details class="fc-te-tools" id="fc-te-tools"' + (te.toolsOpen ? ' open' : '') + '><summary>Masks, functions and Actions, AcoustID</summary>';
     out += '<div class="fc-te-group"><h4>Masks</h4>' +
-      '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %comment% %composer% %bpm%</span></div>' +
-      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button><span class="fc-dim">$num(%track%,2) adds a leading zero. The new name uses the tag cells as they are now, also unsaved edits.</span></div></div>';
+      '<div class="fc-album-srcbar"><label for="fc-te-readmask">Tags from names</label><input id="fc-te-readmask" value="' + esc(t.readMask) + '" placeholder="%artist% - %album% - %track% - %title%" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-mask-read">Fill cells from names</button><span class="fc-dim">Tokens: %artist% %albumartist% %album% %track% %disc% %year% %title% %genre% %label% %catno% %comment% %composer% %bpm%</span></div>' +
+      '<div class="fc-album-srcbar"><label for="fc-te-namemask">Names from tags</label><input id="fc-te-namemask" value="' + esc(t.nameMask) + '" placeholder="%albumartist% - $num(%track%,2) - %title%" autocomplete="off" spellcheck="false"><select id="fc-te-preset" aria-label="Folder templates"><option value="">Folder templates…</option>' + TAG_NAME_PRESETS.map((p) => '<option value="' + esc(p.mask) + '"' + (t.nameMask === p.mask ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') + '</select><button class="btn sm" type="button" data-action="te-mask-names">Rename files from tags…</button></div><div class="fc-dim fc-te-hint">A / in the mask makes folders: each part is a folder name and the last part is the file name. $num(%track%,2) adds a leading zero. %quality% is Lossless or Lossy (from the file type), %format% is the file type in capitals. The new name uses the tag cells as they are now, also unsaved edits.</div></div>';
     const fnOpts = [['replace', 'Replace text'], ['regex', 'Replace with RegExp'], ['trim', 'Trim spaces'], ['case-upper', 'Case to UPPER'], ['case-lower', 'Case to lower'], ['case-title', 'Case to Title'], ['case-sentence', 'Case to Sentence'], ['prefix', 'Add text at the start'], ['suffix', 'Add text at the end']];
     out += '<div class="fc-te-group"><h4>Functions and Actions</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-te-fn">Function</label><select id="fc-te-fn">' + fnOpts.map((o) => '<option value="' + o[0] + '"' + (t.fn === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
@@ -2876,9 +2939,10 @@
     out += '<div class="fc-te-group"><h4>AcoustID</h4>' +
       '<div class="fc-album-srcbar"><label for="fc-acoustid-key">AcoustID key</label><input id="fc-acoustid-key" type="password" value="' + esc(t.key || acoustidKey()) + '" placeholder="Paste your AcoustID application key" autocomplete="off" spellcheck="false"><button class="btn sm" type="button" data-action="te-acoustid-save">Save key</button><span class="fc-dim">Free key: acoustid.org/new-application. The audio stays in this browser: FileCraft decodes it, makes a Chromaprint fingerprint with a WebAssembly module from the jsDelivr CDN (MIT, about 120 KB, first use only), and sends only the fingerprint, the length and your key to AcoustID. Then select <strong>AcoustID</strong> on a row.</span></div></div>';
     out += '</details>';
-    out += '<div class="fc-tagscroll fc-tescroll"><table class="fc-tagtable fc-tetable"><thead><tr><th>File</th>' + Tw.FIELDS.map((f) => '<th>' + Tw.FIELD_LABELS[f] + '</th>').join('') + '<th>Match</th></tr></thead><tbody>';
+    out += '<div class="fc-tagscroll fc-tescroll"><table class="fc-tagtable fc-tetable"><thead><tr><th>File</th><th>Cover</th>' + Tw.FIELDS.map((f) => '<th>' + Tw.FIELD_LABELS[f] + '</th>').join('') + '<th>Match</th></tr></thead><tbody>';
     te.files.forEach((it, i) => {
-      out += '<tr><td class="fc-tagfile">' + esc(it.name) + '</td>';
+      const covLabel = it.cover ? (it.cover.mode === 'remove' ? 'Remove cover*' : 'New cover*') : 'Cover…';
+      out += '<tr><td class="fc-tagfile">' + esc(it.name) + '</td><td><button class="btn sm' + (it.cover ? ' fc-te-covdirty' : '') + '" type="button" data-action="te-cover" data-index="' + i + '"' + (te.running ? ' disabled' : '') + ' title="Look at the cover image of this file, set a cover from a file or from the web, or remove it">' + esc(covLabel) + '</button></td>';
       Tw.FIELDS.forEach((f) => {
         out += '<td><input class="fc-te-cell' + (teIsDirty(it, f) ? ' fc-te-dirty' : '') + '" data-te-i="' + i + '" data-te-f="' + f + '" value="' + esc(teVal(it, f)) + '" autocomplete="off" spellcheck="false"' + (te.running ? ' disabled' : '') + ' aria-label="' + esc(Tw.FIELD_LABELS[f] + ' for ' + it.name) + '"></td>';
       });
@@ -2901,6 +2965,148 @@
       out += '</div>';
     }
     return out;
+  }
+  /* ---------- cover art panel: look at the cover, set it from a file or the web, remove it; Save tags writes it ---------- */
+  function teCoverRevoke(c) {
+    if (!c) return;
+    for (const k of ['origUrl', 'pendingUrl']) { if (c[k]) { try { URL.revokeObjectURL(c[k]); } catch (e) { /* ignore */ } c[k] = ''; } }
+  }
+  function tagCoverPanelHTML(te) {
+    const c = te.cover, it = c && te.files[c.index];
+    if (!c || !it) return '';
+    const dis = c.busy ? ' disabled' : '';
+    let out = '<div class="fc-te-cover" id="fc-te-coverpanel"><div class="fc-album-srcbar"><strong>Cover — ' + esc(it.name) + '</strong>' +
+      '<button class="btn sm" type="button" data-action="te-cover-pick"' + dis + '>Choose image file…</button>' +
+      '<button class="btn sm" type="button" data-action="te-cover-web"' + dis + '>Find cover on the web</button>' +
+      '<button class="btn sm" type="button" data-action="te-cover-remove"' + dis + '>Remove cover</button>' +
+      (it.cover ? '<button class="btn sm" type="button" data-action="te-cover-revert"' + dis + '>Keep the old cover</button>' : '') +
+      '<button class="btn sm" type="button" data-action="te-cover-close"' + dis + '>Close</button></div>';
+    out += '<input type="file" id="fc-te-cover-file" accept="image/jpeg,image/png,image/gif,image/*" hidden>';
+    out += '<div class="fc-te-covrow"><div class="fc-te-covbox"><div class="fc-dim">Now on disk</div>' + (c.busy ? '<div class="fc-dim">Reading the cover…</div>' : (c.orig && c.origUrl ? '<img class="fc-te-preview" src="' + c.origUrl + '" alt="Cover in the file">' : '<div class="fc-dim">No cover in this file.</div>')) + '</div>';
+    out += '<div class="fc-te-covbox"><div class="fc-dim">After Save tags</div>' + (c.pending ? (c.pending.mode === 'remove' ? '<div class="fc-dim">The cover will be removed.</div>' : (c.pendingUrl ? '<img class="fc-te-preview" src="' + c.pendingUrl + '" alt="New cover">' : '')) : '<div class="fc-dim">No change.</div>') + '</div></div>';
+    if (c.orig && !c.busy) out += '<div class="fc-dim">On disk: ' + c.orig.width + '×' + c.orig.height + ' ' + esc(c.orig.mime || '') + ', ' + Math.max(1, Math.round(c.orig.bytes.length / 1024)) + ' KB.</div>';
+    if (c.pending) out += '<div class="fc-te-covnote">' + esc(c.pending.mode === 'remove' ? 'The cover will be removed when you select Save tags.' : 'New cover: ' + c.pending.text + '. Select Save tags to write it into the file.') + '</div>';
+    if (c.note) out += '<div class="fc-dim">' + esc(c.note) + '</div>';
+    if (c.error) out += '<div class="fc-rename-err">' + esc(c.error) + '</div>';
+    out += '</div>';
+    return out;
+  }
+  function teCoverSetPending(te, pending) {
+    const c = te.cover, it = c && te.files[c.index];
+    if (!c || !it) return;
+    if (c.pendingUrl) { try { URL.revokeObjectURL(c.pendingUrl); } catch (e) { /* ignore */ } c.pendingUrl = ''; }
+    c.pending = pending; c.note = ''; c.error = '';
+    if (pending && pending.mode === 'set') {
+      it.cover = { mode: 'set', bytes: pending.bytes, mime: pending.mime, text: pending.text };
+      c.pendingUrl = URL.createObjectURL(new Blob([pending.bytes], { type: pending.mime || 'image/jpeg' }));
+    } else if (pending && pending.mode === 'remove') it.cover = { mode: 'remove', text: 'Remove cover' };
+    else it.cover = null;
+    syncTagEditorDialog();
+  }
+  async function tagCoverOpen(index) {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor, it = te && te.files[index];
+    if (!Tw || !te || !it || te.running) return;
+    if (te.cover) teCoverRevoke(te.cover);
+    te.cover = { index: index, busy: true, orig: null, origUrl: '', pending: null, pendingUrl: '', note: '', error: '' };
+    syncTagEditorDialog();
+    const c = te.cover;
+    try {
+      if (!it.rec || !it.rec.file || typeof it.rec.file.arrayBuffer !== 'function') throw new Error('This file cannot be read in this browser.');
+      const buf = new Uint8Array(await it.rec.file.arrayBuffer());
+      const r = Tw.readCover(buf);
+      if (state.tagEditor !== te || te.cover !== c) return;
+      if (!r.ok) throw new Error(r.error || 'The cover of this file cannot be read.');
+      c.orig = r.cover || null;
+      if (c.orig) c.origUrl = URL.createObjectURL(new Blob([c.orig.bytes], { type: c.orig.mime || 'image/jpeg' }));
+      if (it.cover) {
+        c.pending = it.cover.mode === 'remove' ? { mode: 'remove' } : { mode: 'set', bytes: it.cover.bytes, mime: it.cover.mime, text: it.cover.text };
+        if (c.pending.mode === 'set') c.pendingUrl = URL.createObjectURL(new Blob([it.cover.bytes], { type: it.cover.mime || 'image/jpeg' }));
+      }
+    } catch (e) { c.error = (e && e.message) || String(e); }
+    c.busy = false;
+    if (state.tagEditor === te && te.cover === c) syncTagEditorDialog();
+  }
+  function tagCoverClose() {
+    const te = state.tagEditor;
+    if (!te || !te.cover || te.cover.busy) return;
+    teCoverRevoke(te.cover);
+    te.cover = null;
+    syncTagEditorDialog();
+  }
+  function tagCoverRevert() {
+    const te = state.tagEditor;
+    if (!te || !te.cover || te.cover.busy) return;
+    teCoverSetPending(te, null);
+  }
+  async function tagCoverFile(file) {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor, c = te && te.cover;
+    if (!Tw || !te || !c || !file) return;
+    if (file.size > 8 * 1024 * 1024) { c.error = 'This image is larger than 8 MB. Use a smaller cover image.'; syncTagEditorDialog(); return; }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const info = Tw.imageInfo(bytes, /^image\//.test(file.type || '') ? file.type : '');
+      if (!/^image\/(?:jpeg|png|gif)$/.test(info.mime)) throw new Error('Pick a JPEG, PNG or GIF image.');
+      teCoverSetPending(te, { mode: 'set', bytes: bytes, mime: info.mime, text: (file.name || 'image') + ' (' + info.width + '×' + info.height + ')' });
+    } catch (e) { c.error = (e && e.message) || String(e); syncTagEditorDialog(); }
+  }
+  function tagCoverRemove() {
+    const te = state.tagEditor, c = te && te.cover;
+    if (!te || !c || c.busy) return;
+    if (!c.orig) { teCoverSetPending(te, null); c.note = 'This file has no cover on disk. Nothing will be removed.'; syncTagEditorDialog(); return; }
+    teCoverSetPending(te, { mode: 'remove' });
+  }
+  async function tagCoverWeb() {
+    const A = window.FileCraftAlbums, Tw = window.FileCraftTagWrite, te = state.tagEditor, c = te && te.cover;
+    if (!A || !Tw || !te || !c || c.busy) return;
+    const it = te.files[c.index];
+    if (!it) return;
+    const tags = teMerged(it);
+    const artist = String(tags.albumArtist || tags.artist || '').trim();
+    const album = String(tags.album || '').trim();
+    const title = String(tags.title || '').trim();
+    const q = {};
+    if (artist && album) { q.artist = artist; q.album = album; }
+    else if (album) q.album = album;
+    else if (artist) { q.artist = artist; q.title = title; }
+    else if (title) q.title = title;
+    if (!q.artist && !q.album && !q.title) { c.error = 'Add an album, artist or title to this row first. Then select Find cover on the web again.'; syncTagEditorDialog(); return; }
+    c.busy = true; c.error = ''; c.note = 'Looking for a cover on the web…'; syncTagEditorDialog();
+    const looks = [Object.assign({}, q), Object.assign({}, q, { source: 'itunes' })];
+    let found = null, tried = 0, lastNote = '';
+    try {
+      for (const lq of looks) {
+        if (found) break;
+        if (lq.source === 'itunes' && !album && !artist && !title) break;
+        let res = null;
+        try { res = await A.lookup(lq, { limit: 5, source: lq.source }); } catch (e) { lastNote = (e && e.message) || String(e); continue; }
+        const cands = (res && res.candidates) || [];
+        for (const cand of cands) {
+          const url = A.webCoverUrl(cand, 500);
+          if (!url) continue;
+          tried++;
+          try {
+            const rr = await fetch(url, { mode: 'cors' });
+            if (!rr.ok) continue;
+            const ct = String(rr.headers.get('content-type') || '').toLowerCase();
+            const buf = new Uint8Array(await rr.arrayBuffer());
+            if (!buf.length || buf.length > 8 * 1024 * 1024) continue;
+            const info = Tw.imageInfo(buf, /^image\//.test(ct) ? ct.split(';')[0].trim() : '');
+            if (!/^image\/(?:jpeg|png|gif)$/.test(info.mime)) continue;
+            found = { bytes: buf, mime: info.mime, text: (cand.source || 'Web') + ' — ' + [cand.artist, cand.title, cand.year].filter(Boolean).join(' · ') + ' (' + info.width + '×' + info.height + ')' };
+            break;
+          } catch (e) { lastNote = (e && e.message) || String(e); }
+        }
+        if (!found && res && res.note && !lastNote) lastNote = res.note;
+      }
+    } catch (e) { lastNote = (e && e.message) || String(e); }
+    if (state.tagEditor !== te || te.cover !== c) return;
+    c.busy = false;
+    if (found) teCoverSetPending(te, { mode: 'set', bytes: found.bytes, mime: found.mime, text: found.text });
+    else {
+      c.note = '';
+      c.error = 'No cover image was found on the web for "' + [artist, album || title].filter(Boolean).join(' — ') + '"' + (tried ? ' (' + tried + ' cover link' + (tried === 1 ? '' : 's') + ' did not give an image)' : '') + '.' + (lastNote ? ' ' + lastNote : '');
+      syncTagEditorDialog();
+    }
   }
   function tagEditorMaskRead() {
     const Tw = window.FileCraftTagWrite, te = state.tagEditor;
@@ -2939,7 +3145,8 @@
     if (!r) return;
     let html = '', buttons = [];
     if (r.step === 'confirm') {
-      html = '<p><strong>Rename ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>. FileCraft renames the files on your disk and cannot undo this rename. Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
+      const hasFolders = r.rows.some((x) => x.newName.indexOf('/') >= 0);
+      html = '<p><strong>Rename or move ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's') + ' on disk in "' + esc(te.node.name) + '"?</strong></p><p class="fc-dim">New names come from the tag cells with the mask <code>' + esc(r.mask) + '</code>.' + (hasFolders ? ' A / in the mask makes folders: FileCraft makes the folders and moves the files into them.' : '') + ' FileCraft renames the files on your disk. You can undo this move with Undo last in the tag editor (in this browser). Unsaved tag edits are not written into the files.</p><ul class="fc-rename-confirm">';
       r.rows.forEach((x) => { html += '<li>' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; });
       html += '</ul>';
       buttons = [{ label: 'Back to tag editor', act: closeTagRename }, { label: 'Yes, rename ' + r.rows.length + ' file' + (r.rows.length === 1 ? '' : 's'), primary: true, act: runTagRename }];
@@ -2964,16 +3171,21 @@
     showTagEditor();
   }
   async function runTagRename() {
-    const A = window.FileCraftAlbums, te = state.tagEditor, r = te && te.renames;
-    if (!A || !te || !r || r.step !== 'confirm') return;
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor, r = te && te.renames;
+    if (!Tw || !te || !r || r.step !== 'confirm') return;
     const dir = te.node.handle;
     if (!dir) { te.renames = null; te.message = 'This folder has no directory handle with edit access, so FileCraft cannot rename its files. Nothing changed.'; showTagEditor(); return; }
     r.step = 'busy'; renderTagRename();
-    const on = r.rows.map((x) => ({ oldName: x.oldName, newName: x.newName, kind: x.kind }));
-    let result = { done: [], errors: [] };
-    try { result = await A.renameEntriesInDir(dir, on); } catch (e) { result = { done: [], errors: [((e && e.message) || String(e))] }; }
+    const done = [], errors = [];
+    for (const x of r.rows) {
+      try { await Tw.moveFileInDir(dir, x.oldName, x.newName); done.push({ oldName: x.oldName, newName: x.newName, kind: x.kind }); }
+      catch (e) { errors.push(x.oldName + ': ' + ((e && e.message) || String(e))); }
+    }
+    const result = { done: done, errors: errors };
     r.result = result; r.step = 'done';
-    if (result.done.length) {
+    if (done.length) {
+      const cnt = await undoPush({ kind: 'move', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Rename or move files', items: done.map((x) => ({ oldName: x.oldName, newName: x.newName })) });
+      if (cnt >= 0) te.undo.count = cnt;
       te.node.loaded = false; te.node._albumItems = null; te.node._tagsDone = false; te.node._tagsBusy = false; te.node.error = '';
       try { await loadFolderNode(te.node); } catch (e) { /* shown on the next open */ }
       renderMain();
@@ -2986,7 +3198,12 @@
     te.renames = null;
     const entry = state.entries.find((x) => x.id === te.entryId) || null;
     const node = te.node;
-    if (r && r.result && r.result.done && r.result.done.length && entry) { await openTagEditorDialog(entry, node); return; }
+    if (r && r.result && r.result.done && r.result.done.length && entry) {
+      const left = (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name));
+      if (!left.length) { state.tagEditor = null; closeDialog(); toast('Files moved to new folders. Open one of the new folders to edit those files or to undo the move.'); return; }
+      await openTagEditorDialog(entry, node);
+      return;
+    }
     showTagEditor();
   }
   function openTagSaveConfirm() {
@@ -2994,10 +3211,11 @@
     if (!te || !Tw || te.running) return;
     const rows = teDirtyRows(te);
     if (!rows.length) { toast('No tag cells are changed.'); return; }
-    let html = '<p><strong>Write changed tags into ' + rows.length + ' audio file' + (rows.length === 1 ? '' : 's') + '?</strong></p><p class="fc-dim">FileCraft rewrites the tags of these files on your disk. There is no backup copy and FileCraft cannot undo this change. An empty cell removes that tag.</p><ul class="fc-rename-confirm">';
+    let html = '<p><strong>Write changed tags into ' + rows.length + ' audio file' + (rows.length === 1 ? '' : 's') + '?</strong></p><p class="fc-dim">FileCraft rewrites the tags and covers of these files on your disk. There is no backup copy. You can undo this save with Undo last in the tag editor (in this browser). An empty cell removes that tag.</p><ul class="fc-rename-confirm">';
     for (const it of rows) {
       html += '<li><b>' + esc(it.name) + '</b><ul class="fc-te-changes">';
       for (const f of teDirtyFields(it)) html += '<li>' + esc(Tw.FIELD_LABELS[f]) + ': ' + (teOrig(it, f) ? esc(teOrig(it, f)) : '<span class="fc-dim">(empty)</span>') + ' → <strong>' + (teVal(it, f) ? esc(teVal(it, f)) : '<span class="fc-dim">(empty)</span>') + '</strong></li>';
+      if (it.cover) html += '<li>Cover: ' + (it.cover.mode === 'remove' ? 'remove the cover image' : 'set a new cover image (' + esc(it.cover.text || 'image') + ')') + '</li>';
       html += '</ul></li>';
     }
     html += '</ul>';
@@ -3020,27 +3238,43 @@
     } catch (e) { perm = 'denied'; }
     if (perm !== 'granted') { te.message = 'FileCraft does not have edit access to this folder. Allow edit access (or drop the folder again), then select Save tags. Nothing changed.'; showTagEditor(); return; }
     te.running = true; te.message = 'Writing tags into ' + rows.length + ' file' + (rows.length === 1 ? '' : 's') + '…'; showTagEditor();
-    const done = [], errors = [];
+    const done = [], errors = [], undoItems = [];
     for (const it of rows) {
       try {
         if (!it.rec || !it.rec.file) throw new Error('The file cannot be read.');
         const buf = new Uint8Array(await it.rec.file.arrayBuffer());
+        const oldTags = Object.assign({}, it.tags || {});
+        const covReq = it.cover || null;
+        let oldCover = null;
+        try { const oc = Tw.readCover(buf); if (oc.ok && oc.cover) oldCover = { bytes: oc.cover.bytes, mime: oc.cover.mime }; } catch (e0) { oldCover = null; }
         const res = Tw.editTags(buf, teMerged(it));
         if (!res.ok) throw new Error(res.error || 'This file cannot hold these tags.');
+        let outBytes = res.bytes;
+        if (covReq) {
+          const cr = Tw.setCover(outBytes, covReq.mode === 'remove' ? null : { bytes: covReq.bytes, mime: covReq.mime });
+          if (!cr.ok) throw new Error(cr.error || 'The cover cannot be written into this file.');
+          outBytes = cr.bytes;
+        }
         const fh = await dir.getFileHandle(it.name, { create: false });
         const w = await fh.createWritable();
-        await w.write(res.bytes);
+        await w.write(outBytes);
         await w.close();
         let nf = null;
         try { nf = await fh.getFile(); } catch (e2) { nf = null; }
         if (nf) { it.rec.file = nf; it.rec.size = nf.size || 0; it.rec.mtime = nf.lastModified || it.rec.mtime; }
-        const parsed = A ? A.parseTags(res.bytes) : {};
-        it.rec.tags = parsed; it.tags = Object.assign({}, parsed); it.edits = {};
+        const parsed = A ? A.parseTags(outBytes) : {};
+        it.rec.tags = parsed; it.tags = Object.assign({}, parsed); it.edits = {}; it.cover = null;
+        undoItems.push({ name: it.name, oldTags: oldTags, oldCover: oldCover, coverChanged: !!covReq });
         done.push(it.name + ' — ' + res.format);
       } catch (e) { errors.push(it.name + ': ' + ((e && e.message) || String(e))); }
     }
     te.running = false;
     te.node._tagsDone = true; te.node._tagsBusy = false;
+    if (undoItems.length) {
+      const cnt = await undoPush({ kind: 'save', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Save tags', items: undoItems });
+      if (cnt >= 0) te.undo.count = cnt;
+    }
+    if (te.cover) { teCoverRevoke(te.cover); te.cover = null; }
     if (done.length) { const fmts = []; done.forEach((d) => { const f = d.split(' — ')[1]; if (fmts.indexOf(f) < 0) fmts.push(f); }); te.message = 'Saved tags into ' + done.length + ' file' + (done.length === 1 ? '' : 's') + ' (' + fmts.join(', ') + ').' + (errors.length ? ' ' + errors.length + ' not saved: ' + errors.join('; ') : ''); }
     else te.message = 'No tags were saved. ' + errors.join('; ');
     renderMain();
@@ -3233,6 +3467,353 @@
     if (c.year) it.edits.year = c.year;
     te.message = 'Put the AcoustID match for "' + it.name + '" into the cells (' + [c.title, c.artist, c.album, c.year].filter(Boolean).join(' · ') + '). Select Save tags to write them into the file.';
     syncTagEditorDialog();
+  }
+  /* ---------- undo the last tag save or move (works after a reload while the browser keeps the folder access) ---------- */
+  function undoOldTagsText(t) {
+    const o = t || {};
+    const bits = [];
+    for (const f of ['title', 'artist', 'album', 'year', 'track']) { if (o[f]) bits.push((f === 'title' ? '' : f + ' ') + '"' + o[f] + '"'); }
+    return bits.length ? bits.join(', ') : 'no tags';
+  }
+  async function openTagUndoConfirm() {
+    const te = state.tagEditor;
+    if (!te || te.running || te.undo.busy) return;
+    let list = [];
+    try { list = await undoRead(); } catch (e) { list = []; }
+    const op = list[list.length - 1];
+    if (!op) { te.message = 'Nothing to undo.'; te.undo.count = 0; syncTagEditorDialog(); return; }
+    let html = '<p><strong>Undo the last ' + (op.kind === 'save' ? 'tag save' : 'file move') + ' in folder "' + esc(op.dirName || '?') + '"?</strong></p>';
+    if (op.kind === 'save') {
+      html += '<p class="fc-dim">FileCraft writes the old tags back into ' + op.items.length + ' file' + (op.items.length === 1 ? '' : 's') + '. Changes made to these files after that save are lost.</p><ul class="fc-rename-confirm">';
+      op.items.forEach((x) => { html += '<li><b>' + esc(x.name) + '</b>: ' + esc(undoOldTagsText(x.oldTags)) + (x.coverChanged ? ' · cover ' + (x.oldCover ? 'back to the old image' : 'removed') : '') + '</li>'; });
+      html += '</ul>';
+    } else {
+      html += '<p class="fc-dim">FileCraft moves the files back to their old names and folders. Empty folders can stay.</p><ul class="fc-rename-confirm">';
+      op.items.slice().reverse().forEach((x) => { html += '<li>' + esc(x.newName) + ' → <strong>' + esc(x.oldName) + '</strong></li>'; });
+      html += '</ul>';
+    }
+    const more = list.length - 1;
+    html += '<p class="fc-dim">' + (more ? 'After this, ' + more + ' more undo step' + (more === 1 ? '' : 's') + ' stay in the log.' : 'The undo log will be empty after this.') + ' Undo needs edit access to the folder.</p>';
+    const cfg = { title: 'Undo last change', sub: 'Folder "' + (op.dirName || '') + '"', html: html, msg: '', buttons: [{ label: 'Back to tag editor', act: () => { showTagEditor(); } }, { label: 'Yes, undo', primary: true, act: runTagUndo }], wide: true };
+    te.undoCfg = cfg;
+    state.dialog = cfg;
+    openDialog(cfg);
+  }
+  async function runTagUndo() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor;
+    if (!Tw || !te || te.undo.busy) return;
+    const list = await undoRead();
+    const op = list[list.length - 1];
+    if (!op) { te.message = 'Nothing to undo.'; showTagEditor(); return; }
+    const dir = op.dirHandle;
+    if (!dir) { te.message = 'The undo log has no folder handle for this change. Nothing changed.'; showTagEditor(); return; }
+    te.undo.busy = true;
+    const cfgBusy = { title: 'Undoing…', sub: 'Folder "' + (op.dirName || '') + '"', html: '<p>Undoing the last change…</p>', msg: '', buttons: [{ label: 'Undoing…' }], wide: true };
+    te.undoCfg = cfgBusy; state.dialog = cfgBusy; openDialog(cfgBusy);
+    const done = [], errors = [];
+    let fatal = '';
+    try {
+      let perm = 'granted';
+      try {
+        if (typeof dir.queryPermission === 'function') perm = await dir.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted' && typeof dir.requestPermission === 'function') perm = await dir.requestPermission({ mode: 'readwrite' });
+      } catch (e) { perm = 'denied'; }
+      if (perm !== 'granted') throw new Error('FileCraft does not have edit access to this folder. Allow edit access, then select Undo last again.');
+      if (op.kind === 'save') {
+        for (const x of op.items) {
+          try {
+            const fh = await dir.getFileHandle(x.name, { create: false });
+            const f = await fh.getFile();
+            let bytes = new Uint8Array(await f.arrayBuffer());
+            const r1 = Tw.editTags(bytes, x.oldTags || {});
+            if (!r1.ok) throw new Error(r1.error || 'The tags cannot be written.');
+            bytes = r1.bytes;
+            if (x.coverChanged) { const r2 = Tw.setCover(bytes, x.oldCover || null); if (!r2.ok) throw new Error(r2.error || 'The cover cannot be written.'); bytes = r2.bytes; }
+            const w = await fh.createWritable(); await w.write(bytes); await w.close();
+            done.push(x.name);
+          } catch (e) { errors.push(x.name + ': ' + ((e && e.message) || String(e))); }
+        }
+      } else if (op.kind === 'move') {
+        for (const x of op.items.slice().reverse()) {
+          try { await Tw.moveFileInDir(dir, x.newName, x.oldName); done.push(x.oldName); }
+          catch (e) { errors.push(x.newName + ' → ' + x.oldName + ': ' + ((e && e.message) || String(e))); }
+        }
+      }
+    } catch (e) { fatal = (e && e.message) || String(e); }
+    te.undo.busy = false;
+    let cnt = list.length;
+    if (done.length) { const nl = list.slice(0, -1); if (await undoWriteList(nl)) cnt = nl.length; }
+    te.undo.count = cnt;
+    const entry = state.entries.find((x) => x.id === te.entryId) || null;
+    const node = te.node;
+    node.loaded = false; node._albumItems = null; node._tagsDone = false; node._tagsBusy = false; node.error = '';
+    try { await loadFolderNode(node); } catch (e) { /* shown on the next open */ }
+    renderMain();
+    const what = op.kind === 'save' ? 'tag save' : 'move';
+    let msg = fatal ? 'Nothing was undone. ' + fatal : (done.length ? 'Undid the last ' + what + ' on ' + done.length + ' file' + (done.length === 1 ? '' : 's') + '.' + (errors.length ? ' ' + errors.length + ' not undone: ' + errors.join('; ') : '') : 'Nothing was undone. ' + errors.join('; '));
+    const left = (node.files || []).filter((f) => f.file && ALBUM_EXTS.test(f.name));
+    if (entry && left.length) { await openTagEditorDialog(entry, node); if (state.tagEditor && state.tagEditor !== te) { state.tagEditor.message = msg; syncTagEditorDialog(); } }
+    else if (entry) { state.tagEditor = null; closeDialog(); toast(msg + ' Open the folder again to see its files.'); }
+    else { showTagEditor(); te.message = msg; syncTagEditorDialog(); }
+  }
+  /* ---------- duplicates: same audio data, keep the best copy, move the rest to a Duplicates folder ---------- */
+  async function audioHashKey(bytes) {
+    if (window.crypto && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      let s = '';
+      for (let i = 0; i < d.length; i++) s += d[i].toString(16).padStart(2, '0');
+      return s;
+    }
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+    for (let i = 0; i < bytes.length; i++) { h1 = Math.imul(h1 ^ bytes[i], 0x01000193) >>> 0; h2 = Math.imul(h2 + bytes[i], 0x85ebca6b) >>> 0; }
+    return 'f' + h1.toString(16) + h2.toString(16);
+  }
+  async function openTagDups() {
+    const te = state.tagEditor;
+    if (!te || te.running) return;
+    te.dups = { step: 'busy', groups: [], keep: {}, result: null, msg: '', skipped: 0, busy: false, moved: false, cfg: null };
+    const d = te.dups;
+    const Tw = window.FileCraftTagWrite;
+    renderTagDups();
+    const map = new Map();
+    let skipped = 0;
+    for (const it of te.files) {
+      try {
+        if (!Tw || !it.rec || !it.rec.file || typeof it.rec.file.arrayBuffer !== 'function') throw new Error('no file');
+        const buf = new Uint8Array(await it.rec.file.arrayBuffer());
+        const audio = Tw.audioBytesForHash(buf);
+        const key = (await audioHashKey(audio)) + ':' + audio.length;
+        const q = Tw.qualityOf(extOfName(it.name));
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push({ name: it.name, size: audio.length, quality: q, lossless: q === 'Lossless' });
+      } catch (e) { skipped++; }
+    }
+    const groups = [];
+    for (const g of map.values()) {
+      if (g.length < 2) continue;
+      g.sort((a, b) => (Number(b.lossless) - Number(a.lossless)) || (b.size - a.size) || a.name.localeCompare(b.name));
+      groups.push(g);
+    }
+    if (state.tagEditor !== te || te.dups !== d) return;
+    d.groups = groups; d.keep = {}; d.skipped = skipped; d.busy = false; d.step = groups.length ? 'pick' : 'none';
+    groups.forEach((g, gi) => { d.keep[gi] = 0; });
+    renderTagDups();
+  }
+  function renderTagDups() {
+    const te = state.tagEditor, d = te && te.dups;
+    if (!d) return;
+    let html = '', buttons = [];
+    const sub = 'Folder "' + te.node.name + '"';
+    if (d.step === 'busy') {
+      html = '<p>Checking ' + te.files.length + ' audio file' + (te.files.length === 1 ? '' : 's') + ' for the same audio data…</p><p class="fc-dim">FileCraft hashes the audio bytes (tags are left out for MP3 and FLAC). Nothing is moved in this step.</p>';
+      buttons = [{ label: 'Checking…' }];
+    } else if (d.step === 'none') {
+      html = '<p><strong>No duplicates found.</strong> Every audio file has different audio data.</p>' + (d.skipped ? '<p class="fc-dim">' + d.skipped + ' file' + (d.skipped === 1 ? '' : 's') + ' could not be read.</p>' : '');
+      buttons = [{ label: 'Back to tag editor', primary: true, act: tagDupsClose }];
+    } else if (d.step === 'pick') {
+      const nMove = d.groups.reduce((n, g) => n + g.length - 1, 0);
+      html = '<p><strong>' + d.groups.length + ' copy group' + (d.groups.length === 1 ? '' : 's') + ', ' + nMove + ' file' + (nMove === 1 ? '' : 's') + ' to move.</strong></p><p class="fc-dim">Files in one group have the same audio data. Pick the one to keep; the others move to the folder <b>Duplicates</b> in this folder. You can undo this move with Undo last in the tag editor.</p>';
+      d.groups.forEach((g, gi) => {
+        html += '<div class="fc-dup-group"><div class="fc-dim">Group ' + (gi + 1) + ' · ' + g.length + ' files · pick the one to keep:</div>';
+        g.forEach((x, fi) => {
+          html += '<label class="fc-dup-row"><input type="radio" name="fc-dup-g' + gi + '" data-dup-group="' + gi + '" data-dup-index="' + fi + '"' + (Number(d.keep[gi]) === fi ? ' checked' : '') + '><span>' + esc(x.name) + '</span><span class="fc-dim">' + esc(x.quality) + ' · ' + Hash.size(x.size) + ' audio</span></label>';
+        });
+        html += '</div>';
+      });
+      if (d.skipped) html += '<div class="fc-dim">' + d.skipped + ' file' + (d.skipped === 1 ? '' : 's') + ' could not be read and not checked.</div>';
+      if (d.msg) html += '<div class="fc-rename-err">' + esc(d.msg) + '</div>';
+      buttons = [{ label: 'Back to tag editor', act: tagDupsClose }, { label: 'Move ' + nMove + ' cop' + (nMove === 1 ? 'y' : 'ies') + ' to Duplicates', primary: true, act: runTagDups }];
+    } else {
+      const res = d.result || { done: [], errors: [] };
+      html = '<p><strong>' + res.done.length + ' file' + (res.done.length === 1 ? '' : 's') + ' moved to the folder Duplicates</strong>' + (res.errors.length ? ', ' + res.errors.length + ' not moved.' : '.') + '</p>';
+      if (res.done.length) { html += '<ul class="fc-rename-done">'; res.done.forEach((x) => { html += '<li>✓ ' + esc(x.oldName) + ' → <strong>' + esc(x.newName) + '</strong></li>'; }); html += '</ul>'; }
+      if (res.errors.length) { html += '<ul class="fc-rename-err">'; res.errors.forEach((x) => { html += '<li>✗ ' + esc(x) + '</li>'; }); html += '</ul>'; }
+      buttons = [{ label: 'Close', primary: true, act: tagDupsClose }];
+    }
+    const cfg = { title: d.step === 'done' ? 'Duplicates result' : 'Find duplicates', sub: sub, html: html, msg: '', buttons: buttons, wide: true };
+    d.cfg = cfg; te.dupsCfg = cfg;
+    state.dialog = cfg;
+    openDialog(cfg);
+  }
+  async function runTagDups() {
+    const Tw = window.FileCraftTagWrite, te = state.tagEditor, d = te && te.dups;
+    if (!Tw || !te || !d || d.step !== 'pick' || d.busy) return;
+    const dir = te.node.handle;
+    if (!dir) { d.msg = 'This folder has no directory handle with edit access, so FileCraft cannot move the files. Nothing changed.'; renderTagDups(); return; }
+    d.busy = true;
+    const cfgBusy = { title: 'Moving copies', sub: 'Folder "' + te.node.name + '"', html: '<p>Moving the copies into the folder Duplicates…</p>', msg: '', buttons: [{ label: 'Moving…' }], wide: true };
+    te.dupsCfg = cfgBusy; state.dialog = cfgBusy; openDialog(cfgBusy);
+    const done = [], errors = [];
+    for (let gi = 0; gi < d.groups.length; gi++) {
+      const g = d.groups[gi], keep = Number(d.keep[gi]) || 0;
+      for (let fi = 0; fi < g.length; fi++) {
+        if (fi === keep) continue;
+        const x = g[fi], dst = 'Duplicates/' + x.name;
+        try { await Tw.moveFileInDir(dir, x.name, dst); done.push({ oldName: x.name, newName: dst }); }
+        catch (e) { errors.push(x.name + ': ' + ((e && e.message) || String(e))); }
+      }
+    }
+    d.result = { done: done, errors: errors }; d.busy = false; d.step = 'done'; d.moved = done.length > 0;
+    if (done.length) {
+      const cnt = await undoPush({ kind: 'move', time: Date.now(), dirName: te.node.name, dirHandle: dir, label: 'Move copies to Duplicates', items: done.map((x) => ({ oldName: x.oldName, newName: x.newName })) });
+      if (cnt >= 0) te.undo.count = cnt;
+      te.node.loaded = false; te.node._albumItems = null; te.node._tagsDone = false; te.node._tagsBusy = false; te.node.error = '';
+      try { await loadFolderNode(te.node); } catch (e) { /* shown on the next open */ }
+      renderMain();
+    }
+    if (state.tagEditor === te) renderTagDups();
+  }
+  async function tagDupsClose() {
+    const te = state.tagEditor;
+    if (!te) { closeDialog(); return; }
+    if (te.dups && te.dups.busy) return;
+    const moved = !!(te.dups && te.dups.moved);
+    te.dups = null;
+    if (moved) {
+      const entry = state.entries.find((x) => x.id === te.entryId) || null;
+      const node = te.node;
+      if (entry) { await openTagEditorDialog(entry, node); return; }
+    }
+    showTagEditor();
+  }
+  /* ---------- library check: albums first (artist, year, track order, cover), one style for artist names, genres with restraint ---------- */
+  function libVariantKey(s) {
+    return String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\b[^\)\]]*[\)\]]\s*/g, ' ')
+      .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/, '')
+      .replace(/^the\s+/, '')
+      .replace(/\s*&\s*/g, ' and ')
+      .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/g, ' ')
+      .trim();
+  }
+  async function readCoverFor(rec) {
+    const Tw = window.FileCraftTagWrite;
+    if (!rec) return null;
+    if (rec._coverChecked) return rec._cover || null;
+    rec._coverChecked = true; rec._cover = null;
+    try {
+      if (!rec.file || typeof rec.file.arrayBuffer !== 'function') return null;
+      const buf = new Uint8Array(await rec.file.arrayBuffer());
+      const r = Tw.readCover(buf);
+      rec._cover = r.ok && r.cover ? { mime: r.cover.mime, width: r.cover.width, height: r.cover.height } : null;
+    } catch (e) { rec._cover = null; }
+    return rec._cover;
+  }
+  async function buildLibraryCheck(te) {
+    const items = te.files.map((it) => ({ name: it.name, rec: it.rec, tags: teMerged(it) }));
+    const albumIssues = [];
+    const groups = new Map();
+    const albums = [];
+    for (const x of items) {
+      const aa = String(x.tags.albumArtist || x.tags.artist || '').trim();
+      const al = String(x.tags.album || '').trim();
+      if (!al) { albumIssues.push({ album: '(no album name)', issue: x.name + ' has no album name' }); continue; }
+      const key = aa.toLowerCase() + ' | ' + al.toLowerCase();
+      if (!groups.has(key)) { const g = { aa: aa, al: al, files: [] }; groups.set(key, g); albums.push(g); }
+      groups.get(key).files.push(x);
+    }
+    const checkCovers = te.files.length <= 80;
+    for (const g of albums) {
+      const add = (s) => albumIssues.push({ album: (g.aa ? g.aa + ' — ' : '') + g.al, issue: s });
+      const aaTags = [], noAA = [];
+      for (const f of g.files) { const v = String(f.tags.albumArtist || '').trim(); if (!v) noAA.push(f.name); else if (aaTags.indexOf(v) < 0) aaTags.push(v); }
+      if (aaTags.length > 1) add('album artist differs: ' + aaTags.map((s) => '"' + s + '"').join(' / '));
+      if (noAA.length) add(noAA.length + ' file' + (noAA.length === 1 ? '' : 's') + ' with no album artist' + (aaTags.length ? ' (use "' + aaTags[0] + '")' : ''));
+      const years = [], noYear = [];
+      for (const f of g.files) { const y = String(f.tags.year || '').trim(); if (!y) noYear.push(f.name); else if (years.indexOf(y) < 0) years.push(y); }
+      if (years.length > 1) add('year differs: ' + years.join(' / '));
+      if (noYear.length) add(noYear.length + ' file' + (noYear.length === 1 ? '' : 's') + ' with no year' + (years.length ? ' (use ' + years[0] + ')' : ''));
+      const counts = new Map(), noTrack = [];
+      for (const f of g.files) { const m = String(f.tags.track || '').match(/\d+/); if (!m) noTrack.push(f.name); else { const n = parseInt(m[0], 10); counts.set(n, (counts.get(n) || 0) + 1); } }
+      if (noTrack.length) add(noTrack.length + ' file' + (noTrack.length === 1 ? '' : 's') + ' with no track number: ' + noTrack.slice(0, 4).join(', ') + (noTrack.length > 4 ? '…' : ''));
+      const dupN = [...counts.entries()].filter((e) => e[1] > 1).map((e) => e[0]);
+      if (dupN.length) add('track number used more than once: ' + dupN.sort((a, b) => a - b).join(', '));
+      if (counts.size) {
+        const max = Math.max(...counts.keys()); const miss = [];
+        for (let n = 1; n <= max; n++) if (!counts.has(n)) miss.push(n);
+        if (miss.length) add('track number missing: ' + miss.join(', '));
+      }
+      if (checkCovers) {
+        const noCov = [];
+        for (const f of g.files) { const c = await readCoverFor(f.rec); if (!c) noCov.push(f.name); }
+        if (noCov.length) add(noCov.length + ' file' + (noCov.length === 1 ? '' : 's') + ' with no cover image' + (g.files.length > noCov.length ? ' (the album has ' + g.files.length + ' files)' : ''));
+      }
+    }
+    const artMap = new Map();
+    for (const x of items) {
+      for (const field of ['artist', 'albumArtist']) {
+        const v = String(x.tags[field] || '').trim(); if (!v) continue;
+        const k = libVariantKey(v); if (!k) continue;
+        if (!artMap.has(k)) artMap.set(k, new Map());
+        const m = artMap.get(k); m.set(v, (m.get(v) || 0) + 1);
+      }
+    }
+    const variants = [];
+    for (const m of artMap.values()) if (m.size > 1) variants.push([...m.entries()].sort((a, b) => b[1] - a[1]).map((e) => '"' + e[0] + '" (' + e[1] + ')').join(' · '));
+    const genreMap = new Map(); let noGenre = 0;
+    for (const x of items) {
+      const g = String(x.tags.genre || '').trim();
+      if (!g) { noGenre++; continue; }
+      for (const p of g.split(/\s*[;\/]\s*/).filter(Boolean)) genreMap.set(p, (genreMap.get(p) || 0) + 1);
+    }
+    const genres = [...genreMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return { albums: albums.length, albumIssues: albumIssues, variants: variants, genres: genres, noGenre: noGenre, files: items.length, checkCovers: checkCovers, coverNote: checkCovers ? '' : 'Cover check skipped: this folder has more than 80 audio files.' };
+  }
+  async function openTagCheck() {
+    const te = state.tagEditor;
+    if (!te || te.running) return;
+    const d = { step: 'busy', res: null, cfg: null };
+    te.check = d;
+    const cfgBusy = { title: 'Library check', sub: 'Folder "' + te.node.name + '"', html: '<p>Checking albums, artist names and genres…</p>' + (te.files.length > 80 ? '' : '<p class="fc-dim">FileCraft also reads the cover image of each audio file. Nothing is changed.</p>'), msg: '', buttons: [{ label: 'Checking…' }], wide: true };
+    d.cfg = cfgBusy; te.checkCfg = cfgBusy; state.dialog = cfgBusy; openDialog(cfgBusy);
+    let res = null;
+    try { res = await buildLibraryCheck(te); } catch (e) { res = { error: (e && e.message) || String(e) }; }
+    if (state.tagEditor !== te || te.check !== d) return;
+    d.res = res; d.step = 'done';
+    renderTagCheck();
+  }
+  function renderTagCheck() {
+    const te = state.tagEditor, d = te && te.check;
+    if (!d) return;
+    const r = d.res || {};
+    let html = '';
+    if (r.error) html = '<p class="fc-rename-err">The check did not run: ' + esc(r.error) + '</p>';
+    else {
+      const n = r.albumIssues.length + r.variants.length;
+      html = '<p><strong>' + (n ? 'Found ' + n + ' point' + (n === 1 ? '' : 's') + ' to look at.' : 'No album or artist name problems found.') + '</strong> <span class="fc-dim">' + r.files + ' audio file' + (r.files === 1 ? '' : 's') + ', ' + r.albums + ' album' + (r.albums === 1 ? '' : 's') + '.</span></p>';
+      html += '<div class="fc-check-sec"><h4>Albums first: album title, album artist, year, track order and cover</h4>';
+      if (r.albumIssues.length) {
+        html += '<ul class="fc-check-list">';
+        r.albumIssues.slice(0, 60).forEach((x) => { html += '<li><b>' + esc(x.album) + '</b>: ' + esc(x.issue) + '</li>'; });
+        html += '</ul>';
+        if (r.albumIssues.length > 60) html += '<div class="fc-dim">… and ' + (r.albumIssues.length - 60) + ' more.</div>';
+      } else html += '<div class="fc-dim">Each album has one album artist, one year, track numbers from 1 to the last track, and a cover image' + (r.checkCovers ? '' : ' (covers were not checked)') + '.</div>';
+      if (r.coverNote) html += '<div class="fc-dim">' + esc(r.coverNote) + '</div>';
+      html += '</div>';
+      html += '<div class="fc-check-sec"><h4>One style for artist names</h4>';
+      if (r.variants.length) {
+        html += '<ul class="fc-check-list">';
+        r.variants.slice(0, 30).forEach((v) => { html += '<li>' + esc(v) + '</li>'; });
+        html += '</ul><div class="fc-dim">Pick one name for each group and change the other files with Functions or an Action. "The X", "X" and "X feat. Y" count as one group.</div>';
+      } else html += '<div class="fc-dim">No artist name variants found.</div>';
+      html += '</div>';
+      html += '<div class="fc-check-sec"><h4>Genres in this folder</h4>';
+      if (r.genres.length) {
+        html += '<div class="fc-check-tags">' + r.genres.slice(0, 40).map((g) => '<span class="fc-pill' + (g[1] > 1 ? '' : ' dim') + '">' + esc(g[0]) + ' (' + g[1] + ')</span>').join(' ') + '</div>';
+        if (r.genres.length > 5) html += '<div class="fc-dim">' + r.genres.length + ' genres are in use. A short list of 3 to 5 genres is easier to filter. Use Functions or an Action to join small variants.</div>';
+      } else html += '<div class="fc-dim">No genre tags in this folder.</div>';
+      if (r.noGenre) html += '<div class="fc-dim">' + r.noGenre + ' file' + (r.noGenre === 1 ? '' : 's') + ' with no genre.</div>';
+      html += '</div>';
+      html += '<div class="fc-dim">This check reads the tag cells as they are now, also unsaved edits. Nothing is changed. To check search and sorting, look at the folder tree, the album view and the track order after you save the tags.</div>';
+    }
+    const cfg = { title: 'Library check', sub: 'Folder "' + te.node.name + '"', html: html, msg: '', buttons: [{ label: 'Run the check again', act: openTagCheck }, { label: 'Back to tag editor', primary: true, act: tagCheckClose }], wide: true };
+    d.cfg = cfg; te.checkCfg = cfg; state.dialog = cfg; openDialog(cfg);
+  }
+  function tagCheckClose() {
+    const te = state.tagEditor;
+    if (!te) { closeDialog(); return; }
+    te.check = null; te.checkCfg = null;
+    showTagEditor();
   }
   async function runAlbumFolderRenames() {
     const A = window.FileCraftAlbums, ctx = state.albumFolder;
@@ -6012,6 +6593,15 @@
     if (a === 'te-acoustid-save') { tagEditorKeySave(); return; }
     if (a === 'te-acoustid') { runTagAcoustid(Number(btn.dataset.index)); return; }
     if (a === 'te-acoustid-use') { tagEditorUseAcoustid(Number(btn.dataset.index), Number(btn.dataset.cand)); return; }
+    if (a === 'te-undo') { openTagUndoConfirm(); return; }
+    if (a === 'te-cover') { tagCoverOpen(Number(btn.dataset.index)); return; }
+    if (a === 'te-cover-pick') { const fi = $('fc-te-cover-file'); if (fi) fi.click(); return; }
+    if (a === 'te-cover-web') { tagCoverWeb(); return; }
+    if (a === 'te-cover-remove') { tagCoverRemove(); return; }
+    if (a === 'te-cover-revert') { tagCoverRevert(); return; }
+    if (a === 'te-cover-close') { tagCoverClose(); return; }
+    if (a === 'te-dups') { openTagDups(); return; }
+    if (a === 'te-check') { openTagCheck(); return; }
     if (a === 'album-english') {
       const eid = Number(btn.dataset.id) || (entry && entry.id) || 0;
       const target = state.entries.find((x) => x.id === eid) || entry;
@@ -6344,6 +6934,9 @@
       else if (t && t.id === 'fc-te-field' && state.tagEditor) tagEditorTools(state.tagEditor).field = t.value;
       else if (t && t.id === 'fc-te-cs' && state.tagEditor) tagEditorTools(state.tagEditor).cs = !!t.checked;
       else if (t && t.id === 'fc-te-saved' && state.tagEditor) tagEditorTools(state.tagEditor).saved = t.value;
+      else if (t && t.id === 'fc-te-preset' && state.tagEditor) { tagEditorTools(state.tagEditor).nameMask = t.value; const mi = $('fc-te-namemask'); if (mi) mi.value = t.value; }
+      else if (t && t.id === 'fc-te-cover-file' && state.tagEditor) tagCoverFile(t.files && t.files[0]);
+      else if (t && t.dataset && t.dataset.dupGroup !== undefined && state.tagEditor && state.tagEditor.dups && state.tagEditor.dups.keep) { state.tagEditor.dups.keep[Number(t.dataset.dupGroup)] = Number(t.dataset.dupIndex); }
     });
     document.addEventListener('toggle', (e) => {
       const t = e.target;
