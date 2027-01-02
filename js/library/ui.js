@@ -98,11 +98,14 @@
   const DRM_KEY = 'fc-drm-v1';
   const drmSeen = (() => { try { return JSON.parse(localStorage.getItem(DRM_KEY) || '{}'); } catch (e) { return {}; } })();
   const drmOf = (item) => drmSeen[Sources.stateKey(item)];
-  let drmQueue = Promise.resolve();
+  let drmQueue = Promise.resolve(), drmWatch = null;   // checked only when a card's chips come on screen
   function checkDrm(item, chip) {
     if (item.ext !== 'epub' || drmOf(item) !== undefined || !window.FileCraftReader || !window.FileCraftReader.drmOf) return;
     drmQueue = drmQueue.then(async () => {
-      if (drmOf(item) !== undefined) return;
+      /* Only for a card on screen, and never while folders or files are being added. */
+      while (busy) await new Promise((r) => setTimeout(r, 1000));
+      if (drmOf(item) !== undefined || !chip || !chip.isConnected) return;
+
       const blob = await Sources.blobFor(item, false).catch(() => null);
       if (!blob) return;
       drmSeen[Sources.stateKey(item)] = (await window.FileCraftReader.drmOf(blob)) || '';
@@ -314,18 +317,16 @@
     if (window.FileCraftExplorer && window.FileCraftExplorer.refreshLinks) window.FileCraftExplorer.refreshLinks();
     return { message: 'Added ' + lib.name + ' (' + (lib.fileCount || 0) + ' files) to the File library. It shows here and in the Explorer, in its own folders.' };
   };
-  const filesEntries = (files) => ({ files: files.map((x) => ({ file: x, rel: String(x.webkitRelativePath || x.name).split('/').slice(x.webkitRelativePath ? 1 : 0).join('/') || x.name })), dirs: [] });
   const addFolder = () => {
     const B = FL();
     if (B && Sources.canPickFolders()) task(async (p) => intoFileLibrary(await B.addFolderFromHandle(await window.showDirectoryPicker({ mode: 'read' }), '', () => {}), p));
-    else if (B) pickFiles(true, (f) => task(async (p) => { const files = Array.from(f); const top = String(files[0] && files[0].webkitRelativePath || '').split('/')[0] || 'Folder'; return intoFileLibrary(await B.addFolderFromFiles(top, filesEntries(files), '', () => {}), p); }));
+    /* Without folder access (plain http, some browsers) the File library would have to copy every byte into the
+       browser: a whole eBook collection can crash the tab. The Library follows the picked files instead, copying nothing. */
     else if (Sources.canPickFolders()) task((p) => Sources.addFolder(p));
     else pickFiles(true, (f) => task((p) => Sources.addFiles(f, p)));
   };
   const addFiles = () => {
-    const B = FL();
-    if (B) pickFiles(false, (f) => task(async (p) => intoFileLibrary(await B.addFolderFromFiles('Library files ' + new Date().toISOString().slice(0, 10), filesEntries(Array.from(f)), '', () => {}), p)));
-    else pickFiles(false, (f) => task((p) => Sources.addFiles(f, p)));
+    pickFiles(false, (f) => task((p) => Sources.addFiles(f, p)));   // followed where they are; nothing is copied into the browser
   };
 
   /* ---------- actions: other apps can add their own through FileCraftLibCore ---------- */
@@ -651,10 +652,14 @@
         chip.addEventListener('click', go);
         chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
         markChip(chip, it);
-        checkDrm(it, chip);
+        chip.drmItem = it;
         chips.append(chip);
       }
       cover.append(chips);
+      if (!drmWatch && body) drmWatch = new IntersectionObserver((seen) => {
+        for (const s of seen) if (s.isIntersecting) { drmWatch.unobserve(s.target); for (const c of s.target.children) if (c.drmItem) checkDrm(c.drmItem, c); }
+      }, { root: body });
+      if (drmWatch) drmWatch.observe(chips);
     }
     const where = !isGroup && storage(entry);
     if (where) open.append(el('span', { class: 'fc-tsave ' + where.cls, text: where.text, title: 'Found in: ' + places(entry) }));

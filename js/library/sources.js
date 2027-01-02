@@ -314,6 +314,10 @@
     const all = await Store.all('items');
     const result = { added: 0, duplicates: 0, skipped: 0, session: 0 };
     const session = memoryFiles.get(PICKED.id) || new Map();
+    /* Copies kept in the browser have a budget: dragging a whole collection in (plain http has no file handles)
+       must not fill the browser's storage and crash the tab. Past it, files are followed for this visit only. */
+    let copyRoom = 256 * 1024 * 1024;
+    try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); copyRoom = Math.min(copyRoom, ((e.quota || 0) - (e.usage || 0)) * 0.5); } } catch (e) { /* keep the budget */ }
     memoryFiles.set(PICKED.id, session);
     for (const { file, handle } of picks) {
       if (!(forced && Core.canShelve(file.name, forced)) && !Core.shelfFor(file.name, file.name)) { result.skipped++; continue; }
@@ -342,8 +346,9 @@
       if (handle) source.handles[path] = handle;
       else {
         try {
-          if (file.size > KEEP_COPY) throw new Error('too large to copy');
+          if (file.size > KEEP_COPY || file.size > copyRoom) throw new Error('too large to copy');
           await Store.put('covers', 'file\u0001' + item.id, file);
+          copyRoom -= file.size;
         } catch (e) { result.session++; }
       }
       await Store.putItems([item]);

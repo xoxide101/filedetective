@@ -383,13 +383,13 @@
     }
   }
 
-  let pageNoteAt = 0;
   function sourcesFor(item, server, archiveOnly) {
     const shelf = item.shelf;
     const book = shelf !== 'music' && shelf !== 'video';
     const own = (root.FileCraftArt.finders ? root.FileCraftArt.finders(item) : []);
     const out = [];
-    const add = (id, label, run) => out.push({ id, label, run, on: true }); // every engine is ticked to start with; untick what you don't want
+    /* Every site is ticked, except Google Books and Amazon (slow, and rarely the right edition): tick them when needed. */
+    const add = (id, label, run) => out.push({ id, label, run, on: !/^(google|amazon|page-amazon.*|page-google-books.*)$/.test(id) });
     for (const f of own) {
       /* Cover Art Archive, Open Library and Openverse come from the case view; they follow the edited words. */
       const id = /Cover Art/.test(f.label) ? 'caa' : /Open Library/.test(f.label) ? 'openlibrary' : 'openverse';
@@ -454,9 +454,7 @@
       if (engined.has(name)) continue;
       add('page-' + slug(name), name + ' (results page)', async (q) => {
         if (!server) {
-          if (Date.now() - pageNoteAt < 5000) return [];
-          pageNoteAt = Date.now();
-          throw Object.assign(new Error('Results-page sites (Google Images, Magzter, PCL store…) were skipped: reading their pages needs FileCraft’s server on this computer (npm run library). CoverFind and the other sites still searched.'), { whole: true });
+          return [];   // no FileCraft server here (Pages, .8/.41): skipped quietly; the tick’s hover tip says why
         }
         const link = linksFor(shelf, q, mySites()).find(([n]) => n === name);
         if (!link) return [];
@@ -503,7 +501,7 @@
     const byType = el('select', { onchange: () => filter() });
     const fullOnly = el('input', { type: 'checkbox', onchange: () => filter() });
     const accuracy = el('select', { title: 'Hide results that hold fewer of your words', onchange: () => filter() },
-      ...[['0', 'Any'], ['0.5', '50%+ (drop weak)'], ['0.8', '80%+'], ['1', '100%']].map(([value, text]) => el('option', { value, text })));
+      ...[['0', 'Any'], ['0.5', '50%+ (drop weak)'], ['0.8', '80%+'], ['1', '100%']].map(([value, text]) => el('option', { value, text, selected: value === '0.5' })));   // 0.5+ by default, as in CoverFind
     const filters = el('div', { class: 'lib-filters', hidden: true }, el('label', {}, 'Source', bySource), el('label', {}, 'Type', byType), el('label', {}, 'Accuracy', accuracy),
       el('label', { class: 'lib-check' }, fullOnly, 'Only results holding every word'));
     function choices(select, values) {
@@ -552,7 +550,7 @@
         const box = el('input', { type: 'checkbox', onchange: () => ticked.set(s.id, box.checked) });
         box.checked = ticked.has(s.id) ? ticked.get(s.id) : s.on;
         s.box = box;
-        return el('label', { class: 'lib-check' }, box, s.label);
+        return el('label', { class: 'lib-check', title: !server && s.id.startsWith('page-') ? 'Reads this site’s results page with FileCraft’s server on this computer (npm run library). Without it this site is skipped; CoverFind still covers it.' : '' }, box, s.label);
       }));
       /* Select all / Unselect all, so one or two sites are quick to pick. */
       const all = (on) => { for (const s of sources) { s.box.checked = on; ticked.set(s.id, on); } };

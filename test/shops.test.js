@@ -52,3 +52,19 @@ test('library: the EPUB and the PDF of one book share one entry; different autho
   const cal = Core.formatsOf({ id: 'k', ext: 'epub', path: 'Cal/Book - A.epub', formats: ['epub', 'pdf'] });
   assert.deepStrictEqual(cal.map((f) => f.path), ['Cal/Book - A.epub', 'Cal/Book - A.pdf']);
 });
+
+test('reader: scrambled fonts (IDPF embedding) are not DRM; a cut-short ZIP still lists its parts', async () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../js/reader/reader.js'), 'utf8');
+  assert.match(src, /obfuscation\|embedding\|#RC\$\|font/);
+  assert.match(src, /ttf\|otf\|ttc\|woff2\?\|eot/);
+  global.window = global; global.self = global;
+  require('../js/reader/archive.js');
+  const A = global.FileCraftArchive;
+  // mimetype stored entry, then the file stops: no directory at the end
+  const name = Buffer.from('mimetype'), body = Buffer.from('application/epub+zip');
+  const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(0, 8); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(body.length, 22); h.writeUInt16LE(name.length, 26);
+  const z = await A.zip(new Blob([h, name, body, Buffer.from('PK\x03\x04cut')]));
+  assert.strictEqual(z.partial, true);
+  assert.deepStrictEqual(z.entries.map((e) => e.name), ['mimetype']);
+  assert.strictEqual(new TextDecoder().decode(await z.read(z.entries[0])), 'application/epub+zip');
+});

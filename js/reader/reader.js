@@ -96,8 +96,12 @@
       for (const data of Array.from(d.getElementsByTagNameNS('*', 'EncryptedData'))) {
         const m = data.getElementsByTagNameNS('*', 'EncryptionMethod')[0];
         const ref = data.getElementsByTagNameNS('*', 'CipherReference')[0];
-        if (!ref || /obfuscation|#RC$|font/i.test((m && m.getAttribute('Algorithm')) || '')) continue;
-        listed.push(decodeURIComponent(ref.getAttribute('URI') || ''));
+        /* Font scrambling (IDPF 2008/embedding, Adobe #RC) is not DRM: many DRM-free shops (Fanatical…) use it.
+           Only pages and pictures count; fonts are never a lock. */
+        if (!ref || /obfuscation|embedding|#RC$|font/i.test((m && m.getAttribute('Algorithm')) || '')) continue;
+        const uri = decodeURIComponent(ref.getAttribute('URI') || '');
+        if (/\.(ttf|otf|ttc|woff2?|eot)$/i.test(uri) || /\/fonts?\//i.test(uri)) continue;
+        listed.push(uri);
       }
     }
     const kind = rights ? 'Adobe ADEPT' : apple ? 'Apple FairPlay' : 'encrypted pages';
@@ -117,7 +121,7 @@
   async function epubSource(blob) {
     const z = await A().zip(blob);
     const byName = new Map(z.entries.map((e) => [e.name, e]));
-    const read = async (name) => { const e = byName.get(name); if (!e) throw new Error('The book is missing ' + name + '.'); return z.read(e); };
+    const read = async (name) => { const e = byName.get(name); if (!e && z.partial) throw new Error('This copy of the book is cut short (an unfinished download or copy): only ' + z.entries.length + ' of its parts arrived and the pages are missing. Download it again from the shop.'); if (!e) throw new Error('The book is missing ' + name + '.'); return z.read(e); };
     const text = async (name) => decodeText(await read(name));
     const xml = async (name) => new DOMParser().parseFromString(await text(name), 'application/xml');
     const byTag = (d, t) => Array.from(d.getElementsByTagNameNS('*', t));

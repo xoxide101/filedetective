@@ -679,9 +679,6 @@
         a.rel = 'noopener noreferrer';
         about.append(a);
       }
-      if (where === 'front' && (flag === 'generated' || flag === 'unknown')) {
-        about.append(button('Find better art', () => guard(async () => { find.open = true; finder.node.scrollIntoView({ block: 'nearest' }); await finder.search(); })));
-      }
       if (passed) {
         about.append(el('span', 'lib-facts', 'The first page is mostly text, so a made cover is shown instead.'),
           button('Use the page anyway', () => guard(async () => { await set(item, 'front', page, 'first page of the file', { source: 'original' }); draw(); })));
@@ -716,13 +713,33 @@
       tabs.append(label);
     }
 
-    const actions = el('div', 'lib-actions');
+    /* One toolbar, full width: what this face is, then find / make / load / share, each with a small icon and a hover tip. */
+    const tool = (icon, label, tip, fn) => { const b = button('', fn, 'lib-tool'); b.append(el('span', 'lib-tool-i', icon), el('span', null, label)); b.title = tip; return b; };
+    const group = (...kids) => { const g2 = el('div', 'lib-tool-group'); g2.append(...kids); return g2; };
+    const makeBackSpine = () => guard(async () => {
+      const edge = await edgeOf(item);
+      let made = 0;
+      for (const face of ['back', 'spine']) {
+        if (await get(item, face)) continue;   // a real back or spine stays
+        await set(item, face, await toBlob(drawStandIn(item, face, 1400, 0, edge)), 'made from the front in FileCraft', { source: 'generated' });
+        made++;
+      }
+      view = 'wrap'; draw();
+      say(made ? 'Made the ' + (made > 1 ? 'back and spine' : 'missing face') + ' from the front’s colours and title. Load or find a picture to replace either.' : 'This book already has its own back and spine.');
+    });
+    const actions = el('div', 'lib-art-bar');
     actions.append(
-      button('Load picture', () => pickImage((f) => guard(async () => { const where = target(); await set(item, where, f, f.name, { source: 'attached' }); draw(); say('Saved as the ' + where + '.'); }))),
-      button('Load full wrap', () => pickImage((f) => guard(async () => { await setWrap(item, f); view = 'wrap'; draw(); say('Cut into back, spine and front.'); }))),
-      button('Remove my picture', () => guard(async () => { const where = target(); await set(item, where, null); draw(); say('Removed your ' + where + ' picture.'); })),
-      button('Export for ABDGCraft', () => guard(() => exportArt(item))),
-      button('Load an export', () => pickImage((f) => guard(async () => { const n = await importArt(item, f); view = n > 1 ? 'wrap' : 'front'; draw(); say('Loaded ' + n + (n > 1 ? ' pictures.' : ' picture.')); }), '.zip')));
+      about,
+      group(
+        tool('🔍', 'Find art', 'Search every ticked site for this ' + 'face (front, back, spine or a full wrap)', () => guard(async () => { find.open = true; finder.node.scrollIntoView({ block: 'nearest' }); await finder.search(); })),
+        tool('✨', 'Make back + spine', 'Generator: make a back and a spine from the front (its edge colours and the title), for books that have only a front. Real pictures are kept.', makeBackSpine)),
+      group(
+        tool('🖼', 'Load', 'Load a picture from this computer onto the face shown', () => pickImage((f) => guard(async () => { const where = target(); await set(item, where, f, f.name, { source: 'attached' }); draw(); say('Saved as the ' + where + '.'); }))),
+        tool('📖', 'Full wrap', 'Load one flat picture of the whole cover (back, spine, front); it is cut into the three', () => pickImage((f) => guard(async () => { await setWrap(item, f); view = 'wrap'; draw(); say('Cut into back, spine and front.'); }))),
+        tool('✕', 'Remove', 'Remove your picture from the face shown (the original or a made one shows again)', () => guard(async () => { const where = target(); await set(item, where, null); draw(); say('Removed your ' + where + ' picture.'); }))),
+      group(
+        tool('⇪', 'Export', 'Save front, spine and back with their sources as one .art.zip for ABDGCraft', () => guard(() => exportArt(item))),
+        tool('⇩', 'Import', 'Load an .art.zip made by Export (or by ABDGCraft)', () => pickImage((f) => guard(async () => { const n = await importArt(item, f); view = n > 1 ? 'wrap' : 'front'; draw(); say('Loaded ' + n + (n > 1 ? ' pictures.' : ' picture.')); }), '.zip'))));
 
     const finder = root.FileCraftFind.panel({
       item, say, target, wrap: true,
@@ -758,10 +775,13 @@
       sources.push(box);
     }
 
+    /* The long lists fold away: clip-art makers and the hand-search places sit in one closed section. */
+    const more = el('details', 'lib-sources lib-places');
+    more.append(el('summary', null, 'More places to look (clip art, covers, bindings)'), links, ...sources);
     const foot = el('div', 'lib-dialog-foot');
     foot.append(button('Close', () => d.close()));
     d.append(el('h3', null, item.title), sizeLine,
-      tabs, stage, about, actions, status, find, links, ...sources, foot);
+      tabs, stage, actions, status, find, more, foot);
     d.addEventListener('close', () => d.remove());
     (document.querySelector('.lib') || document.body).append(d);
     draw();

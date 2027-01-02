@@ -86,7 +86,7 @@ html.lib-open-page { overflow: hidden; }
 .lib-cover { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card) center / cover no-repeat; }
 .lib-card.square .lib-cover { aspect-ratio: 1; }
 .lib-cover > span { padding: 8px; font-family: var(--serif); font-size: 13px; color: var(--ink-2); text-align: center; overflow-wrap: anywhere; }
-.lib-cover.has-art > span { display: none; }
+.lib-cover.has-art > span:not(.lib-formats) { display: none; }   /* the title hides behind a real cover; the format chips stay */
 .lib-card.is-group .lib-cover { box-shadow: 4px -4px 0 -1px var(--line-2); }
 .lib-open:hover .lib-cover, .lib-open:focus-visible .lib-cover { border-color: var(--amber); }
 .lib-progress { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--amber); }
@@ -210,3 +210,12 @@ html.lib-open-page { overflow: hidden; }
 .lib-foot input[type=range] { width: 140px; }
 .lib-foot .lib-zoom { min-width: 28px; font-weight: 700; }
 .lib-tile-info { min-width: 118px; color: var(--muted, #888); font-variant-numeric: tabular-nums; }
+
+/* Cover dialog toolbar: one full-width row of small grouped tools (wraps on narrow windows). */
+.lib-art-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 6px 8px; border: 1px solid rgba(0,0,0,.12); border-radius: 8px; background: rgba(0,0,0,.03); }
+.lib-art-bar .lib-flag { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; margin: 0; }
+.lib-art-bar .lib-flag select { font-size: 12px; padding: 2px 4px; }
+.lib-tool-group { display: flex; gap: 2px; padding-left: 10px; border-left: 1px solid rgba(0,0,0,.14); }
+.lib-art-bar .lib-tool { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; line-height: 1.2; white-space: nowrap; }
+.lib-tool-i { font-size: 13px; width: 1.1em; text-align: center; }
+.lib-places > summary { cursor: pointer; }

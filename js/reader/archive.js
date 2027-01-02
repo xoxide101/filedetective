@@ -42,7 +42,7 @@
     const tail = await slice(blob, tailStart, blob.size);
     let e = -1;
     for (let i = tail.length - 22; i >= 0; i--) if (u32(tail, i) === 0x06054b50) { e = i; break; }
-    if (e < 0) throw new Error('This is not a readable ZIP archive.');
+    if (e < 0) return zipByLocalHeaders(blob);   // cut short (unfinished download or copy): read what is there
     let count = u16(tail, e + 10), size = u32(tail, e + 12), off = u32(tail, e + 16);
     if (e >= 20 && u32(tail, e - 20) === 0x07064b50) {
       const at = u64(tail, e - 12);
@@ -76,6 +76,39 @@
         const head = await slice(blob, entry.offset, entry.offset + 30);
         const start = entry.offset + 30 + u16(head, 26) + u16(head, 28);
         const raw = await slice(blob, start, start + entry.csize);
+        if (entry.method === 0) return raw;
+        if (entry.method === 8) return inflateRaw(raw, MAX_ENTRY);
+        throw new Error('Unsupported ZIP compression method ' + entry.method + '.');
+      },
+    };
+  }
+
+  /* A ZIP without its directory at the end: walk the entries from the front, as other readers do. */
+  async function zipByLocalHeaders(blob) {
+    if (blob.size > 400 * 1024 * 1024) throw new Error('This is not a readable ZIP archive.');
+    const all = new Uint8Array(await blob.arrayBuffer());
+    if (u32(all, 0) !== 0x04034b50) throw new Error('This is not a readable ZIP archive.');
+    const dec = new TextDecoder();
+    const entries = [];
+    const next = (from) => { for (let i = from; i + 4 <= all.length; i++) if (all[i] === 0x50 && all[i + 1] === 0x4b && all[i + 2] === 3 && all[i + 3] === 4) return i; return -1; };
+    let p = 0;
+    while (p >= 0 && p + 30 <= all.length && u32(all, p) === 0x04034b50 && entries.length < 100000) {
+      const flags = u16(all, p + 6), method = u16(all, p + 8), nl = u16(all, p + 26), el = u16(all, p + 28);
+      const start = p + 30 + nl + el;
+      const name = dec.decode(all.subarray(p + 30, p + 30 + nl));
+      let csize = u32(all, p + 18);
+      const after = next(start + ((flags & 8) || !csize ? 0 : csize));
+      if ((flags & 8) || !csize) csize = Math.max(0, (after < 0 ? all.length : after) - start - ((flags & 8) && after >= 0 ? 16 : 0));
+      if (start + csize > all.length) break;   // the cut-off last entry
+      if (!name.endsWith('/')) entries.push({ name, method, encrypted: !!(flags & 1), csize, size: u32(all, p + 22), offset: p, start });
+      p = after;
+    }
+    if (!entries.length) throw new Error('This is not a readable ZIP archive.');
+    return {
+      entries, partial: true,
+      async read(entry) {
+        if (entry.encrypted) throw new Error('This archive is password protected.');
+        const raw = all.subarray(entry.start, entry.start + entry.csize);
         if (entry.method === 0) return raw;
         if (entry.method === 8) return inflateRaw(raw, MAX_ENTRY);
         throw new Error('Unsupported ZIP compression method ' + entry.method + '.');
