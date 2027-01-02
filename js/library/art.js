@@ -386,38 +386,68 @@
     x.fillStyle = gr; x.fillRect(0, 0, w, h);
   }
 
+  /* Hard 1-pixel (or r-pixel) ring around whatever is drawn on layer: every pixel within r (square, 8-way) of a
+     glyph pixel (alpha ≥ 50%) that is not itself a glyph pixel is painted solid colour onto ctx. No anti-aliasing. */
+  function ringUnder(ctx, layer, colour, r) {
+    const w = layer.width, h = layer.height;
+    const src = layer.getContext('2d').getImageData(0, 0, w, h).data;
+    const on = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) on[i] = src[i * 4 + 3] >= 128 ? 1 : 0;
+    const hz = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let v = 0; for (let d = -r; d <= r && !v; d++) { const xx = x + d; if (xx >= 0 && xx < w && on[y * w + xx]) v = 1; }
+      hz[y * w + x] = v;
+    }
+    const m = /^#?([0-9a-f]{1,2})([0-9a-f]{1,2})([0-9a-f]{1,2})$/i.exec(colour.length === 4 ? '#' + colour[1] + colour[1] + colour[2] + colour[2] + colour[3] + colour[3] : colour);
+    const rgb = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 255, 255];
+    const out = ctx.createImageData(w, h), o = out.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (on[i]) continue;
+      let v = 0; for (let d = -r; d <= r && !v; d++) { const yy = y + d; if (yy >= 0 && yy < h && hz[yy * w + x]) v = 1; }
+      if (v) { o[i * 4] = rgb[0]; o[i * 4 + 1] = rgb[1]; o[i * 4 + 2] = rgb[2]; o[i * 4 + 3] = 255; }
+    }
+    const ring = canvas(w, h); ring.getContext('2d').putImageData(out, 0, 0);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(ring, 0, 0); ctx.restore();
+  }
+
   /* ---------- stand-ins, so every item has all three faces ---------- */
-  function drawStandIn(item, face, height, width, edge) {
+  function drawStandIn(item, face, height, width, edge, outlinePx) {
     const g = geom(item);
     const s = height / g.h;
     const c = canvas(width || (face === 'spine' ? g.spine : g.w) * s, height);
     const x = c.getContext('2d');
     if (edge && face !== 'front') drawEdge(x, edge, c.width, c.height, face);
     else { x.fillStyle = colourFor(item.series || item.album || item.title); x.fillRect(0, 0, c.width, c.height); }
-    x.fillStyle = edge && face !== 'front' ? edge.ink : '#f4efe4';
-    x.strokeStyle = outlineFor(x.fillStyle);
-    x.lineJoin = 'round';
-    x.textBaseline = 'middle';
-    const say = (t, px, py, max, size) => {
-      /* opposite-colour outline (black letters: white ring, white letters: black ring); the letter covers the inner half, so the stroke is wide enough to leave a clear ring outside it */ if (outlineOn()) { x.lineWidth = Math.max(3, size * 0.26); if (max) x.strokeText(t, px, py, max); else x.strokeText(t, px, py); }
-      if (max) x.fillText(t, px, py, max); else x.fillText(t, px, py);
-    };
+    /* The lettering is drawn on its own layer, then given a pixel-exact outline: the glyphs grown by exactly
+       outlinePx on every side (8 directions), hard-edged with no blur, in the opposite colour (black letters: white
+       ring, white letters: black ring), like a bitmap font outline. Saved artwork: 1 px; screen previews (drawn at
+       2×): 2 px = 1 screen pixel. */
+    const lay = canvas(c.width, c.height), t = lay.getContext('2d');
+    t.fillStyle = edge && face !== 'front' ? edge.ink : '#f4efe4';
+    t.strokeStyle = outlineFor(t.fillStyle);
+    t.lineJoin = 'round';
+    t.textBaseline = 'middle';
+    const say = (s, px, py, max) => { if (max) t.fillText(s, px, py, max); else t.fillText(s, px, py); };
     const who = item.artist || item.author || '';
     if (face === 'spine') {
-      const size = Math.max(9, Math.min(c.width * 0.34, height * 0.07));
-      const font = (n) => '600 ' + n + 'px system-ui, "Segoe UI", sans-serif';
-      const fit = spineLines(spineName(item), height * 0.92, (t, n) => { x.font = font(n); return x.measureText(t).width; }, [size, size * 0.9, size * 0.8]);
-      x.translate(c.width / 2, 0);
-      x.rotate(Math.PI / 2);
-      x.font = font(fit.size);
+      const size = Math.max(10, Math.min(c.width * 0.62, height * 0.09));   // big, bold lettering: the spine is mostly title
+      const font = (n) => '800 ' + n + 'px system-ui, "Segoe UI", sans-serif';
+      const fit = spineLines(spineName(item), height * 0.92, (str, n) => { t.font = font(n); return t.measureText(str).width; }, [size, size * 0.9, size * 0.8]);
+      t.translate(c.width / 2, 0);
+      t.rotate(Math.PI / 2);
+      t.font = font(fit.size).replace('600 ', '800 ');
       fit.lines.forEach((line, i) => say(line, height * 0.04, (i - (fit.lines.length - 1) / 2) * fit.size * 1.2, undefined, fit.size));
     } else {
-      x.textAlign = 'center';
-      x.font = '600 ' + Math.round(height * 0.055) + 'px system-ui, sans-serif';
+      t.textAlign = 'center';
+      t.font = '600 ' + Math.round(height * 0.055) + 'px system-ui, sans-serif';
       say(item.title, c.width / 2, height * (face === 'front' ? 0.3 : 0.12), c.width * 0.86, height * 0.055);
-      x.font = Math.round(height * 0.04) + 'px system-ui, sans-serif';
+      t.font = Math.round(height * 0.04) + 'px system-ui, sans-serif';
       if (who) say(who, c.width / 2, height * (face === 'front' ? 0.4 : 0.2), c.width * 0.86, height * 0.04);
     }
+    if (outlineOn()) ringUnder(x, lay, outlineFor(t.fillStyle), outlinePx || (height >= 1000 ? 1 : 2));
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.drawImage(lay, 0, 0);
     return c;
   }
   const standIns = new Map();
@@ -425,7 +455,7 @@
     const height = size ? size.h * 2 : face === 'spine' ? 480 : 640;
     const width = size ? size.w * 2 : 0;
     const k = key(item, face) + '|' + item.title + '|' + width + 'x' + height;
-    if (!standIns.has(k)) standIns.set(k, drawStandIn(item, face, height, width).toDataURL('image/jpeg', 0.85));
+    if (!standIns.has(k)) standIns.set(k, drawStandIn(item, face, height, width).toDataURL('image/png')   /* png: keeps the hard outline pixels crisp */);
     return standIns.get(k);
   }
 
