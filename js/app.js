@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 135;
+  const BUILD = 136;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -908,7 +908,11 @@
       let slug = '';
       try { const cat = window.FileCraftCatalog; slug = (cat && cat.state && cat.state.db) || ''; } catch (e) { /* the database in use */ }
       toast('Recording ' + files.length.toLocaleString('en-US') + ' files of “' + entry.name + '” in the File library…');
-      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly: true });
+      /* A folder Temp could hold keeps copies of its files in the database (they open after a reload); one too big for
+         that is recorded as an index only, so the browser is never filled up. */
+      const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
+      const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
+      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly });
       toast('“' + entry.name + '” is in the File library: ' + (lib.fileCount || files.length).toLocaleString('en-US') + ' files in ' + (lib.folderCount || 0).toLocaleString('en-US') + ' folders.');
       if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
       /* From now on the Explorer shows the database's copy (it survives a refresh); the tab-only one goes. */
@@ -1749,7 +1753,13 @@
     el.hidden = false;
     const temps = tempEntries();
     const curName = (state.lib && state.lib.name) || '';
-    if (temps.length) {
+    /* A folder that is only in this tab (too big for Temp, or from before Build 133) is recorded in the database now. */
+    const pending = temps.filter((e) => e.type === 'folder' && !e.indexed && !e.linkKey);
+    for (const e of pending) indexIntoDb(e);
+    if (temps.length && temps.every((e) => e.indexed)) {
+      el.className = 'fc-temp-note';
+      el.innerHTML = '<b>Recording ' + temps.length + ' folder' + (temps.length === 1 ? '' : 's') + ' in the database…</b> Every folder and file is written to ' + (curName ? '"' + esc(curName) + '"' : 'the database in use') + ', so it stays after a reload.';
+    } else if (temps.length) {
       el.className = 'fc-temp-note';
       el.innerHTML = '<b>' + temps.length + ' item' + (temps.length === 1 ? '' : 's') + ' not in a database yet.</b> Kept in Temp (this browser), also when a database is in use. Right-click to put ' + (temps.length === 1 ? 'it' : 'them') + ' in' + (curName && !(state.lib && state.lib.temp) ? ' a database (in use: "' + esc(curName) + '")' : ' a named database') + '.';
     } else {
