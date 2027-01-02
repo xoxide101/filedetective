@@ -445,7 +445,8 @@
       t.font = Math.round(height * 0.04) + 'px system-ui, sans-serif';
       if (who) say(who, c.width / 2, height * (face === 'front' ? 0.4 : 0.2), c.width * 0.86, height * 0.04);
     }
-    if (outlineOn() && face === 'spine') ringUnder(x, lay,   // the ring is for spines only outlineFor(t.fillStyle), outlinePx || (height >= 1000 ? 1 : 2));
+    /* the ring is for spines only */
+    if (outlineOn() && face === 'spine') ringUnder(x, lay, outlineFor(t.fillStyle), outlinePx || (height >= 1000 ? 1 : 2));
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.drawImage(lay, 0, 0);
     return c;
