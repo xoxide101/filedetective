@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 132;
+  const BUILD = 133;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -890,7 +890,45 @@
     try { if (cat && cat.tempDbName) return cat.tempDbName(); } catch (e) { /* use the default label */ }
     return 'Temp — this browser';
   }
+  /* Every folder added in the Explorer is also recorded in the database in use (File library), as an index of every
+     folder and file, used or not, so the File library, the Library and search all see the same files. */
+  async function indexIntoDb(entry) {
+    const B = window.FileCraftBrowser;
+    if (!B || !B.addFolderFromFiles || entry.linkKey || entry.indexed || entry.type !== 'folder' || !entry.node) return;
+    entry.indexed = true;
+    const files = [];
+    const walk = async (node, rel) => {
+      if (!node.loaded) await loadFolderNode(node);
+      for (const f of node.files || []) if (f.file instanceof Blob) files.push({ file: f.file, rel: (rel ? rel + '/' : '') + f.name });
+      for (const d of node.dirs || []) await walk(d, (rel ? rel + '/' : '') + d.name);
+    };
+    try {
+      await walk(entry.node, '');
+      if (!files.length) return;
+      let slug = '';
+      try { const cat = window.FileCraftCatalog; slug = (cat && cat.state && cat.state.db) || ''; } catch (e) { /* the database in use */ }
+      toast('Recording ' + files.length.toLocaleString('en-US') + ' files of “' + entry.name + '” in the File library…');
+      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly: true });
+      toast('“' + entry.name + '” is in the File library: ' + (lib.fileCount || files.length).toLocaleString('en-US') + ' files in ' + (lib.folderCount || 0).toLocaleString('en-US') + ' folders.');
+      if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
+      /* From now on the Explorer shows the database's copy (it survives a refresh); the tab-only one goes. */
+      await restoreLibraryRoots();
+      if (state.entries.some((e) => e.linkKey && e.name === entry.name)) {
+        const i = state.entries.indexOf(entry);
+        if (i >= 0) {
+          state.entries.splice(i, 1);
+          if (state.active === entry.id) state.active = (state.entries.find((e) => e.linkKey && e.name === entry.name) || {}).id || null;
+          if (entry.tempKey && window.FileCraftCatalog && window.FileCraftCatalog.tempDelete) Promise.resolve(window.FileCraftCatalog.tempDelete(entry.tempKey)).catch(() => {});
+          entry.tempRemoved = true;
+          render();
+        }
+      }
+    } catch (e) {
+      if (!/already in database/i.test((e && e.message) || '')) toast('Could not record “' + entry.name + '” in the File library: ' + ((e && e.message) || e));
+    }
+  }
   function persistEntry(entry) {
+    indexIntoDb(entry);
     const cat = window.FileCraftCatalog;
     if (!cat || typeof cat.tempPut !== 'function' || !entry || entry.hidden) return;
     if (entry.tempKey) { persistEntrySaved(entry); return; }

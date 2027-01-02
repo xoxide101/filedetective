@@ -478,7 +478,7 @@
     const offered = files.length;
     files = await newFilesOnly(db, files, opts && opts.replaceLibId);
     if (offered && !files.length) throw err(409, (offered === 1 ? 'That file is' : 'All ' + offered + ' files are') + ' already in database "' + db.name + '". Not added again.');
-    const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [] };
+    const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [], indexOnly: !!(opts && opts.indexOnly) };
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
     const lib = await addLibrary(db, sourceName || 'Chosen folder', walked, null, onProgress);
     return Object.assign(lib, { skippedDupes: offered - files.length });
@@ -520,7 +520,9 @@
         throw e;
       }
       await putDb(db);
-      if (!handle) await keepCopies(db, lib, walked.files, onProgress);
+      /* Index only (a folder added in the Explorer): every folder and file is recorded, no bytes copied into the browser. */
+      if (!handle && walked.indexOnly) { lib.copies = 'none'; lib.note = 'Index of every folder and file. The files open while this tab is open; add the folder again after a reload to open them.'; }
+      else if (!handle) await keepCopies(db, lib, walked.files, onProgress);
       if (handle) await autoSaveFolderFiles(db);
       await putDb(db);
       scanDone(db, lib);
