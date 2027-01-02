@@ -128,6 +128,9 @@
     return out;
   }
 
+  /* For the Save List's Text & ISBN stage: read a book's own ISBN and keep it where the Dewey dialog looks. */
+  api.fromFile = fromFile; api.saved = read; api.save = save;
+
   let serverCheck = null;
   function congressRelay() {
     if (!serverCheck) serverCheck = !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? Promise.resolve(false)

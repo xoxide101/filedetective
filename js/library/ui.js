@@ -100,6 +100,11 @@
   const drmSeen = (() => { try { return JSON.parse(localStorage.getItem(DRM_KEY) || '{}'); } catch (e) { return {}; } })();
   const drmOf = (item) => drmSeen[Sources.stateKey(item)];
   let drmQueue = Promise.resolve(), drmWatch = null;   // checked only when a card's chips come on screen
+  /* The Save List's Readable stage reads and records verdicts through here, so both share one memory. */
+  window.FileCraftDrm = {
+    of: drmOf,
+    record(item, verdict) { drmSeen[Sources.stateKey(item)] = verdict || ''; try { localStorage.setItem(DRM_KEY, JSON.stringify(drmSeen)); } catch (e) { /* full */ } },
+  };
   function checkDrm(item, chip) {
     if (item.ext !== 'epub' || drmOf(item) !== undefined || !window.FileCraftReader || !window.FileCraftReader.drmOf) return;
     drmQueue = drmQueue.then(async () => {
