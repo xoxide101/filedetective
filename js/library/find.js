@@ -261,6 +261,15 @@
     else if (shelf === 'video') out.push(['TMDB', 'https://www.themoviedb.org/search?query=' + e], ['fanart.tv', 'https://fanart.tv/?s=' + e + '&sect=2']);
     else out.push(['Open Library', 'https://openlibrary.org/search?q=' + e], ['AbeBooks', 'https://www.abebooks.com/servlet/SearchResults?kn=' + e]);
     if (shelf === 'comics') out.push(['Comic Vine', 'https://comicvine.gamespot.com/search/?q=' + e]);
+    if (shelf !== 'music' && shelf !== 'video') out.push(
+      ['NYPL book jackets', 'https://digitalcollections.nypl.org/search/index?utf8=%E2%9C%93&keywords=' + encodeURIComponent(join(text, 'book jacket'))],
+      ['Facsimile Dust Jackets', 'https://www.facsimiledustjackets.com/search?q=' + e],
+      ['Wikimedia Commons', 'https://commons.wikimedia.org/w/index.php?title=Special:MediaSearch&type=image&search=' + e],
+      ['The Met', 'https://www.metmuseum.org/art/collection/search?showOnly=openAccess&q=' + e],
+      ['Pocketmags', 'https://www.pocketmags.com/search?q=' + e], ['DiscountMags', 'https://www.discountmags.com/search?xSearch=' + e], ['Magzter', 'https://www.magzter.com/search/' + e],
+      ['OverDrive / Libby', 'https://www.overdrive.com/search?q=' + e], ['OverDrive magazines', 'https://www.overdrive.com/search?q=' + e + '&f-formatClassification=Magazine'],
+      ['Libby', 'https://libbyapp.com/search/library?query=' + e], ['Walmart', 'https://www.walmart.com/search?q=' + e],
+      ['PCL Publications store', 'https://pclpublications.com/store/'], ['Pocketmags · Papercut', 'https://www.pocketmags.com/publisher/papercut-ltd'], ['Magzter · Papercut', 'https://www.magzter.com/publishers/Papercut-Ltd']);
     out.push(['Internet Archive', 'https://archive.org/search?query=' + e], ['eBay', 'https://www.ebay.com/sch/i.html?_nkw=' + e], ['WorldCat', 'https://search.worldcat.org/search?q=' + e]);
     for (const site of sites || []) { const link = siteLink(site, text); if (link) out.push(link); }
     return out;
@@ -273,14 +282,21 @@
     return first(img && img[1].replace(/&amp;/g, '&')) || first(uriList) || first(text);
   }
 
-  const model = { isbnClean, isbnForms, queryFor, variants, score, rank, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
+  /* CoverFind's answer: every site's candidates, already merged and de-duplicated. */
+  const coverfindResults = (d) => ((d && d.results) || []).filter((r) => r.big || r.cover).map((r) => ({
+    thumb: r.cover || r.big, image: r.big || r.cover, type: r.artworkType || r.binding || 'cover',
+    label: join(r.title, (r.authors || []).length ? '· ' + r.authors.join(', ') : '', r.year ? '(' + r.year + ')' : ''),
+    credit: 'CoverFind · ' + [].concat(r.sources || r.source || []).join('+') + ': ' + (r.page || r.big || r.cover),
+  }));
+
+  const model = { isbnClean, isbnForms, queryFor, variants, score, rank, coverfindResults, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
     archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, SHAPE_CATS, shapeOf, commonsShapeUrl, commonsCategoryUrl, commonsShapeResults, aicUrl, aicResults, clevelandUrl, clevelandResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftFindModel = model;
   if (typeof document === 'undefined') return;
 
   /* ---------- UI ---------- */
-  const KEYS = { discogs: 'fc.discogsToken.v1', tmdb: 'fc.tmdbKey.v1', google: 'fc.googleBooksKey.v1' }; // the Discogs token is shared with the tag editor
+  const KEYS = { discogs: 'fc.discogsToken.v1', tmdb: 'fc.tmdbKey.v1', google: 'fc.googleBooksKey.v1', coverfind: 'fc.coverfindUrl.v1' }; // the Discogs token is shared with the tag editor
   const SITES = 'fc.artSites.v1';
   const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
   const store = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* ignore */ } };
@@ -298,6 +314,19 @@
   }
   const button = (label, fn, cls) => el('button', { type: 'button', class: 'btn sm' + (cls ? ' ' + cls : ''), text: label, onclick: fn });
   const outLink = (label, href) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: label });
+
+  /* CoverFind: your own search tool (fdcraft/tools/coverfind-server.js), which asks every site at once.
+     It answers any page, so FileCraft uses it straight from GitHub Pages too while it runs. */
+  const coverfindBase = () => (stored(KEYS.coverfind) || 'http://localhost:8737').replace(/\/+$/, '');
+  let coverfindCheck = null, coverfindAt = '';
+  function coverfindUp() {
+    if (!coverfindCheck || coverfindAt !== coverfindBase()) {
+      coverfindAt = coverfindBase();
+      const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 3000);
+      coverfindCheck = fetch(coverfindAt + '/health', { signal: ctrl.signal }).then((r) => r.ok).catch(() => false);
+    }
+    return coverfindCheck;
+  }
 
   /* The FileCraft server on this computer can fetch pictures a web page may not read. */
   let serverCheck = null;
@@ -389,12 +418,26 @@
     add('loc', 'Library of Congress', async (q) => locResults(await fetchJson(locUrl(q))), shelf === 'magazines' || shelf === 'newspapers');
     /* Shops and library catalogues: magazines (Papercut's Complete Manuals, Pocketmags) and book shops, for every kind of item,
        since bundles often sell books as magazines. Papercut's store answers the page itself; the others need FileCraft's server. */
+    add('coverfind', 'CoverFind (your search, every site)', async (q) => {
+      const base = coverfindBase(), words = join(q.title, q.who) || q.isbn;
+      let d;
+      try { d = await (await fetch(base + '/find?kind=all&limit=10&q=' + encodeURIComponent(words))).json(); }
+      catch (e) { coverfindCheck = null; throw new Error('is not running at ' + base + '. Start it in fdcraft/tools with: node coverfind-server.js (or set its address under “Your own keys”).'); }
+      return coverfindResults(d);
+    });
+    add('met', 'The Met (open access)', async (q) => {
+      const s = await fetchJson('https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&q=' + encodeURIComponent(join(q.title, q.who)));
+      const objs = await Promise.all(((s && s.objectIDs) || []).slice(0, 16).map((id) => fetchJson('https://collectionapi.metmuseum.org/public/collection/v1/objects/' + id).catch(() => null)));
+      return objs.filter((o) => o && o.isPublicDomain && o.primaryImageSmall).slice(0, 8).map((o) => ({ thumb: o.primaryImageSmall, image: o.primaryImage || o.primaryImageSmall, type: 'artwork',
+        label: join(o.title, o.artistDisplayName ? '· ' + o.artistDisplayName : '', o.objectDate ? '(' + o.objectDate + ')' : ''), credit: 'The Met (public domain): ' + (o.objectURL || '') }));
+    });
     const Shops = root.FileCraftShops;
     if (Shops) for (const [id, e] of Object.entries(Shops.ENGINES)) add(id, e.name, async (q) => {
       const words = join(q.title, q.who) || q.isbn;
       const kind = shelf === 'magazines' ? 'magazine' : 'book';
       if (e.direct) return Shops.read(id, await fetchJson(e.url(words)), words, 12);
-      if (!server) throw new Error('needs FileCraft’s server on this computer (this shop does not answer web pages). Start it with: npm run library (then open FileCraft from the address it shows).');
+      if (!server && await coverfindUp()) return []; // CoverFind asks this shop for you
+      if (!server) throw new Error('needs FileCraft’s server (or your CoverFind search running) on this computer (this shop does not answer web pages). Start it with: npm run library (then open FileCraft from the address it shows).');
       return (await (await relay('/api/art-shop', { engine: id, q: words, kind })).json()).results;
     });
     if (shelf === 'music' && server) add('deezer', 'Deezer', async (q) => deezerResults(await (await relay('/api/art-deezer', { q: join(q.who, q.title) })).json()));
@@ -434,7 +477,9 @@
     const bySource = el('select', { onchange: () => filter() });
     const byType = el('select', { onchange: () => filter() });
     const fullOnly = el('input', { type: 'checkbox', onchange: () => filter() });
-    const filters = el('div', { class: 'lib-filters', hidden: true }, el('label', {}, 'Source', bySource), el('label', {}, 'Type', byType),
+    const accuracy = el('select', { title: 'Hide results that hold fewer of your words', onchange: () => filter() },
+      ...[['0', 'Any'], ['0.5', '50%+ (drop weak)'], ['0.8', '80%+'], ['1', '100%']].map(([value, text]) => el('option', { value, text })));
+    const filters = el('div', { class: 'lib-filters', hidden: true }, el('label', {}, 'Source', bySource), el('label', {}, 'Type', byType), el('label', {}, 'Accuracy', accuracy),
       el('label', { class: 'lib-check' }, fullOnly, 'Only results holding every word'));
     function choices(select, values) {
       const was = select.value;
@@ -445,7 +490,7 @@
       for (const group of results.children) {
         let seen = 0;
         for (const t of group.lastChild.children) {
-          t.hidden = (bySource.value && group.dataset.source !== bySource.value) || (byType.value && t.dataset.type !== byType.value) || (fullOnly.checked && Number(t.dataset.match) < 1);
+          t.hidden = (bySource.value && group.dataset.source !== bySource.value) || (byType.value && t.dataset.type !== byType.value) || (fullOnly.checked && Number(t.dataset.match) < 1) || Number(t.dataset.match) < Number(accuracy.value);
           if (!t.hidden) seen++;
         }
         group.hidden = !seen;
@@ -568,7 +613,8 @@
     const keys = el('details', { class: 'lib-sources' }, el('summary', { text: 'Your own keys' }),
       el('p', { class: 'lib-facts', text: 'Optional, free from each site. Kept in this browser only and sent only to that site.' }),
       ...[['google', 'Google Books API key (books)'], ['discogs', 'Discogs token (music)'], ['tmdb', 'TMDB key (films and TV)']].map(([k, label]) =>
-        el('label', {}, label, el('input', { type: 'password', value: stored(KEYS[k]), autocomplete: 'off', onchange: (e) => { store(KEYS[k], e.target.value.trim()); listSources(); } }))));
+        el('label', {}, label, el('input', { type: 'password', value: stored(KEYS[k]), autocomplete: 'off', onchange: (e) => { store(KEYS[k], e.target.value.trim()); listSources(); } }))),
+      el('label', {}, 'CoverFind address (your search tool)', el('input', { type: 'url', value: stored(KEYS.coverfind), placeholder: 'http://localhost:8737', onchange: (e) => { store(KEYS.coverfind, e.target.value.trim()); coverfindCheck = null; } })));
 
     const links = el('p', { class: 'lib-facts' }, 'Search in your browser, then drag or paste the picture here: ');
     const drawLinks = () => {

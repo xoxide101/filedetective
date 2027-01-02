@@ -35,3 +35,10 @@ test('find: ordering lowers results that carry many extra words', () => {
   assert.ok(Find.rank(q, 'Photoshop Lightroom The Complete Manual') > Find.rank(q, long));
   assert.strictEqual(Find.score(q, long), 1);
 });
+
+test('find: CoverFind answers become results with the big picture and every source named', () => {
+  const r = Find.coverfindResults({ results: [{ title: 'Cloud Computing The Complete Manual', authors: [], cover: 'small.jpg', big: 'big.jpg', sources: ['pocketmags', 'pcl'], page: 'https://p' }, { title: 'no picture' }] });
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(r[0].image, 'big.jpg');
+  assert.ok(r[0].credit.startsWith('CoverFind · pocketmags+pcl'));
+});
