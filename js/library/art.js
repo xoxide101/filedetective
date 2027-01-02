@@ -262,6 +262,7 @@
     return urls.get(k);
   }
   function changed(item) {
+    edgeCache.delete(key(item, 'front'));
     for (const face of FACES) {
       const k = key(item, face);
       if (urls.has(k)) URL.revokeObjectURL(urls.get(k));
@@ -339,15 +340,51 @@
 
   const spineName = (item) => (root.FileCraftLibCore ? root.FileCraftLibCore.spineTitle(item.title) : String(item.title || ''));
 
+  /* ---------- the edge trick (2027-01-01) ----------
+     A paperback (or any book without a wrap) often has only its front. Its cover is one sheet folded round the
+     spine, so the left edge of the front is what carries on round the fold: the leftmost 3 columns of pixels are
+     stretched across the spine and the back. A white scan margin (up to 3% of the width) is skipped first.
+     Returns { img, x0, n, ink } or null; ink is the title colour that reads best on that edge. */
+  const edgeCache = new Map();
+  function edgeOf(item) {
+    const k = key(item, 'front');
+    if (!edgeCache.has(k)) edgeCache.set(k, (async () => {
+      const blob = await get(item, 'front').catch(() => null);
+      if (!blob) return null;
+      const img = await toBitmap(blob);
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return null;
+      const probe = canvas(Math.max(4, Math.ceil(iw * 0.03) + 3), 64);
+      const px = probe.getContext('2d');
+      px.drawImage(img, 0, 0, probe.width, ih, 0, 0, probe.width, 64);
+      const d = px.getImageData(0, 0, probe.width, 64).data;
+      const col = (cx) => { let sum = 0, lo = 255, hi = 0; for (let y = 0; y < 64; y++) { const i = (y * probe.width + cx) * 4, v = (d[i] + d[i + 1] + d[i + 2]) / 3; sum += v; lo = Math.min(lo, v); hi = Math.max(hi, v); } return { mean: sum / 64, spread: hi - lo }; };
+      let x0 = 0;
+      while (x0 < probe.width - 3) { const c = col(x0); if (!(c.mean > 238 && c.spread < 18)) break; x0++; }   /* a flat near-white column is scan margin */
+      let lum = 0; for (let cx = x0; cx < x0 + 3; cx++) lum += col(cx).mean; lum /= 3;
+      return { img, x0: Math.round(x0 * iw / probe.width), n: Math.max(2, Math.min(3, iw)), ink: lum > 150 ? '#1b1f24' : '#f7f3ea' };
+    })().catch(() => null));
+    return edgeCache.get(k);
+  }
+  /* Paints the edge onto a canvas context: stretched, with a soft shade at the fold(s). */
+  function drawEdge(x, e, w, h, face) {
+    const ih = e.img.naturalHeight || e.img.height;
+    x.drawImage(e.img, e.x0, 0, e.n, ih, 0, 0, w, h);
+    const gr = x.createLinearGradient(0, 0, w, 0);
+    if (face === 'spine') { gr.addColorStop(0, 'rgba(0,0,0,.22)'); gr.addColorStop(0.12, 'rgba(0,0,0,0)'); gr.addColorStop(0.88, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.22)'); }
+    else { gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.96, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.18)'); }
+    x.fillStyle = gr; x.fillRect(0, 0, w, h);
+  }
+
   /* ---------- stand-ins, so every item has all three faces ---------- */
-  function drawStandIn(item, face, height, width) {
+  function drawStandIn(item, face, height, width, edge) {
     const g = geom(item);
     const s = height / g.h;
     const c = canvas(width || (face === 'spine' ? g.spine : g.w) * s, height);
     const x = c.getContext('2d');
-    x.fillStyle = colourFor(item.series || item.album || item.title);
-    x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = '#f4efe4';
+    if (edge && face !== 'front') drawEdge(x, edge, c.width, c.height, face);
+    else { x.fillStyle = colourFor(item.series || item.album || item.title); x.fillRect(0, 0, c.width, c.height); }
+    x.fillStyle = edge && face !== 'front' ? edge.ink : '#f4efe4';
     x.textBaseline = 'middle';
     const who = item.artist || item.author || '';
     if (face === 'spine') {
@@ -379,8 +416,15 @@
   /* A face painted onto a node: a stand-in at once, the real art when it is found. */
   function paint(node, item, face, size) {
     node.style.backgroundImage = 'url("' + standInUrl(item, face, size) + '")';
-    urlFor(item, face).then((url) => {
-      if (url) { node.style.backgroundImage = 'url("' + url + '")'; node.classList.add('has-art'); }
+    urlFor(item, face).then(async (url) => {
+      if (url) { node.style.backgroundImage = 'url("' + url + '")'; node.classList.add('has-art'); return; }
+      if (face === 'front') return;
+      const e = await edgeOf(item);   /* no spine or back picture, but a front: carry its left edge round */
+      if (!e) return;
+      const height = size ? size.h * 2 : face === 'spine' ? 480 : 640;
+      node.style.backgroundImage = 'url("' + drawStandIn(item, face, height, size ? size.w * 2 : 0, e).toDataURL('image/jpeg', 0.88) + '")';
+      node.classList.add('edge-art');
+      node.title = 'Made from the front cover’s left edge (its 3 leftmost pixel columns), as a paperback’s cover folds round. Load or find a real ' + face + ' to replace it.';
     });
   }
 
@@ -414,8 +458,15 @@
     const foot = el('span', 'lib-spine-foot');
     for (const f of feet) foot.append(el('span', 'lib-spine-fmt fmt-' + f.toLowerCase().replace(/[^a-z0-9]/g, ''), f.slice(0, 5)));
     b.append(title, foot);
-    urlFor(item, 'spine').then((url) => {
-      if (url) { b.style.backgroundImage = 'url("' + url + '")'; b.classList.add('has-art'); }
+    urlFor(item, 'spine').then(async (url) => {
+      if (url) { b.style.backgroundImage = 'url("' + url + '")'; b.classList.add('has-art'); return; }
+      const e = await edgeOf(item);   /* front only: the spine carries on from the front's left edge, title kept readable */
+      if (!e) return;
+      const c = canvas(size.w, size.h);
+      drawEdge(c.getContext('2d'), e, size.w, size.h, 'spine');
+      b.style.backgroundImage = 'url("' + c.toDataURL('image/jpeg', 0.88) + '")';
+      b.style.color = e.ink;
+      b.classList.add('edge-art');
     });
     return b;
   }
@@ -487,18 +538,19 @@
     const name = safeName(item.title);
     const files = [];
     const art = {};
+    const edge = await edgeOf(item);   /* front only: spine and back carry on from its left edge, as on a real paperback */
     for (const face of FACES) {
       const real = await get(item, face);
-      const blob = real || await toBlob(drawStandIn(item, face, 1400));
+      const blob = real || await toBlob(drawStandIn(item, face, 1400, 0, face === 'front' ? null : edge));
       const jpeg = blob.type === 'image/jpeg' ? blob : await normalise(blob);
       files.push({ name: name + '.' + face + '.jpg', data: new Uint8Array(await jpeg.arrayBuffer()) });
       const own = await chosen(item, face);
       art[face] = {
-        source: real ? await flagOf(item, face) : 'generated', standIn: !real,
+        source: real ? await flagOf(item, face) : edge && face !== 'front' ? 'front edge' : 'generated', standIn: !real, edge: !real && !!edge && face !== 'front',
         credit: (own && own.credit) || '', link: (own && own.link) || '', auto: !!(own && own.auto),
       };
     }
-    const info = { title: item.title, mm: [g.w, g.h, g.spine], art };
+    const info = { title: item.title, author: item.author || '', year: item.year || '', binding: g.binding || '', mm: [g.w, g.h, g.spine], art };
     files.push({ name: name + '.json', data: new TextEncoder().encode(JSON.stringify(info, null, 1)) });
     const zip = await root.FileCraftZip.make(files);
     const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
