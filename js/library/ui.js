@@ -933,6 +933,13 @@
         btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }),
         btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort, reverse, artFilter,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
+        (() => {   /* spine lettering: a fine outline in the opposite colour (on reads better; off = plain) */
+          const on = () => { try { return localStorage.getItem('fc-spine-outline') !== 'off'; } catch (e) { return true; } };
+          const tick = el('input', { type: 'checkbox' }); tick.checked = on();
+          document.documentElement.classList.toggle('fc-no-outline', !tick.checked);
+          tick.addEventListener('change', () => { try { localStorage.setItem('fc-spine-outline', tick.checked ? 'on' : 'off'); } catch (e) { /* storage blocked */ } document.documentElement.classList.toggle('fc-no-outline', !tick.checked); render(); });
+          return el('label', { class: 'lib-tick', title: 'Outline: spine lettering gets a fine outline in the opposite colour (white letters, black outline; black letters, white outline) so it stands out on any art' }, tick, ' Outline');
+        })(),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
       tabs, statusEl, body);
     box.firstChild.firstChild.setAttribute('aria-label', 'Close library, back to files');

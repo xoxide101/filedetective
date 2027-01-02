@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 123** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 124** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 124 gives spine lettering a fine outline in the opposite colour: white letters get a thin black outline, black letters a thin white one, so a title reads on any spine art. The Outline tick beside Spines turns it off; it is on by default.
 
 Build 123 makes dialogs and the reader behave like windows. The title bar has — minimise, ▢ maximise and ✕ close at the top right, the dialog’s own buttons (such as Skip in Find better art) sit beside the title, and the bar stays at the top while you scroll. A minimised window waits at the bottom left and comes back exactly where you were. The reader’s top bar carries the book’s own actions (the same as its ⋯ menu), its bottom bar has First page and a Go to box, and an EPUB cover now fills the same page as the text.
 

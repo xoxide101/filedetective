@@ -74,6 +74,16 @@
     return out;
   }
 
+  /* the polar opposite of a lettering colour, for its fine outline: black round light letters, white round dark ones */
+  function outlineFor(ink) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(ink || ''));
+    const lum = m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : 1;
+    return lum > 0.5 ? '#000' : '#fff';
+  }
+
+  /* Outline on spine lettering: on unless turned off (the Library's Outline tick) */
+  const outlineOn = () => { try { return root.localStorage.getItem('fc-spine-outline') !== 'off'; } catch (e) { return true; } };
+
   function colourFor(text) {
     let h = 2166136261;
     for (const c of String(text || '')) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
@@ -385,7 +395,13 @@
     if (edge && face !== 'front') drawEdge(x, edge, c.width, c.height, face);
     else { x.fillStyle = colourFor(item.series || item.album || item.title); x.fillRect(0, 0, c.width, c.height); }
     x.fillStyle = edge && face !== 'front' ? edge.ink : '#f4efe4';
+    x.strokeStyle = outlineFor(x.fillStyle);
+    x.lineJoin = 'round';
     x.textBaseline = 'middle';
+    const say = (t, px, py, max, size) => {
+      if (outlineOn()) { x.lineWidth = Math.max(1.5, size * 0.14); if (max) x.strokeText(t, px, py, max); else x.strokeText(t, px, py); }
+      if (max) x.fillText(t, px, py, max); else x.fillText(t, px, py);
+    };
     const who = item.artist || item.author || '';
     if (face === 'spine') {
       const size = Math.max(9, Math.min(c.width * 0.34, height * 0.07));
@@ -394,13 +410,13 @@
       x.translate(c.width / 2, 0);
       x.rotate(Math.PI / 2);
       x.font = font(fit.size);
-      fit.lines.forEach((line, i) => x.fillText(line, height * 0.04, (i - (fit.lines.length - 1) / 2) * fit.size * 1.2));
+      fit.lines.forEach((line, i) => say(line, height * 0.04, (i - (fit.lines.length - 1) / 2) * fit.size * 1.2, undefined, fit.size));
     } else {
       x.textAlign = 'center';
       x.font = '600 ' + Math.round(height * 0.055) + 'px system-ui, sans-serif';
-      x.fillText(item.title, c.width / 2, height * (face === 'front' ? 0.3 : 0.12), c.width * 0.86);
+      say(item.title, c.width / 2, height * (face === 'front' ? 0.3 : 0.12), c.width * 0.86, height * 0.055);
       x.font = Math.round(height * 0.04) + 'px system-ui, sans-serif';
-      if (who) x.fillText(who, c.width / 2, height * (face === 'front' ? 0.4 : 0.2), c.width * 0.86);
+      if (who) say(who, c.width / 2, height * (face === 'front' ? 0.4 : 0.2), c.width * 0.86, height * 0.04);
     }
     return c;
   }
@@ -466,6 +482,7 @@
       drawEdge(c.getContext('2d'), e, size.w, size.h, 'spine');
       b.style.backgroundImage = 'url("' + c.toDataURL('image/jpeg', 0.88) + '")';
       b.style.color = e.ink;
+      b.style.setProperty('--spine-line', outlineFor(e.ink));
       b.classList.add('edge-art');
     });
     return b;
