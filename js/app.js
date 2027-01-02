@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 150;
+  const BUILD = 151;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -231,6 +231,25 @@
     if (kind === 'error' || kind === 'problem') { debugErrors++; slCount.hidden = false; slCount.textContent = debugErrors > 99 ? '99+' : String(debugErrors); }
     if (kind === 'note' || kind === 'error') { slMsg.textContent = String(text); slMsg.title = String(text); }
   };
+  /* Another FileCraft tab on the same browser shares the same database: two scans at once can overwrite each
+     other's saves. Tabs say hello on a channel; if another answers, the status line warns (and the Debug log notes it). */
+  try {
+    const me = Math.random().toString(36).slice(2), others = new Map();
+    const ch = new BroadcastChannel('filecraft-tabs');
+    const warn = bar.querySelector('.fc-sl-msg');
+    const show = () => {
+      for (const [k, t] of others) if (Date.now() - t > 7000) others.delete(k);
+      let el = document.getElementById('fc-sl-tabs');
+      if (!others.size) { if (el) el.remove(); return; }
+      if (!el) { el = document.createElement('span'); el.id = 'fc-sl-tabs'; el.style.cssText = 'color:#fff;background:#b03a2e;border-radius:4px;padding:0 6px;font-weight:700'; bar.insertBefore(el, warn); debugLog('note', 'FileCraft is open in another tab too'); }
+      el.textContent = '⚠ open in ' + (others.size + 1) + ' tabs';
+      el.title = 'FileCraft is open in ' + (others.size + 1) + ' tabs of this browser. They share one database: scanning in two tabs at once can overwrite each other. Keep one tab.';
+    };
+    ch.onmessage = (e) => { if (e.data && e.data.id && e.data.id !== me) { others.set(e.data.id, Date.now()); if (e.data.hello) ch.postMessage({ id: me }); show(); } };
+    ch.postMessage({ id: me, hello: true });
+    setInterval(() => { ch.postMessage({ id: me }); show(); }, 3000);
+    window.addEventListener('pagehide', () => ch.close());
+  } catch (e) { /* no BroadcastChannel */ }
   const PH = { reading: 'Reading the folder', listed: 'File scan saved', scanning: 'File scan', saving: 'Saving', done: 'Done' };
   window.addEventListener('fc-scan-progress', (e) => {
     const d = e.detail || {}, ph = d.phase || '';
