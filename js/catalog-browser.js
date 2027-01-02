@@ -252,7 +252,9 @@
         sha256 = Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, '0')).join('');
       } catch (e) { /* no hash */ }
     }
-    const qhash = !sha256 && window.FileCraftDupes ? await window.FileCraftDupes.quickHash(file) : '';
+    /* The quick fingerprint reads the END of the file too; on a cloud drive that downloads the whole file, so a very
+       large folder leaves it to the duplicates job. */
+    const qhash = !sha256 && !headOnly && window.FileCraftDupes ? await window.FileCraftDupes.quickHash(file) : '';
     return { name, relPath, ext, kind, mime, size: file.size || 0, mtimeMs: Math.round(file.lastModified || Date.now()), sha256, qhash, text, textSource, textState, textNote, ocr: false };
   }
 
@@ -356,13 +358,21 @@
     for (const rec of todo) {
       const it = byRel.get(rec.relPath);
       try {
-        const info = await readFileInfo(it.file, it.rel, lib.headOnly);   // a very large folder: the first 64 KB tells what a file is
-        Object.assign(rec, info, { id: rec.id, deep: true });
+        /* One slow file (a cloud drive fetching it) never stops the scan: after 15 seconds it is left for later
+           (deep stays false, so the next Rescan tries it again) and the scan goes on. */
+        let timer;
+        const info = await Promise.race([
+          readFileInfo(it.file, it.rel, lib.headOnly),
+          new Promise((ok) => { timer = setTimeout(() => ok(null), 15000); }),
+        ]);
+        clearTimeout(timer);
+        if (info) Object.assign(rec, info, { id: rec.id, deep: true });
+        else { rec.textNote = 'Slow to read (cloud drive?): left for later.'; errors.push(it.rel + ': slow to read, left for later'); }
       } catch (e) { errors.push(it.rel + ': ' + ((e && e.message) || e)); rec.deep = true; rec.textState = 'error'; rec.textNote = 'Could not be read.'; }
       place(rec, it.rel);
       deepDone++; done = deepDone;
       if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: deepDone, total: todo.length }); } catch (e) { /* ignore */ } }
-      if (deepDone % (lib.headOnly ? 5 : 25) === 0 || deepDone === todo.length) scanReport(db, lib, { phase: 'scanning', deep: true, done: deepDone, total: todo.length, reused, current: it.rel, problems: errors.length, errors });
+      if (deepDone % (lib.headOnly ? 5 : 25) === 0 || deepDone === todo.length || Date.now() - lastSave > 1000) scanReport(db, lib, { phase: 'scanning', deep: true, done: deepDone, total: todo.length, reused, current: it.rel, problems: errors.length, errors });
       if (Date.now() - lastSave > 4000) await checkpoint();
     }
     db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));

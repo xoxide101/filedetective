@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 142;
+  const BUILD = 143;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -237,6 +237,7 @@
     const name = (d.phase === 'scanning' && d.deep) ? 'Deep scan' : (PH[ph] || ph);
     slDot.hidden = !ph || ph === 'done' || ph === 'listed';
     slRun.textContent = name + (d.done != null ? ': ' + Number(d.done).toLocaleString('en-US') + (d.total ? ' of ' + Number(d.total).toLocaleString('en-US') : '') + ' files' : '') + (d.problems ? ' · ' + d.problems + ' problems' : '');
+    if (d.current && ph !== 'done') { slMsg.textContent = '⟶ ' + d.current; slMsg.title = d.current; }
     if (ph === 'done') setTimeout(() => { if (slDot.hidden) slRun.textContent = 'Idle · last: ' + slRun.textContent; }, 4000);
   });
   function toast(msg) {
@@ -1039,7 +1040,7 @@
             entry.tempSkip = true;
             if (!state.tempWarned) {
               state.tempWarned = true;
-              toast('This folder is too large to keep in Temp (' + TEMP_MAX_FILES.toLocaleString('en-US') + ' files or ' + Hash.size(TEMP_MAX_BYTES) + ' at most). It stays in this tab only.');
+              toast('This folder is too large to keep in Temp (' + TEMP_MAX_FILES.toLocaleString('en-US') + ' files or ' + Hash.size(TEMP_MAX_BYTES) + ' at most), so copies of its files are not kept; it is still recorded in the database and opens from its folder.');
             }
             return;
           }
