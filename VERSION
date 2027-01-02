@@ -1,4 +1,5 @@
-FileCraft v1 (Build 136)
+FileCraft v1 (Build 137)
+- Build 137: format chips show just the format (the number of copies stays under the title); while a folder is recorded in the database the note counts the files done.
 - Build 136: a folder held only by the open tab (too big for Temp, or added before Build 133) is recorded in the database on its own, so it stays after a reload; a folder Temp could hold keeps copies of its files in the database (they open after a reload), one too big is kept as an index of every folder and file.
 - Build 135: the Library shows its books straight away; the check for identical copies runs afterwards in the background (it had to read every same-sized file first, which on a large collection left the shelves empty for a long time).
 - Build 134: DRM marks saved by Build 130 (when scrambled fonts still counted as DRM) are cleared, so those books are checked again with the fixed rule; a format that will not open in the reader opens the same book in its other format (the PDF of a locked EPUB) straight away, or offers each one when there are several.

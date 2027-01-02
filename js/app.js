@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 136;
+  const BUILD = 137;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -931,6 +931,12 @@
       if (!/already in database/i.test((e && e.message) || '')) toast('Could not record “' + entry.name + '” in the File library: ' + ((e && e.message) || e));
     }
   }
+  /* While a folder is being recorded, the note says how far it has got. */
+  window.addEventListener('fc-scan-progress', (e) => {
+    const d = e.detail || {}, el = $('fc-temp-note');
+    if (!el || !state.entries.some((x) => x.indexed && !x.linkKey) || !d.total) return;
+    if (d.phase === 'scanning') { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>Recording in the database: ' + (d.done || 0).toLocaleString('en-US') + ' of ' + d.total.toLocaleString('en-US') + ' files…</b> Keep this tab open until it finishes; after that the folder stays after a reload.'; }
+  });
   function persistEntry(entry) {
     indexIntoDb(entry);
     const cat = window.FileCraftCatalog;

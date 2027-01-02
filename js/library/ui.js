@@ -689,7 +689,7 @@
         chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
         markChip(chip, it);
         const twins = it.copies || (it === entry ? entry.copies : null);
-        if (twins && twins.length) { chip.append(el('small', { text: ' ×' + (twins.length + 1) })); chip.title = (chip.title ? chip.title + '\n' : '') + 'Identical copies: ' + twins.join(', '); }
+        if (twins && twins.length) chip.title = (chip.title ? chip.title + '\n' : '') + 'Identical copies: ' + twins.join(', ');   // the count is under the title
         chip.drmItem = it;
         chips.append(chip);
       }
