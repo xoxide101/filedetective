@@ -306,6 +306,6 @@ test('CHANGES.md and code cover name search hits for non-text files (Build 114)'
   assert.ok(doc.includes('| **A31** |') && doc.includes('| A31 |') && doc.includes('name hit'), 'doc A31 and code map');
   assert.ok(cat.includes('/* Build 114: every scanned file is a name hit') && cat.includes("{ text: '', nameOnly: true }") && cat.includes('tooBig: true'), 'histFolderScan name-only docs');
   assert.ok(app.includes("r.nameOnly && !r.inText ? ' · name only' : ''"), 'app shows name only on non-text hits');
-  assert.ok(/\.\/js\/catalog-browser\.js\?v=11[4-9]/.test(idx) && /id="fc-build">Build 1(1[4-9]|[2-9]\d)</.test(idx), 'index Build 114 or later');
+  assert.ok(/\.\/js\/catalog-browser\.js\?v=(11[4-9]|1[2-9]\d|[2-9]\d\d)/.test(idx) && /id="fc-build">Build 1(1[4-9]|[2-9]\d)</.test(idx), 'index Build 114 or later');
   assert.ok(read('README.md').includes('name hits') && doc.includes('found by name only'), 'docs mention name hits');
 });
