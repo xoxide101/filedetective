@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 147;
+  const BUILD = 148;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -234,7 +234,7 @@
   const PH = { reading: 'Reading the folder', listed: 'File scan saved', scanning: 'File scan', saving: 'Saving', done: 'Done' };
   window.addEventListener('fc-scan-progress', (e) => {
     const d = e.detail || {}, ph = d.phase || '';
-    const name = (d.phase === 'scanning' && d.deep) ? 'Deep scan' : (PH[ph] || ph);
+    const name = ph === 'savelist' ? 'Save List · ' + (d.section || '') : (d.phase === 'scanning' && d.deep) ? 'Identify' : (PH[ph] || ph);
     slDot.hidden = !ph || ph === 'done' || ph === 'listed';
     slRun.textContent = name + (d.done != null ? ': ' + Number(d.done).toLocaleString('en-US') + (d.total ? ' of ' + Number(d.total).toLocaleString('en-US') : '') + ' files' : '') + (d.problems ? ' · ' + d.problems + ' problems' : '');
     if (d.current && ph !== 'done') { slMsg.textContent = '⟶ ' + d.current; slMsg.title = d.current; }

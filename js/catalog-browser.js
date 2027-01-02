@@ -349,6 +349,7 @@
       recs.push(rec); seen.add(it.rel); byRel.set(it.rel, it);
     }
     done = 0;
+    lib.listed = files.length; lib.listedFolders = folderMap.size; lib.listedAt = Date.now();   // what the Save List checks against
     await checkpoint();   // the file scan is saved before anything is opened
     scanReport(db, lib, { phase: 'listed', done: recs.length, total: files.length, folders: folderMap.size, reused, problems: errors.length, errors,
       text: lib.name + ': file scan saved · ' + recs.length.toLocaleString('en-US') + ' files in ' + folderMap.size.toLocaleString('en-US') + ' folders. Deep scan next.' });
@@ -765,6 +766,126 @@
       await putDb(db);
     } finally { activeScans.delete(scanKey(db, lib)); }
     return Object.assign(libOut(db, lib), { loaded: counts, dbFile: lib.dbFile });
+  }
+
+  /* ---------- Save List: each stage of a source, shown done only after a check ---------- */
+  const BOOK_EXT = new Set(['epub', 'pdf', 'mobi', 'azw', 'azw3', 'kfx', 'fb2', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'cbt', 'cba']);
+  /* One key per book across formats: the file name without its type, dates, format words and punctuation. */
+  function bookKeyOf(name) {
+    return String(name || '').toLowerCase()
+      .replace(/\.[a-z0-9]{2,5}$/, '')
+      .replace(/-?\d{4}-\d{2}-\d{2}t\d{2}-\d{2}-\d{2}z?/g, ' ')
+      .replace(/[\s_.(\[-]*(epub|pdf|mobi|azw3?|kfx|cbz|cbr|ebook|e-book|retail|scan)[\s_.)\]-]*$/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  const slRunning = new Set();
+  function saveList(db, lib) {
+    const recs = db.files.filter((f) => f.libraryId === lib.id);
+    const folders = db.folders.filter((f) => f.libraryId === lib.id);
+    const scanning = activeScans.has(scanKey(db, lib));
+    const since = lib.listedAt || lib.lastScanAt || 0;
+    const fresh = (t) => !!t && t >= since;
+    const n = (v) => Number(v || 0).toLocaleString('en-US');
+    const out = [];
+    /* 1 Files: every file in the folder listing has a record, and every record sits in a known folder */
+    const total = lib.listed != null ? lib.listed : (lib.scanTotal || recs.length);
+    const folderSet = new Set(folders.map((f) => f.relPath));
+    const lost = recs.filter((r) => r.folderRel && !folderSet.has(r.folderRel)).length;
+    let st1 = 'ok', note1 = 'Verified: ' + n(recs.length) + ' records = ' + n(total) + ' files in the folder listing, in ' + n(folders.length) + ' folders.';
+    if (!recs.length && scanning) { st1 = 'run'; note1 = 'Listing the folder…'; }
+    else if (recs.length !== total) { st1 = scanning ? 'run' : 'bad'; note1 = n(recs.length) + ' records, but the folder listing had ' + n(total) + ' files.' + (scanning ? '' : ' Press Carry on to scan again.'); }
+    else if (lost) { st1 = 'bad'; note1 = n(lost) + ' files point to a folder that is not recorded.'; }
+    out.push({ id: 'files', n: 1, label: 'Files', what: 'every file and folder listed and saved', state: st1, done: recs.length, total, note: note1, action: st1 === 'bad' ? 'identify' : '' });
+    /* 2 Explorer: checked by the page (the Explorer shows the database copy with the same count) */
+    out.push({ id: 'explorer', n: 2, label: 'Explorer', what: 'the tree shown from the database', state: st1 === 'ok' ? 'check' : 'wait', done: 0, total: recs.length, note: st1 === 'ok' ? '' : 'Waits for Files.' });
+    /* 3 Identify: every file opened once to tell what it really is */
+    const deep = recs.filter((r) => r.deep !== false).length;
+    const slow = recs.filter((r) => r.deep === false && /slow/i.test(r.textNote || '')).length;
+    let st3 = 'wait', note3 = 'Waits for Files.';
+    if (st1 === 'ok') {
+      if (deep === recs.length) { st3 = 'ok'; note3 = 'Verified: all ' + n(recs.length) + ' files identified.'; }
+      else if (scanning) { st3 = 'run'; note3 = n(recs.length - deep) + ' files still to open' + (slow ? ' (' + n(slow) + ' slow, left for later)' : '') + '.'; }
+      else { st3 = 'bad'; note3 = n(recs.length - deep) + ' files not identified yet' + (slow ? ' (' + n(slow) + ' were slow: cloud drive?)' : '') + '. Press Carry on.'; }
+    }
+    out.push({ id: 'identify', n: 3, label: 'Identify', what: 'what each file really is', state: st3, done: deep, total: recs.length, note: note3, action: st3 === 'bad' ? 'identify' : '' });
+    const gate = (id, label, what, data, okNote) => {
+      let state = 'wait', note = 'Waits for Identify.', action = '';
+      if (slRunning.has(scanKey(db, lib) + ':' + id)) { state = 'run'; note = 'Working…'; }
+      else if (st3 === 'ok') {
+        if (!data || !fresh(data.at)) { state = 'ready'; note = 'Ready to run.'; action = id; }
+        else if (data.failed) { state = 'bad'; note = n(data.failed) + ' files could not be read for this check. ' + okNote(data); action = id; }
+        else { state = 'ok'; note = 'Verified: ' + okNote(data); }
+      }
+      out.push({ id, n: out.length + 1, label, what, state, done: data && fresh(data.at) ? (data.checked || 0) : 0, total: data ? (data.candidates || 0) : 0, note, action });
+    };
+    const sl = lib.sl || {};
+    /* 4 Duplicates: the same file twice (same size and same fingerprint), across the whole database */
+    gate('dupes', 'Duplicates', 'the same file twice', sl.dupes, (d) => n(d.candidates) + ' same-size files fingerprinted: ' + n(d.groups) + (d.groups === 1 ? ' set' : ' sets') + ' of copies, ' + n(d.files) + (d.files === 1 ? ' file' : ' files') + ' in this source ' + (d.files === 1 ? 'has' : 'have') + ' a copy.');
+    /* 5 Formats: the same book in several formats (EPUB + PDF + CBZ…) */
+    gate('formats', 'Formats', 'the same book in several formats', sl.formats, (d) => n(d.books) + ' books from ' + n(d.files) + ' book files; ' + n(d.multi) + (d.multi === 1 ? ' book comes' : ' books come') + ' in more than one format.');
+    /* 6–8 are not joined to the Save List yet: they say what is known, honestly */
+    out.push({ id: 'artwork', n: 6, label: 'Artwork', what: 'covers, spines, backs', state: 'later', done: 0, total: 0, note: 'Covers are made in the Library as you browse; joining the Save List is next.' });
+    out.push({ id: 'readable', n: 7, label: 'Readable', what: 'DRM, broken or cut-short books', state: 'later', done: 0, total: 0, note: 'Checked when covers are made in the Library; joining the Save List is next.' });
+    const withText = recs.filter((r) => r.textChars > 0).length;
+    out.push({ id: 'text', n: 8, label: 'Text & ISBN', what: 'searchable text', state: 'later', done: withText, total: recs.length, note: n(withText) + ' files have searchable text so far; reading text from books and finding ISBNs is not built yet.' });
+    return out;
+  }
+  async function runDupes(db, lib) {
+    const D = window.FileCraftDupes;
+    if (!D) throw err(500, 'The fingerprint part is not loaded.');
+    const bySize = new Map();
+    for (const f of db.files) { if (!(f.size > 0)) continue; if (!bySize.has(f.size)) bySize.set(f.size, []); bySize.get(f.size).push(f); }
+    const cands = [];
+    for (const g of bySize.values()) if (g.length > 1 && g.some((f) => f.libraryId === lib.id)) cands.push(...g);
+    let checked = 0, failed = 0, lastSave = Date.now();
+    for (const f of cands) {
+      if (!f.qhash) {
+        const owner = db.libraries.find((l) => l.id === f.libraryId);
+        try {
+          let timer;
+          const blob = owner ? await Promise.race([openBlobDeep(db, owner, f.relPath, 0, f.name, f.mime, f.mtimeMs, true), new Promise((ok) => { timer = setTimeout(() => ok(null), 20000); })]) : null;
+          clearTimeout(timer);
+          const h = blob ? await Promise.race([D.quickHash(blob), new Promise((ok) => setTimeout(() => ok(''), 20000))]) : '';
+          if (h) f.qhash = h; else failed++;
+        } catch (e) { failed++; }
+      }
+      checked++;
+      scanReport(db, lib, { phase: 'savelist', section: 'Duplicates', done: checked, total: cands.length, current: f.relPath });
+      if (Date.now() - lastSave > 4000) { await putDb(db); lastSave = Date.now(); }
+    }
+    const groups = new Map();
+    for (const f of cands) { if (!f.qhash) continue; const k = f.size + ':' + f.qhash; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+    let sets = 0;
+    for (const f of db.files) if (f.dupGroup && cands.indexOf(f) < 0 && f.libraryId === lib.id) delete f.dupGroup;
+    for (const [k, g] of groups) { if (g.length > 1) { sets++; g.forEach((f) => { f.dupGroup = k; }); } else delete g[0].dupGroup; }
+    const files = db.files.filter((f) => f.libraryId === lib.id && f.dupGroup).length;
+    lib.sl = Object.assign(lib.sl || {}, { dupes: { at: Date.now(), candidates: cands.length, checked, failed, groups: sets, files } });
+    scanReport(db, lib, { phase: 'savelist-done', section: 'Duplicates' });
+    scanState.delete(scanKey(db, lib));
+  }
+  function runFormats(db, lib) {
+    const books = db.files.filter((f) => f.libraryId === lib.id && BOOK_EXT.has(String(f.ext || '').toLowerCase()));
+    const byKey = new Map();
+    for (const f of books) {
+      const k = bookKeyOf(f.name) || f.name.toLowerCase();
+      f.bookKey = k;
+      if (!byKey.has(k)) byKey.set(k, new Set());
+      byKey.get(k).add(String(f.ext).toLowerCase());
+    }
+    const multi = Array.from(byKey.values()).filter((x) => x.size > 1).length;
+    lib.sl = Object.assign(lib.sl || {}, { formats: { at: Date.now(), candidates: books.length, checked: books.length, failed: 0, books: byKey.size, files: books.length, multi } });
+  }
+  async function runSaveList(db, lib, section) {
+    if (section === 'identify') return rescanLibrary(db, lib);
+    const key = scanKey(db, lib) + ':' + section;
+    if (slRunning.has(key)) throw err(409, 'That check is already running.');
+    slRunning.add(key);
+    try {
+      if (section === 'dupes') await runDupes(db, lib);
+      else if (section === 'formats') runFormats(db, lib);
+      else throw err(400, 'Unknown Save List section.');
+      await putDb(db);
+    } finally { slRunning.delete(key); }
   }
 
   async function rescanLibrary(db, lib) {
@@ -2094,6 +2215,11 @@
           return { ok: true, removed: name, keptFiles: true };
         }
         throw err(405, 'Method not allowed.');
+      }
+      if (sub === 'savelist' && method === 'GET') return { library: libOut(db, lib), sections: saveList(db, lib) };
+      if (sub === 'savelist' && method === 'POST') {
+        await runSaveList(db, lib, String((body && body.section) || ''));
+        return { library: libOut(db, lib), sections: saveList(db, lib) };
       }
       if (sub === 'rescan' && method === 'POST') {
         if (lib.source === 'pull') throw err(400, 'This source is pulled from another database. Press Pull again to refresh it.');
