@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 124** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 125** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 125 keeps one set of files on every side of FileCraft. Every File library source now shows in the Explorer as a folder with the folder structure it was added with. These are links to the same files, not copies, and they follow sources being added or removed. The Library’s Add folder and Add files save into the File library as well, so whatever you add anywhere shows everywhere. You can also drop a picture straight onto a Library card to make it that book’s front cover (marked Attached), and a PDF or comic cover is now drawn at the same size as the first page you read.
 
 Build 124 gives spine lettering a fine outline in the opposite colour: white letters get a thin black outline, black letters a thin white one, so a title reads on any spine art. The Outline tick beside Spines turns it off; it is on by default.
 

@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 124;
+  const BUILD = 125;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -128,7 +128,8 @@
   /* Library mode follows what is loaded here. */
   let casesRestored;
   const restored = new Promise((resolve) => { casesRestored = resolve; });
-  window.FileCraftCases = async () => { await restored; return { entries: state.entries, load: loadFolderNode }; };
+  /* Only your own case files: File library folders shown in the Explorer are links to the same files the Library already follows. */
+  window.FileCraftCases = async () => { await restored; return { entries: state.entries.filter((e) => !e.linkKey), load: loadFolderNode }; };
 
   const state = {
     entries: [],
@@ -984,6 +985,97 @@
     wrap(root, '/' + rootName);
     return root;
   }
+  /* The File library's sources shown in the Explorer as folders, with the folder structure they were added with.
+     They are links, not copies: nothing goes into Temp, and a file is read from its source only when it is opened.
+     The Library shows the same files on its shelves, so every side of FileCraft holds the same items. */
+  function libraryTreeRoot(rootName, files, open) {
+    const root = { name: rootName, isDirectory: true, isFile: false, children: new Map() };
+    for (const f of files) {
+      const parts = String(f.rel || f.name).split('/').filter(Boolean);
+      if (!parts.length) continue;
+      let dir = root;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!dir.children.has(parts[i])) dir.children.set(parts[i], { name: parts[i], isDirectory: true, isFile: false, children: new Map() });
+        dir = dir.children.get(parts[i]);
+      }
+      const leaf = parts[parts.length - 1];
+      dir.children.set(leaf, { name: leaf, isDirectory: false, isFile: true, dir, lib: f });
+    }
+    const wrap = (d, fullPath) => {
+      d.fullPath = fullPath;
+      if (!d.isDirectory) {
+        const f = d.lib;
+        delete d.lib;
+        d.file = (ok, bad) => {
+          Promise.resolve(open(f.id, false)).then((blob) => {
+            if (!blob) throw new Error('This file is not reachable now. Open its source in the File library to allow it.');
+            ok(blob instanceof File ? blob : new File([blob], f.name, { type: blob.type || '', lastModified: f.mtime || Date.now() }));
+          }).catch((e) => { if (bad) bad(e); });
+        };
+        return;
+      }
+      d.createReader = () => {
+        let done = false;
+        const list = Array.from(d.children.values()).sort((a, b) =>
+          (a.isDirectory === b.isDirectory ? 0 : a.isDirectory ? -1 : 1) ||
+          String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' }));
+        return { readEntries(ok) { setTimeout(() => { if (done) ok([]); else { done = true; ok(list); } }, 0); } };
+      };
+      for (const ch of d.children.values()) wrap(ch, fullPath + '/' + ch.name);
+    };
+    countFolderTree(root);
+    wrap(root, '/' + rootName);
+    return root;
+  }
+  let libraryRootsBusy = null;
+  function restoreLibraryRoots() {
+    if (libraryRootsBusy) return libraryRootsBusy;
+    libraryRootsBusy = (async () => {
+      const B = window.FileCraftBrowser;
+      if (!B || typeof B.libraryFiles !== 'function' || typeof B.api !== 'function') return;
+      let dbs = [];
+      try { dbs = ((await B.api('/api/databases')) || {}).databases || []; } catch (e) { return; }
+      const present = new Set();
+      let changed = false;
+      for (const db of dbs) {
+        let lib;
+        try { lib = await B.libraryFiles(db.slug); } catch (e) { continue; }
+        const groups = new Map();
+        for (const f of lib.files || []) {
+          const i = f.path.indexOf('/');
+          const top = i < 0 ? 'Files' : f.path.slice(0, i);
+          if (!groups.has(top)) groups.set(top, []);
+          groups.get(top).push({ id: f.id, name: f.name, size: f.size, mtime: f.mtime, rel: i < 0 ? f.path : f.path.slice(i + 1) });
+        }
+        for (const [top, files] of groups) {
+          const linkKey = db.slug + '|' + top;
+          present.add(linkKey);
+          const old = state.entries.find((e) => e.linkKey === linkKey);
+          if (old && old.linkCount === files.length) continue;
+          const root = libraryTreeRoot(top, files, lib.open);
+          const node = makeFolderNode(top, '', top, root, null, 0);
+          const size = files.reduce((t, f) => t + (f.size || 0), 0);
+          const entry = { id: ++state.seq, type: 'folder', name: top, node, openPath: '', file: null, size, mtime: Date.now(), verdict: null, hashes: null, facts: [], zip: null, zipError: null, error: null, docPromise: null,
+            linkKey, linkCount: files.length, tempSkip: true, fullPath: 'File library: ' + db.name + ' / ' + top, savedIn: [{ slug: db.slug, name: db.name, libId: 0 }] };
+          if (old) state.entries.splice(state.entries.indexOf(old), 1, entry); else state.entries.push(entry);
+          changed = true;
+        }
+      }
+      for (let i = state.entries.length - 1; i >= 0; i--) {
+        const e = state.entries[i];
+        if (e.linkKey && !present.has(e.linkKey)) { state.entries.splice(i, 1); if (state.active === e.id) state.active = null; changed = true; }
+      }
+      if (!changed) return;
+      if (!activeEntry() && state.entries.length) state.active = state.entries[0].id;
+      render();
+      renderSidebar();   // render() leaves the tree alone when nothing is left in it
+      refreshDbBar();
+    })().finally(() => { libraryRootsBusy = null; });
+    return libraryRootsBusy;
+  }
+  window.addEventListener('fc-scan-progress', (e) => { if (e.detail && e.detail.phase === 'done') setTimeout(restoreLibraryRoots, 300); });
+  window.FileCraftExplorer = Object.assign(window.FileCraftExplorer || {}, { refreshLinks: restoreLibraryRoots, links: () => state.entries.filter((e) => e.linkKey).map((e) => ({ key: e.linkKey, name: e.name, files: e.linkCount })) });
+
   async function restoreCaseStore() {
     const cat = window.FileCraftCatalog;
     if (!cat || typeof cat.tempList !== 'function') return;
@@ -9592,7 +9684,7 @@
     initSideResize();
     render();
     refreshDbBar();
-    restoreCaseStore().finally(casesRestored);
+    restoreCaseStore().finally(() => { casesRestored(); restoreLibraryRoots(); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

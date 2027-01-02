@@ -537,6 +537,13 @@
         nodes.push(node);
       }
       if (current !== c) return;
+      /* The cover is drawn at the size of the first page you read (the next page), so it fills the same page box
+         as the document and does not look smaller or larger than the book it covers. */
+      if (ids[0] === 0 && n > 1 && prefs.fit !== 'actual') {
+        const ref = await pageSize(1, w, h);
+        if (current !== c) return;
+        if (ref) { nodes[0].style.width = ref.w + 'px'; nodes[0].style.height = ref.h + 'px'; nodes[0].style.maxWidth = 'none'; nodes[0].style.maxHeight = 'none'; nodes[0].style.objectFit = 'fill'; nodes[0].classList.add('rd-cover-page'); }
+      }
       const wrap = el('div', { class: 'rd-pages fit-' + prefs.fit + (ids.length > 1 ? ' two' : '') });
       wrap.style.setProperty('--zoom', prefs.zoom);
       wrap.style.setProperty('--page-w', Math.floor(w) + 'px');
@@ -546,6 +553,29 @@
       stage.scrollTop = 0;
       stage.scrollLeft = 0;
       report();
+    }
+
+    /* the on-screen size of page i in a box w × h with the current fit and zoom (cached) */
+    const sizes = new Map();
+    async function pageSize(i, w, h) {
+      const key = i + '|' + Math.round(w) + 'x' + Math.round(h) + '|' + prefs.fit + '|' + prefs.zoom;
+      if (sizes.has(key)) return sizes.get(key);
+      let out = null;
+      try {
+        const node = await source.render(i, w, h, prefs.fit, prefs.zoom);
+        let nw = 0, nh = 0;
+        if (node.style && node.style.width && node.style.height) { out = { w: parseFloat(node.style.width), h: parseFloat(node.style.height) }; }
+        else {
+          const img = node.localName === 'img' ? node : node.querySelector && node.querySelector('img');
+          if (img) { if (!img.naturalWidth) { try { await img.decode(); } catch (e) { /* not a picture */ } } nw = img.naturalWidth; nh = img.naturalHeight; }
+          if (nw && nh) {
+            const z = prefs.zoom, s = prefs.fit === 'width' ? (w * z) / nw : Math.min((w * z) / nw, (h * z) / nh);
+            out = { w: Math.floor(nw * s), h: Math.floor(nh * s) };
+          }
+        }
+      } catch (e) { out = null; }
+      sizes.set(key, out);
+      return out;
     }
 
     function layoutFrame() {

@@ -275,11 +275,27 @@
     input.addEventListener('change', () => then(input.files));
     input.click();
   }
+  /* Folders and files added here go into the File library (the database in use), keeping their folder structure,
+     so the same items show in the Explorer, the File library and on these shelves. Without it, the Library keeps its own. */
+  const FL = () => { const B = window.FileCraftBrowser; return B && B.addFolderFromHandle && B.addFolderFromFiles ? B : null; };
+  const intoFileLibrary = async (lib, p) => {
+    await Sources.syncFileCraft(p, true);
+    if (window.FileCraftExplorer && window.FileCraftExplorer.refreshLinks) window.FileCraftExplorer.refreshLinks();
+    return { message: 'Added ' + lib.name + ' (' + (lib.fileCount || 0) + ' files) to the File library. It shows here and in the Explorer, in its own folders.' };
+  };
+  const filesEntries = (files) => ({ files: files.map((x) => ({ file: x, rel: String(x.webkitRelativePath || x.name).split('/').slice(x.webkitRelativePath ? 1 : 0).join('/') || x.name })), dirs: [] });
   const addFolder = () => {
-    if (Sources.canPickFolders()) task((p) => Sources.addFolder(p));
+    const B = FL();
+    if (B && Sources.canPickFolders()) task(async (p) => intoFileLibrary(await B.addFolderFromHandle(await window.showDirectoryPicker({ mode: 'read' }), '', () => {}), p));
+    else if (B) pickFiles(true, (f) => task(async (p) => { const files = Array.from(f); const top = String(files[0] && files[0].webkitRelativePath || '').split('/')[0] || 'Folder'; return intoFileLibrary(await B.addFolderFromFiles(top, filesEntries(files), '', () => {}), p); }));
+    else if (Sources.canPickFolders()) task((p) => Sources.addFolder(p));
     else pickFiles(true, (f) => task((p) => Sources.addFiles(f, p)));
   };
-  const addFiles = () => pickFiles(false, (f) => task((p) => Sources.addFiles(f, p)));
+  const addFiles = () => {
+    const B = FL();
+    if (B) pickFiles(false, (f) => task(async (p) => intoFileLibrary(await B.addFolderFromFiles('Library files ' + new Date().toISOString().slice(0, 10), filesEntries(Array.from(f)), '', () => {}), p)));
+    else pickFiles(false, (f) => task((p) => Sources.addFiles(f, p)));
+  };
 
   /* ---------- actions: other apps can add their own through FileCraftLibCore ---------- */
   Core.registerAction({
@@ -560,11 +576,47 @@
     }, cover, el('b', { text: entry.title }), el('small', { text: number + sub }));
     const where = !isGroup && storage(entry);
     if (where) open.append(el('span', { class: 'fc-tsave ' + where.cls, text: where.text, title: 'Found in: ' + places(entry) }));
-    return el('div', {
+    const box = el('div', {
       class: 'lib-card' + (isGroup ? ' is-group' : '') + (head.shelf === 'music' ? ' square' : ''),
       oncontextmenu: isGroup ? null : (e) => { e.preventDefault(); itemMenu(entry); },
     }, open,
       isGroup ? null : el('button', { type: 'button', class: 'lib-more', title: 'More actions', 'aria-label': 'More actions for ' + entry.title, text: '⋯', onclick: () => itemMenu(entry) }));
+    if (!isGroup && window.FileCraftArt) coverDrop(box, entry);
+    return box;
+  }
+
+  /* Drop a picture on a card: it becomes that item's front cover (Attached), without opening anything.
+     A picture file, or one dragged from another web page (if that site lets pages copy its pictures). */
+  function coverDrop(node, item) {
+    const wants = (e) => { const t = Array.from((e.dataTransfer && e.dataTransfer.types) || []); return t.includes('Files') || t.includes('text/uri-list') || t.includes('text/html'); };
+    node.addEventListener('dragover', (e) => { if (!wants(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; node.classList.add('lib-drop-on'); });
+    node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('lib-drop-on'); });
+    node.addEventListener('drop', async (e) => {
+      if (!wants(e)) return;
+      e.preventDefault(); e.stopPropagation();
+      node.classList.remove('lib-drop-on');
+      const dt = e.dataTransfer;
+      const file = Array.from(dt.files || []).find((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(f.name));
+      let blob = file || null, credit = file ? file.name : '';
+      if (!blob) {
+        const html = dt.getData('text/html') || '';
+        const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+        const url = (m && m[1]) || (dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '';
+        if (!/^(https?:|data:image\/)/i.test(url)) { if (dt.files && dt.files.length) say('That is not a picture. Drop a JPG, PNG or WebP to make it the cover of ' + item.title + '.'); return; }
+        say('Fetching the picture for ' + item.title + '…');
+        try {
+          const r = await fetch(url, { mode: 'cors', credentials: 'omit' });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          blob = await r.blob();
+          if (!/^image\//.test(blob.type)) throw new Error('not a picture');
+          credit = url;
+        } catch (err) { say('That site does not let pages copy its pictures. Save the picture (right-click › Save image) and drop the file on the book instead.'); return; }
+      }
+      try {
+        await window.FileCraftArt.set(item, 'front', blob, credit, { source: 'attached', link: /^https?:/.test(credit) ? credit : '' });
+        say('Attached as the front cover of ' + item.title + '.');
+      } catch (err) { say((err && err.message) || String(err)); }
+    });
   }
 
   function spineOf(set) {
