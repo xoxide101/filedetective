@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 139** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 140** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 140 shows every step of recording a folder in the case-files note, with Try again if it fails.
 
 Build 139 records very large folders faster: only the first 64 KB of each file is read.
 

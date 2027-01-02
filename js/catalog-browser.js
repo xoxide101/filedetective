@@ -448,6 +448,10 @@
     };
     await walkHandle(handle, '', walked, onFound);
     scanReport(tmp, tl, { phase: 'done', done: walked.files.length, folders: walked.dirs.length });
+    /* A very large folder (thousands of files, or more than 400 MB): read only the start of each file, enough to tell
+       what it is, so a collection on a cloud drive is recorded in minutes, not hours. */
+    const bytes = walked.files.reduce((t, x) => t + ((x.file && x.file.size) || 0), 0);
+    walked.indexOnly = walked.files.length > 4000 || bytes > 400 * 1024 * 1024;
     return addLibrary(db, handle.name, walked, handle, onProgress);
   }
   /* Leave out files this database already holds. */

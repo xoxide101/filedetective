@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 139;
+  const BUILD = 140;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -895,11 +895,13 @@
   async function indexIntoDb(entry) {
     const B = window.FileCraftBrowser;
     if (!B || !B.addFolderFromFiles || entry.linkKey || entry.indexed || entry.type !== 'folder' || !entry.node) return;
-    entry.indexed = true;
+    entry.indexed = true; entry.indexError = ''; entry.indexStep = 'Reading the folder…';
+    updateTempNote();
     const files = [];
     const walk = async (node, rel) => {
       if (!node.loaded) await loadFolderNode(node);
       for (const f of node.files || []) if (f.file instanceof Blob) files.push({ file: f.file, rel: (rel ? rel + '/' : '') + f.name });
+      if (files.length % 200 < (node.files || []).length) { entry.indexStep = 'Reading the folder: ' + files.length.toLocaleString('en-US') + ' files found…'; updateTempNote(); }
       for (const d of node.dirs || []) await walk(d, (rel ? rel + '/' : '') + d.name);
     };
     try {
@@ -910,6 +912,7 @@
       toast('Recording ' + files.length.toLocaleString('en-US') + ' files of “' + entry.name + '” in the File library…');
       /* On a secure page (https) a dropped folder comes with a link to the real folder: the database keeps that link,
          so every file opens again after a reload, straight from where it lives; nothing is copied. */
+      entry.indexStep = 'Starting to record ' + files.length.toLocaleString('en-US') + ' files…'; updateTempNote();
       const handle = entry.node && entry.node.handle;
       let lib = null;
       if (handle && handle.kind === 'directory' && B.addFolderFromHandle) {
@@ -937,13 +940,17 @@
         }
       }
     } catch (e) {
-      if (!/already in database/i.test((e && e.message) || '')) toast('Could not record “' + entry.name + '” in the File library: ' + ((e && e.message) || e));
+      const msg = (e && e.message) || String(e);
+      if (/already in database/i.test(msg)) { entry.indexStep = 'Already in the database.'; }
+      else { entry.indexError = msg; entry.indexed = false; toast('Could not record “' + entry.name + '” in the File library: ' + msg); }
+      updateTempNote();
     }
   }
   /* While a folder is being recorded, the note says how far it has got. */
   window.addEventListener('fc-scan-progress', (e) => {
     const d = e.detail || {}, el = $('fc-temp-note');
-    if (!el || !state.entries.some((x) => x.indexed && !x.linkKey) || !d.total) return;
+    if (!el || !state.entries.some((x) => x.indexed && !x.linkKey) || (!d.total && d.phase !== 'reading')) return;
+    if (d.phase === 'reading' && d.done) { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>Reading the folder: ' + d.done.toLocaleString('en-US') + ' files found so far…</b> Then each file is recorded; keep this tab open.'; return; }
     if (d.phase === 'scanning') { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>Recording in the database: ' + (d.done || 0).toLocaleString('en-US') + ' of ' + d.total.toLocaleString('en-US') + ' files…</b> Keep this tab open until it finishes; after that the folder stays after a reload.'; }
   });
   function persistEntry(entry) {
@@ -1769,11 +1776,19 @@
     const temps = tempEntries();
     const curName = (state.lib && state.lib.name) || '';
     /* A folder that is only in this tab (too big for Temp, or from before Build 133) is recorded in the database now. */
-    const pending = temps.filter((e) => e.type === 'folder' && !e.indexed && !e.linkKey);
+    const pending = temps.filter((e) => e.type === 'folder' && !e.indexed && !e.linkKey && !e.indexError);
     for (const e of pending) indexIntoDb(e);
-    if (temps.length && temps.every((e) => e.indexed)) {
+    const failed = temps.find((e) => e.indexError);
+    if (failed) {
       el.className = 'fc-temp-note';
-      el.innerHTML = '<b>Recording ' + temps.length + ' folder' + (temps.length === 1 ? '' : 's') + ' in the database…</b> Every folder and file is written to ' + (curName ? '"' + esc(curName) + '"' : 'the database in use') + ', so it stays after a reload.';
+      el.innerHTML = '<b>Could not record “' + esc(failed.name) + '” in the database:</b> ' + esc(failed.indexError) + ' ';
+      const again = document.createElement('button'); again.type = 'button'; again.className = 'btn sm'; again.textContent = 'Try again';
+      again.addEventListener('click', () => { failed.indexError = ''; indexIntoDb(failed); });
+      el.append(again);
+    } else if (temps.length && temps.every((e) => e.indexed)) {
+      const step = temps.map((e) => e.indexStep).filter(Boolean)[0] || '';
+      el.className = 'fc-temp-note';
+      el.innerHTML = '<b>Recording ' + temps.length + ' folder' + (temps.length === 1 ? '' : 's') + ' in the database…</b> ' + (step ? esc(step) + ' ' : '') + 'Keep this tab open; when it is done the folder stays after a reload.';
     } else if (temps.length) {
       el.className = 'fc-temp-note';
       el.innerHTML = '<b>' + temps.length + ' item' + (temps.length === 1 ? '' : 's') + ' not in a database yet.</b> Kept in Temp (this browser), also when a database is in use. Right-click to put ' + (temps.length === 1 ? 'it' : 'them') + ' in' + (curName && !(state.lib && state.lib.temp) ? ' a database (in use: "' + esc(curName) + '")' : ' a named database') + '.';
