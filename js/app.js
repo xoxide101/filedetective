@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 141;
+  const BUILD = 142;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -168,11 +168,11 @@
   /* Debug log: the last 500 things FileCraft did (scan stages, saves, messages, errors), with times; Copy puts it on
      the clipboard to send. Kept in this tab only. */
   const debugLines = [];
-  function debugLog(kind, text) {
+  let debugLog = function (kind, text) {
     const t = new Date();
     debugLines.push(t.toTimeString().slice(0, 8) + '.' + String(t.getMilliseconds()).padStart(3, '0') + '  ' + kind.padEnd(6) + ' ' + String(text).slice(0, 400));
     if (debugLines.length > 500) debugLines.shift();
-  }
+  };
   window.FileCraftDebug = { log: debugLog, lines: () => debugLines.slice() };
   debugLog('start', 'FileCraft Build ' + (typeof BUILD !== 'undefined' ? BUILD : '?') + ' · ' + location.protocol + ' · ' + navigator.userAgent.replace(/^.*(Chrome\/[\d.]+).*$/, '$1'));
   window.addEventListener('error', (e) => debugLog('error', (e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')));
@@ -198,7 +198,47 @@
     d.showModal();
     const pre = d.querySelector('pre'); pre.scrollTop = pre.scrollHeight;
   }
-  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#fc-debug-btn')) showDebug(); });
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#fc-debug-btn, #fc-debug-fab')) showDebug(); });
+  /* The status line: a permanent bar along the bottom of every page (Explorer and Library). Left: 🐞 opens the Debug
+     log (red count = errors since the page loaded). Then what is running now (scan stage and count, pulsing dot),
+     the last message, whether the page is secure, and the build. */
+  let debugErrors = 0;
+  const bar = document.createElement('div');
+  bar.id = 'fc-statusline'; bar.setAttribute('role', 'status');
+  bar.innerHTML = '<button type="button" id="fc-debug-fab" title="Debug log: what FileCraft did (scans, saves, errors). Click to view, copy and send." aria-label="Debug log">🐞<b hidden></b></button>'
+    + '<span class="fc-sl-run" title="What is running now"><i hidden></i><span>Idle</span></span>'
+    + '<span class="fc-sl-msg" title="The last message"></span>'
+    + '<span class="fc-sl-sec"></span><span class="fc-sl-build"></span>';
+  const css = document.createElement('style');
+  css.textContent = '#fc-statusline{position:fixed;left:0;right:0;bottom:0;height:24px;z-index:2147483000;display:flex;align-items:center;gap:10px;padding:0 8px;background:#f3ead9;border-top:1px solid rgba(0,0,0,.18);font:12px/24px system-ui,sans-serif;color:#3b2f20;white-space:nowrap;overflow:hidden}'
+    + '#fc-statusline button{position:relative;border:0;background:none;font-size:15px;line-height:22px;cursor:pointer;padding:0 4px;border-radius:4px}#fc-statusline button:hover{background:rgba(0,0,0,.08)}'
+    + '#fc-statusline button b{position:absolute;right:-6px;top:-1px;min-width:14px;height:14px;border-radius:7px;background:#c0392b;color:#fff;font:700 9px/14px system-ui;padding:0 3px}'
+    + '.fc-sl-run{display:flex;align-items:center;gap:5px;font-weight:600;font-variant-numeric:tabular-nums}.fc-sl-run i{width:8px;height:8px;border-radius:50%;background:#e67e22;animation:fcDbgPulse 1s infinite}'
+    + '.fc-sl-msg{flex:1;overflow:hidden;text-overflow:ellipsis;color:#6b5a44}.fc-sl-sec,.fc-sl-build{color:#6b5a44}'
+    + '@keyframes fcDbgPulse{0%,100%{opacity:1}50%{opacity:.25}}'
+    + 'body{padding-bottom:24px}.lib{bottom:24px!important}.fcw-dock{bottom:32px!important}.lib-player{bottom:36px!important}';
+  document.head.append(css);
+  const slCount = bar.querySelector('#fc-debug-fab b'), slDot = bar.querySelector('.fc-sl-run i'), slRun = bar.querySelector('.fc-sl-run span'), slMsg = bar.querySelector('.fc-sl-msg');
+  const secure = window.isSecureContext;
+  bar.querySelector('.fc-sl-sec').textContent = secure ? '🔒 secure' : '⚠ not secure';
+  bar.querySelector('.fc-sl-sec').title = secure ? 'Secure page: folders stay connected after a reload and fingerprints are fast.' : 'Plain http page: folders do not stay connected after a reload. Use the https :8081 address.';
+  bar.querySelector('.fc-sl-build').textContent = 'Build ' + BUILD;
+  const addBar = () => { if (!document.getElementById('fc-statusline')) document.body.append(bar); };
+  if (document.body) addBar(); else document.addEventListener('DOMContentLoaded', addBar);
+  const origLog = debugLog;
+  window.FileCraftDebug.log = debugLog = function (kind, text) {
+    origLog(kind, text);
+    if (kind === 'error' || kind === 'problem') { debugErrors++; slCount.hidden = false; slCount.textContent = debugErrors > 99 ? '99+' : String(debugErrors); }
+    if (kind === 'note' || kind === 'error') { slMsg.textContent = String(text); slMsg.title = String(text); }
+  };
+  const PH = { reading: 'Reading the folder', listed: 'File scan saved', scanning: 'File scan', saving: 'Saving', done: 'Done' };
+  window.addEventListener('fc-scan-progress', (e) => {
+    const d = e.detail || {}, ph = d.phase || '';
+    const name = (d.phase === 'scanning' && d.deep) ? 'Deep scan' : (PH[ph] || ph);
+    slDot.hidden = !ph || ph === 'done' || ph === 'listed';
+    slRun.textContent = name + (d.done != null ? ': ' + Number(d.done).toLocaleString('en-US') + (d.total ? ' of ' + Number(d.total).toLocaleString('en-US') : '') + ' files' : '') + (d.problems ? ' · ' + d.problems + ' problems' : '');
+    if (ph === 'done') setTimeout(() => { if (slDot.hidden) slRun.textContent = 'Idle · last: ' + slRun.textContent; }, 4000);
+  });
   function toast(msg) {
     debugLog('note', msg);
     const t = $('fc-toast');
@@ -954,7 +994,7 @@
       const handle = entry.node && entry.node.handle && entry.node.handle.kind === 'directory' ? entry.node.handle : null;
       const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
       const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
-      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly, handle });
+      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly, handle, keepAll: true });
       toast('“' + entry.name + '” is in the File library: ' + (lib.fileCount || files.length).toLocaleString('en-US') + ' files in ' + (lib.folderCount || 0).toLocaleString('en-US') + ' folders.');
       if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
       /* From now on the Explorer shows the database's copy (it survives a refresh); the tab-only one goes. */

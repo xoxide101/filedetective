@@ -506,7 +506,9 @@
     let files = (entries.files || []).map((x) => ({ file: x.file, rel: String(x.rel || x.file.name).replace(/\\/g, '/').replace(/^\/+/, '') })).filter((x) => x.rel && !/^FileCraft-.*\.filedb\.json$/i.test(x.rel.split('/').pop()));
     if (!files.length && !(entries.dirs || []).length) throw err(400, 'That folder has no files.');
     const offered = files.length;
-    files = await newFilesOnly(db, files, opts && opts.replaceLibId);
+    /* A folder recorded from the Explorer keeps EVERY file: the file scan never opens files to look for duplicates
+       (that is its own job later, over the saved database). Other adds still skip files already in the database. */
+    if (!(opts && opts.keepAll)) files = await newFilesOnly(db, files, opts && opts.replaceLibId);
     if (offered && !files.length) throw err(409, (offered === 1 ? 'That file is' : 'All ' + offered + ' files are') + ' already in database "' + db.name + '". Not added again.');
     const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [], indexOnly: !!(opts && opts.indexOnly) };
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
