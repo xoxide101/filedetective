@@ -1,5 +1,5 @@
 /* FileCraft Save List: every source (a folder in the database) goes through stages, like a mail queue with segments:
-   1 Files, 2 Explorer, 3 Identify, 4 Duplicates, 5 Formats, 6 Artwork, 7 Readable, 8 Text & ISBN.
+   1 Files, 2 Explorer, 3 Identify, 4 Duplicates, 5 Formats, 6 Artwork, 7 Readable, 8 Text, ISBN & Dewey.
    A stage shows ✔ only after a check passes (counts match), not just because it ran. The database layer
    (catalog-browser.js, /api/libraries/:id/savelist) does the checks; this file shows them, checks the Explorer,
    runs the next stage by itself when the one before is verified, and keeps a summary in the status line. */
@@ -22,7 +22,7 @@
     if (Number(hit.files) && Number(hit.files) !== Number(sec.total)) return Object.assign(sec, { state: 'bad', note: 'The Explorer shows ' + hit.files + ' files, the database has ' + sec.total + '.', action: 'explorer' });
     return Object.assign(sec, { state: 'ok', done: sec.total, note: 'Verified: the Explorer shows it from the database (kept after a reload).' });
   }
-  /* ---------- 6 Artwork, 7 Readable, 8 Text & ISBN: read through the Library, kept where the Library keeps them ---------- */
+  /* ---------- 6 Artwork, 7 Readable, 8 Text, ISBN & Dewey: read through the Library, kept where the Library keeps them ---------- */
   const BOOK = /^(epub|pdf|mobi|azw3?|kfx|fb2|djvu?|cbz|cbr|cb7|cbt|cba)$/i;
   const Lib = () => window.FileCraftLibSources, Store = () => window.FileCraftLibStore;
   let dbSlugReal = '';
@@ -53,7 +53,7 @@
   async function libraryFacts(lib) {
     const items = await bookItems(lib);
     if (!items) return null;
-    const f = { books: items.length, art: { checked: 0, cover: 0, own: 0 }, read: { epubs: 0, checked: 0, locked: 0, broken: 0 }, text: { checked: 0, isbn: 0 } };
+    const f = { books: items.length, art: { checked: 0, cover: 0, own: 0 }, read: { epubs: 0, checked: 0, locked: 0, broken: 0 }, text: { checked: 0, isbn: 0, ddc: 0, guessed: 0 } };
     const drm = window.FileCraftDrm, Cat = window.FileCraftCatalogue;
     for (const it of items) {
       const c = await Lib().cachedCover(it);
@@ -67,7 +67,13 @@
         else if (broken[Lib().stateKey(it)]) { f.read.checked++; f.read.broken++; }
       }
       const sv = Cat && Cat.saved ? await Cat.saved(it) : null;
-      if (sv && sv.fileRead) { f.text.checked++; if (sv.isbn) f.text.isbn++; }
+      /* Read = the full details pass ran (ISBN, author, year, Dewey); the older ISBN-only pass is read again for its Dewey number. */
+      if (sv && sv.detailsAt) {
+        f.text.checked++;
+        if (sv.isbn) f.text.isbn++;
+        const num = Cat.numberFor(Object.assign({}, it), sv);
+        if (num.source === 'guessed') f.text.guessed++; else if (num.ddc) f.text.ddc++;
+      }
     }
     return { items, f };
   }
@@ -91,7 +97,7 @@
         for (const s of late) {
           if (s.id === 'artwork') stage(libId, 'artwork', s, f.books, f.art.checked, n(f.books) + ' books checked: ' + n(f.art.cover) + ' have a cover from the file' + (f.art.own ? ', ' + n(f.art.own) + ' use found or made art' : '') + (f.books - f.art.cover - f.art.own ? ', ' + n(f.books - f.art.cover - f.art.own) + ' need art (Find art / Make back + spine)' : '') + '.', n(f.books - f.art.checked) + ' of ' + n(f.books) + ' books not checked for a cover yet.');
           if (s.id === 'readable') stage(libId, 'readable', s, f.read.epubs, f.read.checked, n(f.read.epubs) + ' EPUBs checked: ' + n(f.read.checked - f.read.locked - f.read.broken) + ' open, ' + n(f.read.locked) + ' locked (DRM, marked ⊘, kept on the shelf)' + (f.read.broken ? ', ' + n(f.read.broken) + ' broken or cut short (download again)' : '') + '.', n(f.read.epubs - f.read.checked) + ' of ' + n(f.read.epubs) + ' EPUBs not checked yet.');
-          if (s.id === 'text') stage(libId, 'text', s, f.books, f.text.checked, n(f.books) + ' books read for an ISBN: ' + n(f.text.isbn) + ' found (from the book’s own details or name). Full-text search inside big books comes later.', n(f.books - f.text.checked) + ' of ' + n(f.books) + ' books not read for an ISBN yet.');
+          if (s.id === 'text') stage(libId, 'text', s, f.books, f.text.checked, n(f.books) + ' books read: ' + n(f.text.isbn) + ' ISBNs found; Dewey numbers: ' + n(f.text.ddc) + ' from the book or its ISBN, ' + n(f.text.guessed) + ' GUESSED from the name (check those), ' + n(f.books - f.text.ddc - f.text.guessed) + ' unclassified.', n(f.books - f.text.checked) + ' of ' + n(f.books) + ' books not read for an ISBN and Dewey number yet.');
         }
       }
     } else late.forEach((s) => Object.assign(s, { state: 'wait', note: 'Waits for Identify.', done: 0, total: 0 }));
@@ -109,7 +115,7 @@
     for (const it of facts.items) {
       if (id === 'artwork' && (await Lib().cachedCover(it)) === undefined && !(await ownArt(it))) todo.push(it);
       if (id === 'readable' && String(it.ext).toLowerCase() === 'epub' && drm && drm.of(it) === undefined && !broken[Lib().stateKey(it)]) todo.push(it);
-      if (id === 'text' && Cat && Cat.saved && !((await Cat.saved(it)) || {}).fileRead) todo.push(it);
+      if (id === 'text' && Cat && Cat.saved && !((await Cat.saved(it)) || {}).detailsAt) todo.push(it);
     }
     const st = { done: 0, total: todo.length, failed: 0 };
     running.set(key, st);
@@ -130,14 +136,16 @@
               return true;
             })(), 30000);
           } else if (id === 'text') {
-            out = await withLimit((async () => { const got = await Cat.fromFile(it); await Cat.save(it, { isbn: got.isbn || '', fromFile: got.fromFile || '', fileRead: Date.now() }); return true; })(), 30000);
+            /* The same reader as Find art: the book's own details, then Open Library (and the Library of Congress
+               through the local server) by ISBN for the Dewey number, else a guess from the name, labelled as one. */
+            out = await withLimit((async () => { await Cat.details(it); await Cat.save(it, { fileRead: Date.now() }); return true; })(), 60000);
           }
           if (out === Symbol.for('slow')) st.failed++;
-        } catch (e) { st.failed++; if (id === 'readable') markBroken(it, (e && e.message) || e); if (id === 'text') { try { await Cat.save(it, { fileRead: Date.now() }); } catch (x) { /* next time */ } } }
+        } catch (e) { st.failed++; if (id === 'readable') markBroken(it, (e && e.message) || e); if (id === 'text') { try { await Cat.save(it, { fileRead: Date.now(), detailsAt: Date.now() }); } catch (x) { /* next time */ } } }
         st.done++;
-        try { window.dispatchEvent(new CustomEvent('fc-scan-progress', { detail: { phase: 'savelist', section: id === 'artwork' ? 'Artwork' : id === 'readable' ? 'Readable' : 'Text & ISBN', done: st.done, total: st.total, current: it.path, name: r.library.name } })); } catch (e) { /* ignore */ }
+        try { window.dispatchEvent(new CustomEvent('fc-scan-progress', { detail: { phase: 'savelist', section: id === 'artwork' ? 'Artwork' : id === 'readable' ? 'Readable' : 'Text, ISBN & Dewey', done: st.done, total: st.total, current: it.path, name: r.library.name } })); } catch (e) { /* ignore */ }
       }
-    } finally { running.delete(key); try { window.dispatchEvent(new CustomEvent('fc-scan-progress', { detail: { phase: 'savelist-done', section: id === 'artwork' ? 'Artwork' : id === 'readable' ? 'Readable' : 'Text & ISBN' } })); } catch (e) { /* ignore */ } log('Save List: ' + id + ' finished (' + st.failed + ' slow or unreadable)'); summary(libId); }
+    } finally { running.delete(key); try { window.dispatchEvent(new CustomEvent('fc-scan-progress', { detail: { phase: 'savelist-done', section: id === 'artwork' ? 'Artwork' : id === 'readable' ? 'Readable' : 'Text, ISBN & Dewey' } })); } catch (e) { /* ignore */ } log('Save List: ' + id + ' finished (' + st.failed + ' slow or unreadable)'); summary(libId); }
   }
   /* Runs the next ready stage by itself, one at a time per source. */
   const auto = new Set();

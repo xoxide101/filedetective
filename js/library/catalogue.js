@@ -195,6 +195,7 @@
     } catch (e) { patch.readError = (e && e.message) || String(e); }
     if (isbn && (!author || !cleanDdc(have.found) || !have.publisher) && o.online !== false) {
       try {
+        await paced();   // a whole shelf in a row: about one ask a second, as Open Library asks
         const res = await fetch('https://openlibrary.org/search.json?q=isbn:' + encodeURIComponent(isbn) + '&fields=title,author_name,first_publish_year,publisher,ddc&limit=1', { headers: { Accept: 'application/json' }, referrerPolicy: 'no-referrer' });
         if (res.ok) {
           const doc = (((await res.json()) || {}).docs || [])[0];
@@ -207,6 +208,14 @@
           }
         }
       } catch (e) { /* offline: the book's own details still count */ }
+    }
+    /* No Dewey number at Open Library: the Library of Congress, which only the local server can reach. */
+    if (isbn && !patch.found && !cleanDdc(have.found) && !patch.fromFile && o.online !== false) {
+      try {
+        const congress = await congressRelay();
+        const ddc = congress ? modsDdc(await congress(isbn).catch(() => '')) : '';
+        if (ddc) { patch.found = ddc; patch.where = 'Library of Congress'; }
+      } catch (e) { /* not reachable */ }
     }
     if (isbn) patch.isbn = isbn;
     if (author) patch.author = author;
@@ -228,10 +237,13 @@
   }
 
   let nextAt = 0;
-  async function search(isbn) {
+  async function paced() {
     const at = Math.max(Date.now(), nextAt);
     nextAt = at + 1100;
     await new Promise((r) => setTimeout(r, at - Date.now()));
+  }
+  async function search(isbn) {
+    await paced();
     return lookup(isbn, { fetch: (u, o) => fetch(u, o), congress: await congressRelay() });
   }
 

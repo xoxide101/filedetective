@@ -895,7 +895,7 @@
     out.push({ id: 'artwork', n: 6, label: 'Artwork', what: 'covers, spines, backs', state: 'later', done: 0, total: 0, note: 'Covers are made in the Library as you browse; joining the Save List is next.' });
     out.push({ id: 'readable', n: 7, label: 'Readable', what: 'DRM, broken or cut-short books', state: 'later', done: 0, total: 0, note: 'Checked when covers are made in the Library; joining the Save List is next.' });
     const withText = recs.filter((r) => r.textChars > 0).length;
-    out.push({ id: 'text', n: 8, label: 'Text & ISBN', what: 'searchable text', state: 'later', done: withText, total: recs.length, note: n(withText) + ' files have searchable text so far; reading text from books and finding ISBNs is not built yet.' });
+    out.push({ id: 'text', n: 8, label: 'Text, ISBN & Dewey', what: 'searchable text, book category', state: 'later', done: withText, total: recs.length, note: n(withText) + ' files have searchable text so far; reading books for ISBNs and Dewey numbers runs in the Library part.' });
     return out;
   }
   async function runDupes(db, lib) {
