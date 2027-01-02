@@ -1,4 +1,5 @@
-FileCraft v1 (Build 138)
+FileCraft v1 (Build 139)
+- Build 139: recording a very large folder reads only the first 64 KB of each file (enough to tell what it is) instead of whole small files, so a collection on a cloud drive is recorded much faster; the count moves every 5 files.
 - Build 138: on a secure page (https) a folder dropped in the Explorer is recorded in the database with its link to the real folder, so every file opens again after a reload straight from where it lives (Chrome asks once to allow it); nothing is copied.
 - Build 137: format chips show just the format (the number of copies stays under the title); while a folder is recorded in the database the note counts the files done.
 - Build 136: a folder held only by the open tab (too big for Temp, or added before Build 133) is recorded in the database on its own, so it stays after a reload; a folder Temp could hold keeps copies of its files in the database (they open after a reload), one too big is kept as an index of every folder and file.

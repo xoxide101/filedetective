@@ -216,12 +216,12 @@
   }
 
   /* ---------- file scanning ---------- */
-  async function readFileInfo(file, relPath) {
+  async function readFileInfo(file, relPath, headOnly) {
     const name = file.name || relPath.slice(relPath.lastIndexOf('/') + 1);
     const ext = extOf(name);
     let bytes = new Uint8Array(0);
     try {
-      if (file.size <= TEXT_LIMIT) bytes = new Uint8Array(await file.arrayBuffer());
+      if (file.size <= TEXT_LIMIT && !headOnly) bytes = new Uint8Array(await file.arrayBuffer());
       else bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
     } catch (e) { /* size only */ }
     let kind = 'other', mime = 'application/octet-stream';
@@ -326,7 +326,7 @@
       let rec;
       if (was && Number(was.size) === Number(it.file.size || 0) && Math.abs(Number(was.mtimeMs || 0) - Math.round(it.file.lastModified || 0)) < 2000) { rec = was; reused++; }
       else {
-        try { rec = await readFileInfo(it.file, it.rel); }
+        try { rec = await readFileInfo(it.file, it.rel, lib.headOnly); }   // index only: the first 64 KB tells what a file is
         catch (e) { errors.push(it.rel + ': ' + ((e && e.message) || e)); rec = { name: it.rel.slice(i + 1), relPath: it.rel, ext: extOf(it.rel), kind: 'other', mime: 'application/octet-stream', size: it.file.size || 0, mtimeMs: Math.round(it.file.lastModified || 0), sha256: null, text: '', textSource: 'none', textState: 'error', textNote: 'Could not be read.' }; }
         rec.id = was ? was.id : nextId(db);
       }
@@ -337,7 +337,7 @@
       recs.push(rec); seen.add(it.rel);
       done++;
       if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: done, total: files.length }); } catch (e) { /* ignore */ } }
-      if (done % 25 === 0 || done === files.length) scanReport(db, lib, { phase: 'scanning', done, total: files.length, reused, current: it.rel, problems: errors.length, errors });
+      if (done % (lib.headOnly ? 5 : 25) === 0 || done === files.length) scanReport(db, lib, { phase: 'scanning', done, total: files.length, reused, current: it.rel, problems: errors.length, errors });
       if (Date.now() - lastSave > 4000) await checkpoint();
     }
     db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));
@@ -497,6 +497,7 @@
   }
   async function addLibrary(db, name, walked, handle, onProgress) {
     const lib = makeLibRecord(db, name, handle);
+    if (walked.indexOnly) lib.headOnly = true;
     if (handle) {
       lib.dbFile = dbFileName(db);
       handles.set(lib.handleKey, handle);
