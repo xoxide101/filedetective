@@ -1,4 +1,5 @@
-FileCraft v1 (Build 140)
+FileCraft v1 (Build 141)
+- Build 141: two scans: the file scan (every folder and file from the listing: name, folder, size, date) is saved before any file is opened, then the deep scan opens each file and can carry on after a reload (Rescan); the Explorer shows the saved tree as soon as the file scan is saved; a folder recorded from the Explorer keeps its real-folder link read only and nothing is ever written into that folder; no second walk of the folder; a Debug log button records scan stages, saves, messages and errors to copy and send.
 - Build 140: the case-files note shows each step of recording a folder (reading the folder with a running count, then each file recorded), says why if it fails and offers Try again; a very large folder dropped on a secure page reads only the start of each file too.
 - Build 139: recording a very large folder reads only the first 64 KB of each file (enough to tell what it is) instead of whole small files, so a collection on a cloud drive is recorded much faster; the count moves every 5 files.
 - Build 138: on a secure page (https) a folder dropped in the Explorer is recorded in the database with its link to the real folder, so every file opens again after a reload straight from where it lives (Chrome asks once to allow it); nothing is copied.

@@ -316,28 +316,53 @@
       db.files = others().concat(recs, rest);
       lib.fileCount = recs.length + rest.length; lib.totalBytes = recs.concat(rest).reduce((s, f) => s + (f.size || 0), 0); lib.folderCount = folderMap.size;
       lib.scanDone = done; lib.scanTotal = files.length; lib.updatedAt = Date.now();
+      lib.deepLeft = recs.concat(rest).filter((f) => f.deep === false).length;   // files listed but not opened yet
       await putDb(db);
       lastSave = Date.now();
     };
-    scanReport(db, lib, { phase: 'scanning', done: 0, total: files.length, folders: folderMap.size, problems: errors.length, errors });
-    for (const it of files) {
-      const i = it.rel.lastIndexOf('/');
-      const was = old.get(it.rel);
-      let rec;
-      if (was && Number(was.size) === Number(it.file.size || 0) && Math.abs(Number(was.mtimeMs || 0) - Math.round(it.file.lastModified || 0)) < 2000) { rec = was; reused++; }
-      else {
-        try { rec = await readFileInfo(it.file, it.rel, lib.headOnly); }   // index only: the first 64 KB tells what a file is
-        catch (e) { errors.push(it.rel + ': ' + ((e && e.message) || e)); rec = { name: it.rel.slice(i + 1), relPath: it.rel, ext: extOf(it.rel), kind: 'other', mime: 'application/octet-stream', size: it.file.size || 0, mtimeMs: Math.round(it.file.lastModified || 0), sha256: null, text: '', textSource: 'none', textState: 'error', textNote: 'Could not be read.' }; }
-        rec.id = was ? was.id : nextId(db);
-      }
-      rec.folderRel = i >= 0 ? it.rel.slice(0, i) : '';
+    /* Two scans. 1) The file scan: every folder and file from the folder listing alone (name, folder, size, date, a
+       kind from the name), saved at once, so the whole tree is kept even if the page is closed a second later.
+       2) The deep scan: each file is opened to tell what it really is, read text and a fingerprint; saved as it goes,
+       and a later Rescan carries on with the files not yet read (deep: false). */
+    const quick = (it) => {
+      const name = it.rel.slice(it.rel.lastIndexOf('/') + 1);
+      let kind = 'other', mime = 'application/octet-stream';
+      try { const I = window.FileCraftIdentify; const info = I && I.identify ? I.identify(new Uint8Array(0), name) : null; if (info) { kind = info.kind || kind; mime = info.mime || mime; } } catch (e) { /* by name only */ }
+      return { name, relPath: it.rel, ext: extOf(name), kind, mime, size: it.file.size || 0, mtimeMs: Math.round(it.file.lastModified || Date.now()), sha256: null, qhash: '', text: '', textSource: 'none', textState: 'pending', textNote: 'Not read yet.', ocr: false, deep: false };
+    };
+    const place = (rec, rel) => {
+      const i = rel.lastIndexOf('/');
+      rec.folderRel = i >= 0 ? rel.slice(0, i) : '';
       rec.folderId = folderMap.has(rec.folderRel) ? folderMap.get(rec.folderRel).id : 0;
       rec.libraryId = lib.id; rec.libraryName = lib.name;
       rec.textChars = (rec.text || '').length; rec.note = rec.textNote || '';
-      recs.push(rec); seen.add(it.rel);
-      done++;
-      if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: done, total: files.length }); } catch (e) { /* ignore */ } }
-      if (done % (lib.headOnly ? 5 : 25) === 0 || done === files.length) scanReport(db, lib, { phase: 'scanning', done, total: files.length, reused, current: it.rel, problems: errors.length, errors });
+    };
+    const byRel = new Map();
+    for (const it of files) {
+      const was = old.get(it.rel);
+      let rec;
+      if (was && Number(was.size) === Number(it.file.size || 0) && Math.abs(Number(was.mtimeMs || 0) - Math.round(it.file.lastModified || 0)) < 2000) { rec = was; reused++; }
+      else { rec = quick(it); rec.id = was ? was.id : nextId(db); }
+      place(rec, it.rel);
+      recs.push(rec); seen.add(it.rel); byRel.set(it.rel, it);
+    }
+    done = 0;
+    await checkpoint();   // the file scan is saved before anything is opened
+    scanReport(db, lib, { phase: 'listed', done: recs.length, total: files.length, folders: folderMap.size, reused, problems: errors.length, errors,
+      text: lib.name + ': file scan saved · ' + recs.length.toLocaleString('en-US') + ' files in ' + folderMap.size.toLocaleString('en-US') + ' folders. Deep scan next.' });
+    const todo = recs.filter((r) => r.deep === false);
+    let deepDone = 0;
+    scanReport(db, lib, { phase: 'scanning', deep: true, done: 0, total: todo.length, folders: folderMap.size, problems: errors.length, errors });
+    for (const rec of todo) {
+      const it = byRel.get(rec.relPath);
+      try {
+        const info = await readFileInfo(it.file, it.rel, lib.headOnly);   // a very large folder: the first 64 KB tells what a file is
+        Object.assign(rec, info, { id: rec.id, deep: true });
+      } catch (e) { errors.push(it.rel + ': ' + ((e && e.message) || e)); rec.deep = true; rec.textState = 'error'; rec.textNote = 'Could not be read.'; }
+      place(rec, it.rel);
+      deepDone++; done = deepDone;
+      if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: deepDone, total: todo.length }); } catch (e) { /* ignore */ } }
+      if (deepDone % (lib.headOnly ? 5 : 25) === 0 || deepDone === todo.length) scanReport(db, lib, { phase: 'scanning', deep: true, done: deepDone, total: todo.length, reused, current: it.rel, problems: errors.length, errors });
       if (Date.now() - lastSave > 4000) await checkpoint();
     }
     db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));
@@ -372,6 +397,7 @@
     }, null, 1);
   }
   async function writeDbFile(db, lib, handle) {
+    if (lib && lib.readOnly) return false;   // recorded from the Explorer: the user's folder is never written to
     if (!handle) return false;
     const ok = await ensurePerm(handle, 'readwrite');
     if (!ok) { lib.dbError = 'Write access to the folder was not allowed.'; return false; }
@@ -396,7 +422,7 @@
   async function autoSaveFolderFiles(db) {
     let files = 0; const errors = [];
     for (const lib of db.libraries || []) {
-      if (lib.source === 'pull') continue;
+      if (lib.source === 'pull' || lib.readOnly) continue;   // a folder recorded from the Explorer is never written to
       const h = await handleForLib(db, lib);
       if (!h) continue;
       try {
@@ -484,7 +510,9 @@
     if (offered && !files.length) throw err(409, (offered === 1 ? 'That file is' : 'All ' + offered + ' files are') + ' already in database "' + db.name + '". Not added again.');
     const walked = { files, dirs: (entries.dirs || []).map((d) => String(d).replace(/^\/+|\/+$/g, '')).filter(Boolean), errors: [], indexOnly: !!(opts && opts.indexOnly) };
     for (const d of dirsFromFiles(files)) if (!walked.dirs.includes(d)) walked.dirs.push(d);
-    const lib = await addLibrary(db, sourceName || 'Chosen folder', walked, null, onProgress);
+    /* opts.handle: the real folder's link (a folder dropped on a secure page): kept so the files open after a reload,
+       read only: nothing is ever written into that folder. */
+    const lib = await addLibrary(db, sourceName || 'Chosen folder', walked, (opts && opts.handle) || null, onProgress, !!(opts && opts.handle));
     return Object.assign(lib, { skippedDupes: offered - files.length });
   }
   function makeLibRecord(db, name, handle) {
@@ -499,11 +527,12 @@
       handleKey: handle ? (db.slug + ':' + id) : '', dbFile: '', dbError: '',
     };
   }
-  async function addLibrary(db, name, walked, handle, onProgress) {
+  async function addLibrary(db, name, walked, handle, onProgress, readOnly) {
     const lib = makeLibRecord(db, name, handle);
+    if (readOnly) { lib.readOnly = true; lib.dbFile = ''; }
     if (walked.indexOnly) lib.headOnly = true;
     if (handle) {
-      lib.dbFile = dbFileName(db);
+      lib.dbFile = readOnly ? '' : dbFileName(db);
       handles.set(lib.handleKey, handle);
       try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* handle kept in memory */ }
     } else {
@@ -1174,7 +1203,12 @@
     });
     const p = pullOut(db, lib);
     if (p) out.pull = p;
-    if (out.status === 'scanning' && !activeScans.has(scanKey(db, lib))) {
+    if (out.status === 'scanning' && !activeScans.has(scanKey(db, lib)) && lib.deepLeft != null && lib.fileCount) {
+      /* The file scan was saved; only the deep scan stopped: the tree is complete. */
+      out.status = 'ready';
+      out.error = '';
+      out.note = 'File scan saved: all ' + Number(lib.fileCount).toLocaleString('en-US') + ' files and ' + Number(lib.folderCount || 0).toLocaleString('en-US') + ' folders. Deep scan stopped with ' + Number(lib.deepLeft).toLocaleString('en-US') + ' files not opened yet: press Rescan to carry on.';
+    } else if (out.status === 'scanning' && !activeScans.has(scanKey(db, lib))) {
       out.status = 'error';
       out.error = lib.scanTotal ? 'The scan stopped at ' + Number(lib.scanDone || 0).toLocaleString('en-US') + ' of ' + Number(lib.scanTotal).toLocaleString('en-US') + ' files (page closed or reloaded). Press Rescan to carry on: files already read are kept.' : 'The scan did not finish. Press Rescan to scan the folder again.';
     }

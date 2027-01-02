@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 140;
+  const BUILD = 141;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -165,7 +165,42 @@
 
   /* ---------- toast ---------- */
   let toastTimer = 0;
+  /* Debug log: the last 500 things FileCraft did (scan stages, saves, messages, errors), with times; Copy puts it on
+     the clipboard to send. Kept in this tab only. */
+  const debugLines = [];
+  function debugLog(kind, text) {
+    const t = new Date();
+    debugLines.push(t.toTimeString().slice(0, 8) + '.' + String(t.getMilliseconds()).padStart(3, '0') + '  ' + kind.padEnd(6) + ' ' + String(text).slice(0, 400));
+    if (debugLines.length > 500) debugLines.shift();
+  }
+  window.FileCraftDebug = { log: debugLog, lines: () => debugLines.slice() };
+  debugLog('start', 'FileCraft Build ' + (typeof BUILD !== 'undefined' ? BUILD : '?') + ' · ' + location.protocol + ' · ' + navigator.userAgent.replace(/^.*(Chrome\/[\d.]+).*$/, '$1'));
+  window.addEventListener('error', (e) => debugLog('error', (e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')));
+  window.addEventListener('unhandledrejection', (e) => debugLog('error', 'Unhandled: ' + ((e.reason && e.reason.message) || e.reason)));
+  let lastScanLine = '';
+  window.addEventListener('fc-scan-progress', (e) => {
+    const d = e.detail || {};
+    const line = (d.phase || '?') + (d.deep ? ' (deep)' : '') + ' ' + (d.done || 0) + (d.total ? '/' + d.total : '') + (d.folders ? ' · ' + d.folders + ' folders' : '') + (d.problems ? ' · ' + d.problems + ' problems' : '');
+    const step = (d.phase || '') + (d.deep ? 'd' : '') + Math.floor((d.done || 0) / 100);
+    if (step !== lastScanLine || d.phase === 'done' || d.phase === 'listed') { lastScanLine = step; debugLog('scan', line + (d.current ? ' · ' + d.current : '')); }
+    if (d.phase === 'done' && d.errors && d.errors.length) for (const x of d.errors.slice(0, 10)) debugLog('problem', x);
+  });
+  function showDebug() {
+    const d = document.createElement('dialog');
+    d.className = 'fc-dialog';
+    d.innerHTML = '<h3>Debug log</h3><p class="fc-hint">What FileCraft did in this tab, newest last. Copy it and send it to me if something looks wrong.</p><pre style="max-height:60vh;overflow:auto;font-size:11.5px;white-space:pre-wrap;background:rgba(0,0,0,.04);padding:8px;border-radius:6px"></pre><div class="fc-dialog-foot"><button type="button" class="btn sm" data-copy>Copy</button> <button type="button" class="btn sm" data-close>Close</button></div>';
+    d.querySelector('pre').textContent = debugLines.join('\n') || '(empty)';
+    d.querySelector('[data-copy]').addEventListener('click', async () => { try { await navigator.clipboard.writeText(debugLines.join('\n')); toast('Debug log copied.'); } catch (e) { toast('Could not copy: select the text and press Ctrl+C.'); } });
+    d.querySelector('[data-close]').addEventListener('click', () => d.close());
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    if (window.FileCraftWindow) window.FileCraftWindow.dress(d);
+    d.showModal();
+    const pre = d.querySelector('pre'); pre.scrollTop = pre.scrollHeight;
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#fc-debug-btn')) showDebug(); });
   function toast(msg) {
+    debugLog('note', msg);
     const t = $('fc-toast');
     t.textContent = msg;
     t.classList.add('on');
@@ -913,18 +948,13 @@
       /* On a secure page (https) a dropped folder comes with a link to the real folder: the database keeps that link,
          so every file opens again after a reload, straight from where it lives; nothing is copied. */
       entry.indexStep = 'Starting to record ' + files.length.toLocaleString('en-US') + ' files…'; updateTempNote();
-      const handle = entry.node && entry.node.handle;
-      let lib = null;
-      if (handle && handle.kind === 'directory' && B.addFolderFromHandle) {
-        try { lib = await B.addFolderFromHandle(handle, slug, () => {}); } catch (e) { if (/already/i.test((e && e.message) || '')) throw e; lib = null; }
-      }
-      /* Otherwise: a folder Temp could hold keeps copies of its files in the database (they open after a reload); one
-         too big for that is recorded as an index only, so the browser is never filled up. */
-      if (!lib) {
-        const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
-        const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
-        lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly });
-      }
+      /* The Explorer has already read the folder, so the database gets that list (no second walk). On a secure page the
+         link to the real folder goes with it, read only, so the files open again after a reload. A folder Temp could
+         hold without a link keeps copies of its files; a very large one is read only at the start of each file. */
+      const handle = entry.node && entry.node.handle && entry.node.handle.kind === 'directory' ? entry.node.handle : null;
+      const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
+      const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
+      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly, handle });
       toast('“' + entry.name + '” is in the File library: ' + (lib.fileCount || files.length).toLocaleString('en-US') + ' files in ' + (lib.folderCount || 0).toLocaleString('en-US') + ' folders.');
       if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
       /* From now on the Explorer shows the database's copy (it survives a refresh); the tab-only one goes. */
@@ -951,7 +981,7 @@
     const d = e.detail || {}, el = $('fc-temp-note');
     if (!el || !state.entries.some((x) => x.indexed && !x.linkKey) || (!d.total && d.phase !== 'reading')) return;
     if (d.phase === 'reading' && d.done) { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>Reading the folder: ' + d.done.toLocaleString('en-US') + ' files found so far…</b> Then each file is recorded; keep this tab open.'; return; }
-    if (d.phase === 'scanning') { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>Recording in the database: ' + (d.done || 0).toLocaleString('en-US') + ' of ' + d.total.toLocaleString('en-US') + ' files…</b> Keep this tab open until it finishes; after that the folder stays after a reload.'; }
+    if (d.phase === 'scanning' && !d.deep) { el.hidden = false; el.className = 'fc-temp-note'; el.innerHTML = '<b>File scan: ' + (d.done || 0).toLocaleString('en-US') + ' of ' + d.total.toLocaleString('en-US') + ' files…</b>'; }
   });
   function persistEntry(entry) {
     indexIntoDb(entry);
@@ -1137,7 +1167,21 @@
     })().finally(() => { libraryRootsBusy = null; });
     return libraryRootsBusy;
   }
-  window.addEventListener('fc-scan-progress', (e) => { if (e.detail && e.detail.phase === 'done') setTimeout(restoreLibraryRoots, 300); });
+  /* The Explorer shows the saved tree as soon as the file scan is saved (phase 'listed'), not only at the very end;
+     a tab-only copy of the same folder then goes. */
+  function swapToSaved() {
+    let changed = false;
+    for (let i = state.entries.length - 1; i >= 0; i--) {
+      const e = state.entries[i];
+      if (e.linkKey || !e.indexed || !state.entries.some((x) => x.linkKey && x.name === e.name)) continue;
+      state.entries.splice(i, 1);
+      if (state.active === e.id) state.active = (state.entries.find((x) => x.linkKey && x.name === e.name) || {}).id || null;
+      if (e.tempKey && window.FileCraftCatalog && window.FileCraftCatalog.tempDelete) Promise.resolve(window.FileCraftCatalog.tempDelete(e.tempKey)).catch(() => {});
+      e.tempRemoved = true; changed = true;
+    }
+    if (changed) { render(); updateTempNote(); }
+  }
+  window.addEventListener('fc-scan-progress', (e) => { const ph = e.detail && e.detail.phase; if (ph === 'done' || ph === 'listed') setTimeout(() => restoreLibraryRoots().then(swapToSaved), 300); });
   window.FileCraftExplorer = Object.assign(window.FileCraftExplorer || {}, { refreshLinks: restoreLibraryRoots, links: () => state.entries.filter((e) => e.linkKey).map((e) => ({ key: e.linkKey, name: e.name, files: e.linkCount })) });
 
   async function restoreCaseStore() {
