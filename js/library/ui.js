@@ -93,6 +93,35 @@
     render();
   }
 
+  let everyItem = new Map();
+  /* DRM: a locked EPUB stays on the shelf and is marked, as a problem to fix. Checked once per file, remembered. */
+  const DRM_KEY = 'fc-drm-v1';
+  const drmSeen = (() => { try { return JSON.parse(localStorage.getItem(DRM_KEY) || '{}'); } catch (e) { return {}; } })();
+  const drmOf = (item) => drmSeen[Sources.stateKey(item)];
+  let drmQueue = Promise.resolve();
+  function checkDrm(item, chip) {
+    if (item.ext !== 'epub' || drmOf(item) !== undefined || !window.FileCraftReader || !window.FileCraftReader.drmOf) return;
+    drmQueue = drmQueue.then(async () => {
+      if (drmOf(item) !== undefined) return;
+      const blob = await Sources.blobFor(item, false).catch(() => null);
+      if (!blob) return;
+      drmSeen[Sources.stateKey(item)] = (await window.FileCraftReader.drmOf(blob)) || '';
+      try { localStorage.setItem(DRM_KEY, JSON.stringify(drmSeen)); } catch (e) { /* full: checked again next time */ }
+      if (chip && chip.isConnected) markChip(chip, item);
+    });
+  }
+  function markChip(chip, item) {
+    const lock = drmOf(item), ext = String(item.ext || '').toUpperCase();
+    chip.classList.toggle('is-locked', !!lock);
+    chip.title = lock ? ext + ' locked with DRM (' + lock + '). It stays on the shelf: a problem to fix, for example with the shop you bought it from. ' + item.path
+      : 'Open the ' + ext + ': ' + item.path;
+  }
+  /* The format to open: the shown one, unless it is locked and another format reads. */
+  function readable(entry) {
+    for (const f of Core.formatsOf(entry)) { const it = f.id === entry.id ? entry : everyItem.get(f.id); if (it && !drmOf(it)) return it; }
+    return entry;
+  }
+
   async function reload() {
     const [all, srcs] = await Promise.all([Store.all('items'), Store.all('sources')]);
     sources = srcs;
@@ -103,7 +132,9 @@
     }
     /* Of identical files, show the one being read, then one added here, then one that stays readable after a reload. */
     const passing = new Set(srcs.filter((s) => s.type === 'files' || s.type === 'cases').map((s) => s.id));
-    items = Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1));
+    everyItem = new Map(all.map((i) => [i.id, i]));
+    /* The EPUB and the PDF of one book share a card; each format gets its own chip. */
+    items = Core.joinFormats(Core.dedupe(all, (i) => (progress[i.id] ? 4 : 0) + (passing.has(i.source) ? 0 : 2) + (i.linked ? 0 : 1)));
     if (Catalogue) for (const i of items) Catalogue.apply(i, await Catalogue.read(i));
     index(all);
     render();
@@ -559,6 +590,37 @@
     badge(node, item.id);
   }
 
+  /* The status bar at the bottom: tile size, like the zoom in File Explorer (− / slider / +, Ctrl + mouse wheel). */
+  const TILE_STORE = 'fc-lib-tile', TILE_MIN = 64, TILE_MAX = 360, TILE_BASE = 132;
+  let tileSize = (() => { try { return Math.max(TILE_MIN, Math.min(TILE_MAX, Number(localStorage.getItem(TILE_STORE)) || TILE_BASE)); } catch (e) { return TILE_BASE; } })();
+  let tileSlider = null, tileInfo = null;
+  function setTile(px) {
+    tileSize = Math.max(TILE_MIN, Math.min(TILE_MAX, Math.round(px)));
+    if (box) box.style.setProperty('--tile', tileSize + 'px');
+    if (tileSlider) tileSlider.value = String(tileSize);
+    try { localStorage.setItem(TILE_STORE, String(tileSize)); } catch (e) { /* storage blocked */ }
+    tileCount();
+  }
+  function tileCount() {
+    if (!tileInfo || !body) return;
+    const grid = body.querySelector('.lib-grid');
+    const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+    tileInfo.textContent = tileSize + ' px' + (cols ? ' · ' + cols + ' per row' : '');
+  }
+  function tileBar() {
+    tileSlider = el('input', { type: 'range', min: String(TILE_MIN), max: String(TILE_MAX), step: '4', value: String(tileSize), 'aria-label': 'Tile size', title: 'Tile size (Ctrl + mouse wheel over the shelves does the same)', oninput: (e) => setTile(Number(e.target.value)) });
+    tileInfo = el('span', { class: 'lib-tile-info' });
+    const bar = el('footer', { class: 'lib-foot' },
+      el('span', { class: 'lib-foot-fill' }),
+      btn('−', () => setTile(tileSize / 1.2), 'lib-zoom'), tileSlider, btn('+', () => setTile(tileSize * 1.2), 'lib-zoom'),
+      btn('Reset', () => setTile(TILE_BASE)), tileInfo);
+    bar.querySelectorAll('.lib-zoom').forEach((b, i) => { b.title = i ? 'Bigger tiles, fewer per row' : 'Smaller tiles, more per row'; b.setAttribute('aria-label', b.title); });
+    requestAnimationFrame(() => setTile(tileSize));
+    body.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); setTile(tileSize * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); }, { passive: false });
+    window.addEventListener('resize', tileCount);
+    return bar;
+  }
+
   function card(entry) {
     const isGroup = entry.group;
     const head = isGroup ? entry.items[0] : entry;
@@ -576,8 +638,24 @@
     paintCover(cover, head);
     const open = el('button', {
       type: 'button', class: 'lib-open',
-      onclick: () => { if (isGroup) { view.group = entry.key; view.limit = PAGE; render(); } else primary(entry); },
+      onclick: () => { if (isGroup) { view.group = entry.key; view.limit = PAGE; render(); } else primary(readable(entry)); },
     }, cover, el('b', { text: entry.title }), el('small', { text: number + sub }));
+    /* One chip per format this book has (EPUB, PDF…); a 🚫 over a format locked with DRM. */
+    if (!isGroup && head.shelf !== 'music' && head.shelf !== 'video') {
+      const chips = el('span', { class: 'lib-formats' });
+      for (const f of Core.formatsOf(entry)) {
+        const it = f.id === entry.id ? entry : everyItem.get(f.id) || (f.of ? Object.assign({}, entry, { id: f.id, ext: f.ext, path: f.path, name: f.path.split('/').pop(), formats: null }) : null);
+        if (!it) continue;
+        const chip = el('span', { class: 'lib-fmt', role: 'button', tabindex: '0', text: String(it.ext || '').toUpperCase() });
+        const go = (e) => { e.stopPropagation(); e.preventDefault(); if (drmOf(it)) say(chip.title); else primary(it); };
+        chip.addEventListener('click', go);
+        chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
+        markChip(chip, it);
+        checkDrm(it, chip);
+        chips.append(chip);
+      }
+      cover.append(chips);
+    }
     const where = !isGroup && storage(entry);
     if (where) open.append(el('span', { class: 'fc-tsave ' + where.cls, text: where.text, title: 'Found in: ' + places(entry) }));
     const box = el('div', {
@@ -798,6 +876,7 @@
   }
 
   function render() {
+    requestAnimationFrame(tileCount);
     if (!box) return;
     if (Counts) Counts.bump();
     observer.disconnect();
@@ -997,7 +1076,7 @@
           return el('label', { class: 'lib-tick', title: 'Outline: spine lettering gets a fine outline in the opposite colour (white letters, black outline; black letters, white outline) so it stands out on any art' }, tick, ' Outline');
         })(),
         btn('Add folder', addFolder, 'primary'), btn('Add files', addFiles), btn('Sources', sourcesDialog)),
-      tabs, statusEl, body);
+      tabs, statusEl, body, tileBar());
     box.firstChild.firstChild.setAttribute('aria-label', 'Close library, back to files');
     /* Keep drops and keys inside the Library away from the file inspector behind it. */
     let over = 0;

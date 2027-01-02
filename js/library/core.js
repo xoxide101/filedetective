@@ -436,6 +436,46 @@
     return items.filter((i) => !hidden.has(i.id)).map((i) => shown.get(i.id) || i);
   }
 
+  /* The same book in several formats (the EPUB and the PDF of one title): one entry, the others listed in `formats`
+     ({ id, ext, path } each, the shown one first). Same title as on the spine; authors must agree when both are known.
+     Two files of the same format stay apart (they may be different editions). `pick` ranks which format to show. */
+  /* An item's formats as { id, ext, path }: a Calibre folder's other formats (kept as a list of extensions) sit
+     beside the shown file with the same name. */
+  function formatsOf(it) {
+    const list = Array.isArray(it.formats) && it.formats.length ? it.formats : [it.ext];
+    return list.map((f) => typeof f === 'object' ? f : f === it.ext ? { id: it.id, ext: it.ext, path: it.path }
+      : { id: it.id + '#' + f, ext: f, path: String(it.path || '').replace(/\.[^./]+$/, '.' + f), of: it.id });
+  }
+  const FORMAT_ORDER = ['epub', 'azw3', 'kfx', 'mobi', 'azw', 'fb2', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt'];
+  const letters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  function joinFormats(items, pick) {
+    const rank = pick || ((i) => -Math.max(0, FORMAT_ORDER.indexOf(i.ext)));
+    const byTitle = new Map();
+    for (const it of items) {
+      if (it.shelf === 'music' || it.shelf === 'video') continue;
+      const t = letters(spineTitle(it.title));
+      if (t.length < 3) continue;
+      const k = it.shelf + '|' + t;
+      if (!byTitle.has(k)) byTitle.set(k, []);
+      byTitle.get(k).push(it);
+    }
+    const hidden = new Set(), shown = new Map();
+    for (const list of byTitle.values()) {
+      if (list.length < 2) continue;
+      const authors = new Set(list.map((i) => letters(i.author)).filter(Boolean));
+      const sets = authors.size > 1 ? [...authors].map((a) => list.filter((i) => letters(i.author) === a)) : [list];
+      for (const set of sets) {
+        const one = new Map();   // one file per format
+        for (const it of set.slice().sort((a, b) => rank(b) - rank(a))) if (!one.has(it.ext)) one.set(it.ext, it);
+        if (one.size < 2) continue;
+        const files = [...one.values()];
+        shown.set(files[0].id, Object.assign({}, files[0], { formats: [].concat(...files.map(formatsOf)).filter((f, i, all) => all.findIndex((g) => g.ext === f.ext) === i) }));
+        for (const x of files.slice(1)) hidden.add(x.id);
+      }
+    }
+    return items.filter((i) => !hidden.has(i.id)).map((i) => shown.get(i.id) || i);
+  }
+
   /* The same kind of file as `like`, for "find more like this" in a folder. */
   function similar(name, like) {
     if (AUDIO.test(like)) return AUDIO.test(name);
@@ -457,7 +497,7 @@
     return actions.filter((a) => { try { return a.test(item); } catch (e) { return false; } });
   }
 
-  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor, spineTitle, spineSets, ARTICLES, setArticles, sortName, lastFirst, sortKey, letterOf };
+  const api = { RULES, SHELVES, AUDIO, VIDEO, canShelve, reshelve, dedupe, joinFormats, formatsOf, FORMAT_ORDER, similar, ext, stem, tidy, shelfFor, parseDate, parseName, makeItem, applyMeta, matches, sortItems, group, seriesOrder, nextInSeries, continueList, mergeFormats, cmp, registerAction, actionsFor, spineTitle, spineSets, ARTICLES, setArticles, sortName, lastFirst, sortKey, letterOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftLibCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

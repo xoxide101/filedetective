@@ -42,3 +42,13 @@ test('find: CoverFind answers become results with the big picture and every sour
   assert.strictEqual(r[0].image, 'big.jpg');
   assert.ok(r[0].credit.startsWith('CoverFind · pocketmags+pcl'));
 });
+
+test('library: the EPUB and the PDF of one book share one entry; different authors and same formats stay apart', () => {
+  const Core = require('../js/library/core.js');
+  const it = (id, title, author, ext) => ({ id, title, author, ext, shelf: 'books', path: 'd/' + id + '.' + ext });
+  const out = Core.joinFormats([it('a', 'Rust Book', '', 'pdf'), it('b', 'Rust Book', 'Ann Author', 'epub'), it('c', 'Dune', 'Frank Herbert', 'epub'), it('d', 'Dune', 'Other Person', 'pdf'), it('e', 'Twin', '', 'pdf'), it('f', 'Twin', '', 'pdf')]);
+  assert.deepStrictEqual(out.map((x) => x.id), ['b', 'c', 'd', 'e', 'f']);
+  assert.deepStrictEqual(Core.formatsOf(out[0]).map((f) => f.ext + ':' + f.id), ['epub:b', 'pdf:a']);
+  const cal = Core.formatsOf({ id: 'k', ext: 'epub', path: 'Cal/Book - A.epub', formats: ['epub', 'pdf'] });
+  assert.deepStrictEqual(cal.map((f) => f.path), ['Cal/Book - A.epub', 'Cal/Book - A.pdf']);
+});

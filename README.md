@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 129** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 130** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 130 gives each book one Library card. The EPUB and the PDF (or comic and other formats) of the same title share a card, with a chip on the cover for each format; a chip opens that format. A format locked with DRM is never turned away: it stays on the shelf with a red circle and slash over its chip, as a problem to fix, and the card opens a format that reads. The DRM check now looks at the pages themselves, so a book that only kept left-over lock files reads as normal. A status bar at the bottom of the Library zooms the tiles like File Explorer (−, slider, +, Reset, or Ctrl + mouse wheel) and says how many fit per row.
 
 Build 129 adds Select all and Unselect all above the sites in Find better art, so picking the one or two you need is two clicks.
 

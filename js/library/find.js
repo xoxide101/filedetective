@@ -383,6 +383,7 @@
     }
   }
 
+  let pageNoteAt = 0;
   function sourcesFor(item, server, archiveOnly) {
     const shelf = item.shelf;
     const book = shelf !== 'music' && shelf !== 'video';
@@ -448,10 +449,15 @@
        Sites that refuse robots or need scripts just report it; the rest of the search goes on. */
     const engined = new Set(['Internet Archive', 'Open Library', 'Wikimedia Commons', 'The Met', 'Pocketmags', 'OverDrive / Libby', 'OverDrive magazines', 'Pocketmags · Papercut', 'Deezer', 'TMDB']);
     const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    /* Without the server: one line per search for all results-page sites, not one each. */
     for (const [name] of linksFor(shelf, { title: 'x', who: '' }, mySites())) {
       if (engined.has(name)) continue;
       add('page-' + slug(name), name + ' (results page)', async (q) => {
-        if (!server) throw new Error('needs FileCraft’s server on this computer to read that page (npm run library).');
+        if (!server) {
+          if (Date.now() - pageNoteAt < 5000) return [];
+          pageNoteAt = Date.now();
+          throw Object.assign(new Error('Results-page sites (Google Images, Magzter, PCL store…) were skipped: reading their pages needs FileCraft’s server on this computer (npm run library). CoverFind and the other sites still searched.'), { whole: true });
+        }
         const link = linksFor(shelf, q, mySites()).find(([n]) => n === name);
         if (!link) return [];
         const data = await (await relay('/api/art-page', { url: link[1] })).json();
@@ -610,7 +616,7 @@
             count();
             if (!everyWording.checked) break;
           }
-        } catch (e) { if (mine === turn) problems.append(el('li', { text: s.label + ': ' + ((e && e.message) || e) })); }
+        } catch (e) { if (mine === turn) problems.append(el('li', { text: e && e.whole ? e.message : s.label + ': ' + ((e && e.message) || e) })); }
         left--;
         if (mine === turn) report();
       }));

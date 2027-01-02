@@ -79,6 +79,41 @@
     return parts.join('/');
   }
 
+  /* Is an EPUB really locked? Only when the files its META-INF lists as encrypted are scrambled. A book whose lock was
+     removed can keep a left-over rights.xml or encryption.xml while every page reads fine: that one opens.
+     Font obfuscation (IDPF and Adobe) is not a lock. Answers null, or the kind of lock. */
+  const looksPlain = (name, b) => {
+    if (!b || !b.length) return false;
+    if (/\.(x?html?|xml|opf|ncx|css|svg|txt)$/i.test(name)) { const t = new TextDecoder().decode(b.slice(0, 600)).replace(/^\uFEFF/, '').trimStart(); return t.startsWith('<') || /^[@/\w.#:-]/.test(t) && !/[\x00-\x08]/.test(t); }
+    return (b[0] === 0xFF && b[1] === 0xD8) || (b[0] === 0x89 && b[1] === 0x50) || (b[0] === 0x47 && b[1] === 0x49) || (b[0] === 0x52 && b[1] === 0x49) || (b[0] === 0x4F && b[1] === 0x54) || (b[0] === 0x00 && b[1] === 0x01);
+  };
+  async function epubLock(z) {
+    const byName = new Map(z.entries.map((e) => [e.name, e]));
+    const rights = byName.has('META-INF/rights.xml'), apple = byName.has('META-INF/sinf.xml');
+    let listed = [];
+    if (byName.has('META-INF/encryption.xml')) {
+      const d = new DOMParser().parseFromString(decodeText(await z.read(byName.get('META-INF/encryption.xml'))), 'application/xml');
+      for (const data of Array.from(d.getElementsByTagNameNS('*', 'EncryptedData'))) {
+        const m = data.getElementsByTagNameNS('*', 'EncryptionMethod')[0];
+        const ref = data.getElementsByTagNameNS('*', 'CipherReference')[0];
+        if (!ref || /obfuscation|#RC$|font/i.test((m && m.getAttribute('Algorithm')) || '')) continue;
+        listed.push(decodeURIComponent(ref.getAttribute('URI') || ''));
+      }
+    }
+    const kind = rights ? 'Adobe ADEPT' : apple ? 'Apple FairPlay' : 'encrypted pages';
+    if (!listed.length) return apple ? kind : null;   // rights.xml alone locks nothing
+    for (const name of listed.slice(0, 3)) {
+      const e = byName.get(name) || byName.get(name.replace(/^\//, ''));
+      if (!e) continue;
+      let b = null;
+      try { b = await z.read(e); } catch (err) { return kind; }
+      if (!looksPlain(name, b)) return kind;
+    }
+    return null;   // left-over lock files: the pages read
+  }
+  /* For the Library: the lock of an EPUB file, or null. */
+  async function drmOf(blob) { try { return await epubLock(await A().zip(blob)); } catch (e) { return null; } }
+
   async function epubSource(blob) {
     const z = await A().zip(blob);
     const byName = new Map(z.entries.map((e) => [e.name, e]));
@@ -87,12 +122,8 @@
     const xml = async (name) => new DOMParser().parseFromString(await text(name), 'application/xml');
     const byTag = (d, t) => Array.from(d.getElementsByTagNameNS('*', t));
 
-    if (byName.has('META-INF/rights.xml')) throw new (A().DrmError)();
-    if (byName.has('META-INF/encryption.xml')) {
-      const enc = await xml('META-INF/encryption.xml');
-      const drm = byTag(enc, 'EncryptionMethod').some((m) => !/obfuscation|RC/i.test(m.getAttribute('Algorithm') || ''));
-      if (drm) throw new (A().DrmError)();
-    }
+    const lock = await epubLock(z);
+    if (lock) throw Object.assign(new (A().DrmError)(), { message: 'This EPUB is locked with DRM (' + lock + '). FileCraft does not open locked files; another format of the same book may read.' });
     const rootfile = byTag(await xml('META-INF/container.xml'), 'rootfile')[0];
     if (!rootfile) throw new Error('This EPUB has no package document.');
     const opfPath = rootfile.getAttribute('full-path');
@@ -807,5 +838,5 @@
     await queue(() => show());
   }
 
-  root.FileCraftReader = { open, close, openSource, clean };
+  root.FileCraftReader = { open, close, openSource, clean, drmOf };
 })(window);
