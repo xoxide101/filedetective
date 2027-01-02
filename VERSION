@@ -1,4 +1,5 @@
-FileCraft v1 (Build 146)
+FileCraft v1 (Build 147)
+- Build 147: the 1-pixel outline is on spine lettering only; fronts and backs are plain.
 - Build 146: the outline is now pixel-exact artwork style: the glyphs grown by exactly 1 pixel on every side (8 directions), hard-edged with no blur, in the opposite colour; lettering is bigger and bolder; stand-ins are PNG so the ring stays crisp.
 - Build 144: every comic book archive is known: .cbz, .cbr, .cb7, .cbt and .cba (ACE, shelved but not opened), with a format chip each.
 - Build 143: the deep scan of a very large folder no longer reads the end of each file (on a cloud drive that downloads the whole file); any file slower than 15 seconds is left for later and the scan goes on; the status line shows the file being read; the large-folder message now says the folder is still recorded.
