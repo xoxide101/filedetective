@@ -42,12 +42,21 @@ function expandHome(p) {
    runs on that NAS: FILECRAFT_UNC_BASE is where the shares are (on a QNAP container: /share). Without it
    the path is used as typed (Windows opens \\server\share itself). */
 function fromUnc(s, env = process.env) {
-  const base = env.FILECRAFT_UNC_BASE;
-  if (!base || !/^(\\\\|\/\/)[^\\/]+[\\/]/.test(s)) return s;
+  if (!/^(\\\\|\/\/)[^\\/]+[\\/]/.test(s)) return s;
   const parts = s.split(/[\\/]+/).filter(Boolean).slice(1);
+  let base = env.FILECRAFT_UNC_BASE, rest = parts;
+  /* FILECRAFT_UNC_MAP: share folder=server path, separated by ; (for example web/craft/data_files=/files):
+     only those folders are translated, so the server sees no other share. */
+  for (const pair of String(env.FILECRAFT_UNC_MAP || '').split(';')) {
+    const i = pair.indexOf('=');
+    if (i < 1) continue;
+    const pre = pair.slice(0, i).split(/[\\/]+/).filter(Boolean);
+    if (pre.length <= parts.length && pre.every((x, k) => x.toLowerCase() === parts[k].toLowerCase())) { base = pair.slice(i + 1).trim(); rest = parts.slice(pre.length); break; }
+  }
+  if (!base) return s;
   /* Windows shares ignore case (web = Web); match each folder name on disk the same way. */
   let cur = base;
-  for (const part of parts) {
+  for (const part of rest) {
     let next = path.posix.join(cur, part);
     if (!fs.existsSync(next)) {
       try { const hit = fs.readdirSync(cur).find((n) => n.toLowerCase() === part.toLowerCase()); if (hit) next = path.posix.join(cur, hit); } catch (e) { /* keep as typed */ }
@@ -57,11 +66,20 @@ function fromUnc(s, env = process.env) {
   return cur;
 }
 function toUnc(p, env = process.env) {
-  const base = env.FILECRAFT_UNC_BASE, host = env.FILECRAFT_UNC_HOST;
-  if (!base || !host) return '';
+  const host = env.FILECRAFT_UNC_HOST;
+  if (!host) return '';
+  const unc = (segs) => '\\\\' + host + '\\' + segs.filter(Boolean).join('\\');
+  for (const pair of String(env.FILECRAFT_UNC_MAP || '').split(';')) {
+    const i = pair.indexOf('=');
+    if (i < 1) continue;
+    const target = pair.slice(i + 1).trim(), rel = path.posix.relative(target, p);
+    if (rel === '' || (rel && !rel.startsWith('..'))) return unc(pair.slice(0, i).split(/[\\/]+/).concat(rel ? rel.split('/') : []));
+  }
+  const base = env.FILECRAFT_UNC_BASE;
+  if (!base) return '';
   const rel = path.posix.relative(base, p);
   if (!rel || rel.startsWith('..')) return '';
-  return '\\\\' + host + '\\' + rel.split('/').join('\\');
+  return unc(rel.split('/'));
 }
 function slugify(name) {
   const s = String(name || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
