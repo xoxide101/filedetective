@@ -291,6 +291,7 @@
         name: item.name, title: item.title, blob, rtl: item.rtl,
         state: await Store.get('state', Sources.stateKey(item)),
         onSave: (s) => saveState(item, s),
+        actions: readerActions(item),
         onClose: () => {
           render();
           const next = progress[item.id] && progress[item.id].done && Core.nextInSeries(items, item);
@@ -357,6 +358,21 @@
     },
   });
 
+  /* the book's ⋯ menu, for the reader's top bar (Covers and spine and Dewey shown as buttons) */
+  function readerActions(item) {
+    const list = Core.actionsFor(item).filter((a) => a.id !== 'read' && a.id !== 'play').map((a) => ({
+      label: a.label, quick: a.id === 'art' || a.id === 'dewey', closeFirst: a.id === 'inspect',
+      run: () => runAction(a, item),
+    }));
+    list.push({ label: 'Move to shelf…', run: () => moveDialog([item], item.title) });
+    list.push({ label: 'Mark as finished', title: 'Mark this book as read (or unread again)', run: async () => {
+      const st = progress[item.id] || {};
+      await saveState(item, { done: !st.done, fraction: st.done ? 0 : 1, pos: st.pos || null });
+      say(st.done ? 'Marked as unread.' : 'Marked as finished.');
+    } });
+    return list;
+  }
+
   async function runAction(action, item, list) {
     say('Opening ' + item.title + '…');
     try { await action.run(item, list); }
@@ -372,6 +388,7 @@
       el('h3', { text: title }), ...content, el('div', { class: 'lib-dialog-foot' }, btn('Close', () => d.close())));
     d.addEventListener('close', () => d.remove());
     box.append(d);
+    if (window.FileCraftWindow) window.FileCraftWindow.dress(d);
     d.showModal();
     return d;
   }

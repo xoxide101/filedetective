@@ -746,6 +746,7 @@
     d.append(el('div', { class: 'lib-dialog-foot' }, skip, button('Close', () => d.close())));
     d.addEventListener('close', () => { closed = true; d.remove(); });
     (document.querySelector('.lib') || document.body).append(d);
+    if (window.FileCraftWindow) window.FileCraftWindow.dress(d);
     d.showModal();
     next();
   }

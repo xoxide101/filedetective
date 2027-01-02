@@ -43,3 +43,12 @@ footer.rd-bar { border-bottom: 0; border-top: 1px solid var(--line); }
   .rd-side { position: absolute; inset: 0 20% 0 0; width: auto; z-index: 2; box-shadow: var(--shadow); }
   .rd-zoom { flex-basis: 100%; justify-content: center; }
 }
+
+/* window bar (js/window.js) inside the reader; windowed = not maximised */
+.rd .fcw-bar.rd-titlebar { position: static; margin: 0; padding: 4px 4px 4px 12px; border-bottom: 1px solid var(--line); }
+.rd .fcw-title { font-family: var(--sans); font-size: 15px; }
+.rd.rd-windowed { inset: 5vh 6vw; border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.45); overflow: hidden; }
+.rd-book { position: relative; display: flex; gap: 4px; flex-wrap: wrap; }
+.rd-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 240px; background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
+.rd-menu[hidden] { display: none; }
+.rd-goto { width: 64px; background: var(--paper-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 6px; }

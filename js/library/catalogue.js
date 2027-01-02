@@ -157,6 +157,7 @@
     const d = el('dialog', { className: 'lib-dialog' }, el('h3', { textContent: title }), ...content, el('div', { className: 'lib-dialog-foot' }, button('Close', () => d.close())));
     d.addEventListener('close', () => { d.remove(); done(); });
     (document.querySelector('.lib') || document.body).append(d);
+    if (window.FileCraftWindow) window.FileCraftWindow.dress(d);
     d.showModal();
     return d;
   }

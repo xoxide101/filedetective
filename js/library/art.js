@@ -748,6 +748,7 @@
     d.addEventListener('close', () => d.remove());
     (document.querySelector('.lib') || document.body).append(d);
     draw();
+    if (window.FileCraftWindow) window.FileCraftWindow.dress(d);
     d.showModal();
   }
 

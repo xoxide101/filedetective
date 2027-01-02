@@ -176,3 +176,17 @@ html.lib-open-page { overflow: hidden; }
   .lib-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 8px; }
   .lib-body { padding: 10px 10px 180px; }
 }
+
+/* Windows-style title bar (js/window.js): title, the dialog's own buttons, then — ▢ ✕ at the top right; stays on top while scrolling */
+.lib-dialog { padding-top: 0; }
+.fcw-bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 6px; margin: 0 -18px 10px; padding: 6px 6px 6px 18px; background: var(--card); border-bottom: 1px solid var(--line-2); }
+.fcw-title { flex: 1 1 80px; min-width: 40px; font-family: var(--serif); font-size: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fcw-tools { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.fcw-ctl { display: flex; flex: none; margin-left: 4px; }
+.fcw-btn { width: 34px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 14px; line-height: 1; cursor: pointer; }
+.fcw-btn:hover { background: var(--paper-2); }
+.fcw-btn.fcw-close:hover { background: #c42b1c; color: #fff; }
+.lib-dialog.fcw-max { width: calc(100vw - 16px); max-width: none; height: calc(100vh - 16px); max-height: none; }
+.fcw-dock { position: fixed; left: 8px; bottom: 8px; z-index: 1100; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100vw - 16px); }
+.fcw-chip { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: var(--shadow); cursor: pointer; font: inherit; font-size: 13px; }
+.fcw-chip::before { content: '▭ '; color: var(--amber); }

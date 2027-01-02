@@ -433,6 +433,7 @@
     window.removeEventListener('keydown', c.onKey, true);
     window.removeEventListener('resize', c.onResize);
     c.box.remove();
+    if (c.chip) c.chip.remove();
     document.documentElement.style.overflow = c.pageOverflow;
     if (c.opts.onClose) c.opts.onClose();
   }
@@ -452,14 +453,38 @@
     const btn = (label, title, fn) => el('button', { type: 'button', class: 'btn sm', title, 'aria-label': title, text: label, onclick: fn });
     const view = el('div', { class: 'rd-view' }, stage);
     const zoombar = el('div', { class: 'rd-zoom' });
+    /* the book's own actions (the same as its ⋯ menu in the Library): the first two as buttons, all of them under ⋯ */
+    const actions = (opts.actions || []).filter((a) => a && a.label);
+    const menu = el('div', { class: 'rd-menu', role: 'menu', hidden: true });
+    const runAct = (a) => { menu.hidden = true; if (a.closeFirst) close(); Promise.resolve(a.run()).catch((e) => { status.textContent = (e && e.message) || String(e); }); };
+    for (const a of actions) menu.append(el('button', { type: 'button', class: 'rd-item', role: 'menuitem', text: a.label, title: a.title || a.label, onclick: () => runAct(a) }));
+    const more = actions.length ? btn('⋯', 'Book: everything you can do with it (the same as the ⋯ dots in the Library)', () => { menu.hidden = !menu.hidden; }) : null;
+    const quick = actions.filter((a) => a.quick).map((a) => btn(a.label, a.title || a.label, () => runAct(a)));
+    const bookTools = el('div', { class: 'rd-book' }, ...quick, more, menu);
+    const first = btn('⏮', 'First page (the cover)', () => go(0, 0));
+    const goto = el('input', { type: 'number', class: 'rd-goto', min: '1', step: '1', 'aria-label': 'Go to page', title: 'Type a page number and press Enter' });
+    const win = root.FileCraftWindow;
+    const titleBar = win
+      ? win.bar({ title: opts.title || opts.name, tools: [bookTools, tools], onMin: () => minimise(), onMax: () => box.classList.toggle('rd-windowed') === false, onClose: close, maxed: true })
+      : el('header', { class: 'rd-bar' }, btn('✕', 'Close reader', close), el('b', { class: 'rd-title', text: opts.title || opts.name }), bookTools, tools);
+    titleBar.classList.add('rd-bar', 'rd-titlebar');
     const box = el('div', { class: 'rd', role: 'dialog', 'aria-label': 'Reader' },
-      el('header', { class: 'rd-bar' }, btn('✕', 'Close reader', close), el('b', { class: 'rd-title', text: opts.title || opts.name }), tools),
+      titleBar,
       el('div', { class: 'rd-mid' }, side, view),
-      el('footer', { class: 'rd-bar' }, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status, zoombar));
+      el('footer', { class: 'rd-bar' }, first, btn('‹', 'Previous page', () => turn(-1)), slider, btn('›', 'Next page', () => turn(1)), status, goto, zoombar));
     document.body.append(box);
+    document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !bookTools.contains(e.target)) menu.hidden = true; }, true);
 
     const c = current = { opts, box, source: null, fraction: saved.fraction || 0, pageOverflow: document.documentElement.style.overflow };
     document.documentElement.style.overflow = 'hidden';
+    function minimise() {
+      if (c.min) return;
+      c.min = true; c.save(); box.hidden = true;
+      document.documentElement.style.overflow = c.pageOverflow;
+      c.chip = win.dock('📖 ' + (opts.title || opts.name) + ' · ' + status.textContent, () => {
+        c.min = false; c.chip = null; box.hidden = false; document.documentElement.style.overflow = 'hidden'; redraw();
+      });
+    }
     let source, frame = null, page = 0, pages = 1, loaded = -1, busy = Promise.resolve(), lens = null, lensButton = null;
     const setLens = (on) => {
       if (!lens) return;
@@ -561,7 +586,10 @@
           '<style>html{overflow:hidden;margin:0;background:' + theme.backgroundColor + '}' +
           'body{margin:0;padding:0;margin-top:16px;column-fill:auto;font-family:Georgia,serif;line-height:1.55;overflow-wrap:break-word;color:' + theme.color + ';position:static}' +
           'img,svg,table{max-width:100%!important;max-height:var(--page-h)!important;height:auto;break-inside:avoid}' +
-          'pre,.plain{white-space:pre-wrap}</style></head><body>' + html.body + '</body></html>';
+          'pre,.plain{white-space:pre-wrap}' +
+          /* a cover (a page that is only a picture) fills the same page box as the text pages */
+          'body.rd-cover{display:flex;align-items:center;justify-content:center}body.rd-cover *{margin:0!important;padding:0!important;max-width:100%!important}' +
+          'body.rd-cover>*{width:100%}body.rd-cover img,body.rd-cover svg{width:100%!important;height:var(--page-h)!important;max-height:var(--page-h)!important;display:block;margin:0 auto!important;object-fit:contain}</style></head><body>' + html.body + '</body></html>';
         frame = el('iframe', { sandbox: 'allow-same-origin', title: 'Book page', tabindex: '-1' });
         const ready = new Promise((r) => frame.addEventListener('load', r, { once: true }));
         frame.srcdoc = srcdoc;
@@ -572,6 +600,9 @@
         if (current !== c) return;
         loaded = pos.section;
       }
+      const fd = frame.contentDocument;
+      const pics = fd.body.querySelectorAll('img, svg, image');
+      fd.body.classList.toggle('rd-cover', pics.length > 0 && pics.length <= 2 && fd.body.textContent.trim().length < 40);
       layoutFrame();
       if (at && at.anchor) {
         const d = frame.contentDocument;
@@ -628,6 +659,7 @@
     }
 
     c.onKey = (e) => {
+      if (c.min) return;
       if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.key !== 'Escape') return;
       const map = { ArrowRight: rtl() ? -1 : 1, ArrowLeft: rtl() ? 1 : -1, PageDown: 1, PageUp: -1, ' ': 1 };
       if (e.key === 'Escape') { if (lens && lens.on) setLens(false); else close(); }
@@ -695,6 +727,16 @@
       power.value = String(prefs.mag);
       zoombar.append(lensButton, power);
     }
+    goto.placeholder = isPaged() ? 'Page' : '%';
+    goto.title = isPaged() ? 'Type a page number (1–' + source.count + ') and press Enter' : 'Type how far in (0–100 %) and press Enter';
+    goto.max = isPaged() ? String(source.count) : '100';
+    goto.addEventListener('change', () => {
+      const v = Number(goto.value);
+      if (!goto.value || !Number.isFinite(v)) return;
+      if (isPaged()) go(Math.max(0, Math.min(source.count - 1, Math.round(v) - 1)), 0);
+      else { const x = Math.min(source.sections.length - 0.001, Math.max(0, Math.min(100, v)) / 100 * source.sections.length); go(Math.floor(x), x % 1); }
+      goto.value = '';
+    });
     slider.addEventListener('change', () => {
       const f = Number(slider.value) / 1000;
       if (isPaged()) go(Math.round(f * (source.count - 1)), 0);
