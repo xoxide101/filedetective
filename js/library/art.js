@@ -15,20 +15,45 @@
     cd: { label: 'CD case', w: 142, h: 125, spine: 10 },
     dvd: { label: 'Disc case', w: 135, h: 190, spine: 14 },
   };
+  /* Bindings for a book (2027-01-01). A hardback's boards stand out past the pages; a paperback is one printed card
+     cover (back, spine, front in one piece), perfect bound and cut flush with the pages, so it is square all round and
+     its spine is only the pages plus thin card. Trims in mm: novels, then the usual computer-book sizes. */
+  const BINDINGS = {
+    hardback: { label: 'Hardback 152 × 229 mm', w: 152, h: 229, board: 2.5 },
+    pocket: { label: 'Paperback, pocket 108 × 175 mm', w: 108, h: 175, board: 0.3 },
+    trade: { label: 'Paperback, trade 152 × 229 mm', w: 152, h: 229, board: 0.3 },
+    it178: { label: 'Paperback, computer book 178 × 233 mm', w: 178, h: 233, board: 0.3 },
+    it178b: { label: 'Paperback, computer book 178 × 235 mm', w: 178, h: 235, board: 0.3 },
+    it187: { label: 'Paperback, computer book 187 × 235 mm', w: 187, h: 235, board: 0.3 },
+    it191: { label: 'Paperback, computer book 191 × 235 mm', w: 191, h: 235, board: 0.3 },
+    it254: { label: 'Paperback, computer book 178 × 254 mm', w: 178, h: 254, board: 0.3 },
+    it203: { label: 'Paperback, workbook 203 × 254 mm', w: 203, h: 254, board: 0.3 },
+  };
   const SHELF_KIND = { music: 'cd', video: 'dvd', books: 'book', comics: 'comic', magazines: 'mag', newspapers: 'paper' };
 
   function geom(item) {
     const kind = SHELF_KIND[item.shelf] || 'book';
-    const K = KINDS[kind];
+    const K = kind === 'book' && BINDINGS[item.binding] ? Object.assign({}, KINDS.book, BINDINGS[item.binding], { label: BINDINGS[item.binding].label.split(' ')[0].replace(',', '') }) : KINDS[kind];
     const pages = Math.max(4, Number(item.pages) || K.pages || 0);
     const spine = K.spine || Math.max(kind === 'book' ? 3 : 2, Math.round((pages / 2 * 0.1 + 2 * K.board) * 10) / 10);
-    return { kind, label: K.label, w: K.w, h: K.h, spine };
+    return { kind, label: K.label, w: K.w, h: K.h, spine, binding: kind === 'book' ? (BINDINGS[item.binding] ? item.binding : 'hardback') : '' };
   }
 
   /* Cut positions (0–1) of a flat wrap laid out back | spine | front. */
   function wrapCuts(g) {
     const total = 2 * g.w + g.spine;
     return [g.w / total, (g.w + g.spine) / total];
+  }
+
+  /* Where back, spine and front sit in a flat picture of a wrap. A real dust-jacket scan also holds the two
+     flaps at its ends: when the picture is clearly wider than back + spine + front at this book's size, the same
+     width is left off each end. Returns { back: [x0, x1], spine: [...], front: [...] } as 0–1 of the width. */
+  function jacketCuts(g, width, height) {
+    const [a, b] = wrapCuts(g);
+    const inner = width && height ? height * (2 * g.w + g.spine) / g.h : 0;
+    const m = inner && width > inner * 1.08 ? (width - inner) / 2 / width : 0;
+    const at = (t) => m + t * (1 - 2 * m);
+    return { back: [at(0), at(a)], spine: [at(a), at(b)], front: [at(b), at(1)], flap: m };
   }
 
   const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -174,7 +199,7 @@
     return { size, lines: rest ? [first, cut(rest)] : [first] };
   }
 
-  const model = { spineLines, FACES, KINDS, geom, wrapCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks, FLAGS, autoFlag, looksLikeText };
+  const model = { spineLines, FACES, KINDS, BINDINGS, geom, wrapCuts, jacketCuts, sidecars, colourFor, safeName, openverseUrl, openverseResults, openLibraryUrl, openLibraryResults, bookLinks, FLAGS, autoFlag, looksLikeText };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftArtModel = model;
   if (typeof document === 'undefined') return;
@@ -303,11 +328,13 @@
     }
     changed(item);
   }
-  async function setWrap(item, blob) {
-    const [a, b] = wrapCuts(geom(item));
-    const parts = { back: [0, a], spine: [a, b], front: [b, 1] };
-    for (const face of FACES) await record(item, face, blob, '', { source: 'attached' }, parts[face]);
+  async function setWrap(item, blob, credit, meta) {
+    let size = [0, 0];
+    try { const img = await toBitmap(blob); size = [img.naturalWidth || img.width || 0, img.naturalHeight || img.height || 0]; } catch (e) { /* record() reports a bad picture */ }
+    const parts = jacketCuts(geom(item), size[0], size[1]);
+    for (const face of FACES) await record(item, face, blob, credit || '', meta || { source: 'attached' }, parts[face]);
     changed(item);
+    return parts;
   }
 
   const spineName = (item) => (root.FileCraftLibCore ? root.FileCraftLibCore.spineTitle(item.title) : String(item.title || ''));
@@ -502,7 +529,7 @@
   }
 
   function openCase(item) {
-    const g = geom(item);
+    let g = geom(item);
     const d = el('dialog', 'lib-dialog lib-case');
     const stage = el('div', 'lib-stage');
     const status = el('p', 'lib-facts');
@@ -600,6 +627,25 @@
     }
 
     const target = () => (FACES.includes(view) ? view : 'front');
+    const sizeLine = el('p', 'lib-facts');
+    const sized = () => { sizeLine.textContent = g.label + ' · ' + g.w + ' × ' + g.h + ' mm · spine ' + g.spine + ' mm'; };
+    sized();
+
+    /* book binding: hardback or a paperback trim; changes the size and spine width, so the wrap cuts follow */
+    if (g.kind === 'book') {
+      const pick = el('select');
+      pick.title = 'Binding and trim size: a hardback’s boards stand out past the pages; a paperback is one card cover cut flush with the pages, square all round';
+      for (const [id, b] of Object.entries(BINDINGS)) { const o = el('option', null, b.label); o.value = id; pick.append(o); }
+      pick.value = g.binding;
+      pick.addEventListener('change', () => guard(async () => {
+        item.binding = pick.value;
+        if (root.FileCraftLibStore) await root.FileCraftLibStore.putItems([item]);
+        g = geom(item); sized(); draw(); say('Binding: ' + BINDINGS[item.binding].label + ' · spine ' + g.spine + ' mm.');
+      }));
+      const label = el('label', 'lib-facts', 'Binding ');
+      label.append(pick);
+      tabs.append(label);
+    }
 
     const actions = el('div', 'lib-actions');
     actions.append(
@@ -610,8 +656,9 @@
       button('Load an export', () => pickImage((f) => guard(async () => { const n = await importArt(item, f); view = n > 1 ? 'wrap' : 'front'; draw(); say('Loaded ' + n + (n > 1 ? ' pictures.' : ' picture.')); }), '.zip')));
 
     const finder = root.FileCraftFind.panel({
-      item, say, target,
-      use: async (blob, credit, meta) => { await set(item, target(), blob, credit, meta); draw(); },
+      item, say, target, wrap: true,
+      /* a found full wrap (flat dust jacket) is cut into back, spine and front; anything else goes on the chosen face */
+      use: async (blob, credit, meta) => { if (meta && meta.wrap) { await setWrap(item, blob, credit, meta); view = 'wrap'; } else await set(item, target(), blob, credit, meta); draw(); },
     });
     const find = el('details', 'lib-sources');
     find.append(el('summary', null, 'Find artwork'), finder.node);
@@ -644,7 +691,7 @@
 
     const foot = el('div', 'lib-dialog-foot');
     foot.append(button('Close', () => d.close()));
-    d.append(el('h3', null, item.title), el('p', 'lib-facts', g.label + ' · ' + g.w + ' × ' + g.h + ' mm · spine ' + g.spine + ' mm'),
+    d.append(el('h3', null, item.title), sizeLine,
       tabs, stage, about, actions, status, find, links, ...sources, foot);
     d.addEventListener('close', () => d.remove());
     (document.querySelector('.lib') || document.body).append(d);

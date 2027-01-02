@@ -168,6 +168,53 @@
     };
   }).filter(Boolean);
 
+  /* Real spines and real full wraps (flat dust-jacket scans: back flap, back, spine, front, front flap) from the
+     Wikimedia Commons categories that hold them, with each picture's size, shape and licence. A wrap is far wider
+     than tall, a spine far taller than wide; those come first. When the search engine is busy, the categories are
+     listed instead and kept by the words. */
+  const SHAPE_CATS = { spine: ['Book_spines', 'Leather_spines_(bookbinding)', 'Spines_of_hardcovers_(bookbinding)', 'Spines_of_paperbacks_(bookbinding)'], wrap: ['Dust_jackets', 'Portrait_photographs_on_dust_jackets'] };
+  const shapeOf = (w, h) => (!w || !h ? '' : w > 1.8 * h ? 'full wrap' : h > 2.8 * w ? 'spine' : '');
+  const COMMONS = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*';
+  const COMMONS_INFO = '&prop=imageinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata&iiurlwidth=1200';
+  const commonsShapeUrl = (q, kind) => COMMONS + '&generator=search&gsrnamespace=6&gsrlimit=20' + COMMONS_INFO + '&gsrsearch=' +
+    encodeURIComponent(join(q.title, q.who, 'incategory:' + SHAPE_CATS[kind].map((c) => '"' + c + '"').join('|')));
+  const commonsCategoryUrl = (cat) => COMMONS + '&generator=categorymembers&gcmtype=file&gcmlimit=200' + COMMONS_INFO + '&gcmtitle=Category:' + encodeURIComponent(cat);
+  const isFree = (licence) => /public domain|^pd\b|cc0|no known copyright/i.test(licence || '');
+  function commonsShapeResults(d, kind, words) {
+    const want = (words || []).map((w) => w.toLowerCase());
+    const out = Object.values((d && d.query && d.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0)).map((p) => {
+      const i = (p.imageinfo || [])[0];
+      if (!i || !/^image\/(jpeg|png|webp|gif|tiff)$/.test(i.mime) || !i.thumburl) return null;
+      const meta = i.extmetadata || {}, licence = plain(meta.LicenseShortName && meta.LicenseShortName.value);
+      const name = String(p.title || '').replace(/^File:/, '').replace(/\.\w+$/, '');
+      if (want.length && !want.some((w) => name.toLowerCase().includes(w))) return null;
+      const shape = shapeOf(i.width, i.height);
+      return {
+        thumb: i.thumburl, image: /\.(jpe?g|png|webp|gif)$/i.test(i.url) ? i.url : i.thumburl, label: name, width: i.width, height: i.height, shape, free: isFree(licence),
+        type: (shape || (kind === 'wrap' ? 'jacket part' : 'spine photo')) + (isFree(licence) ? ' · free' : ''), wrap: shape === 'full wrap',
+        credit: [name, plain(meta.Artist && meta.Artist.value), licence, i.width + '×' + i.height, i.descriptionurl].filter(Boolean).join(' · '),
+      };
+    }).filter(Boolean);
+    const first = kind === 'wrap' ? 'full wrap' : 'spine';
+    return out.sort((a, b) => (b.shape === first) - (a.shape === first));
+  }
+
+  /* Open-access museum artwork (public domain marked): the Art Institute of Chicago and the Cleveland Museum of Art (CC0). */
+  const aicUrl = (q) => 'https://api.artic.edu/api/v1/artworks/search?limit=12&fields=id,title,image_id,is_public_domain,artist_title,date_display&q=' + encodeURIComponent(join(q.title, q.who));
+  const aicResults = (d) => ((d && d.data) || []).filter((a) => /^[\w-]+$/.test(a.image_id || '')).map((a) => {
+    const iiif = 'https://www.artic.edu/iiif/2/' + a.image_id + '/full/';
+    return { thumb: iiif + '400,/0/default.jpg', image: iiif + '1686,/0/default.jpg', type: 'artwork' + (a.is_public_domain ? ' · free' : ''), free: !!a.is_public_domain,
+      label: join(a.title, a.artist_title ? '· ' + a.artist_title : '', a.date_display ? '(' + a.date_display + ')' : ''),
+      credit: ['Art Institute of Chicago', a.title, a.is_public_domain ? 'Public domain (CC0)' : 'In copyright: look only', 'https://www.artic.edu/artworks/' + a.id].join(' · ') };
+  });
+  const clevelandUrl = (q) => 'https://openaccess-api.clevelandart.org/api/artworks/?cc0=1&has_image=1&limit=12&q=' + encodeURIComponent(join(q.title, q.who));
+  const clevelandResults = (d) => ((d && d.data) || []).map((x) => {
+    const im = x.images || {}, web = im.web || {}, big = im.print || web;
+    if (!/^https:\/\//.test(web.url || '')) return null;
+    return { thumb: web.url, image: big.url || web.url, type: 'artwork · free', free: true, label: join(x.title, x.creation_date ? '(' + x.creation_date + ')' : ''),
+      credit: ['Cleveland Museum of Art', x.title, 'CC0', x.url].filter(Boolean).join(' · ') };
+  }).filter(Boolean);
+
   const locUrl = (q) => 'https://www.loc.gov/photos/?fo=json&c=12&q=' + encodeURIComponent(join(q.title, q.who));
   const locResults = (d) => ((d && d.results) || []).map((r) => {
     const urls = (r.image_url || []).map((u) => https(String(u).replace(/^\/\//, 'https://').split('#')[0]))
@@ -216,7 +263,7 @@
   }
 
   const model = { isbnClean, isbnForms, queryFor, variants, score, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
-    archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
+    archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, SHAPE_CATS, shapeOf, commonsShapeUrl, commonsCategoryUrl, commonsShapeResults, aicUrl, aicResults, clevelandUrl, clevelandResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftFindModel = model;
   if (typeof document === 'undefined') return;
@@ -316,6 +363,18 @@
     if (book) add('google', 'Google Books', async (q) => googleBooksResults(await fetchJson(googleBooksUrl(q, stored(KEYS.google)))));
     add('archive', 'Internet Archive', async (q) => archiveResults(await fetchJson(archiveUrl(q, archiveOnly()))), book);
     add('wikimedia', 'Wikimedia Commons', async (q) => wikimediaResults(await fetchJson(wikimediaUrl(q))), book);
+    /* Real spines and full wraps: search the Commons categories; if search is busy or finds nothing, list them and keep what has the words. */
+    const shaped = (kind) => async (q) => {
+      let hits = [];
+      try { const d = await fetchJson(commonsShapeUrl(q, kind)); if (!d.error) hits = commonsShapeResults(d, kind); } catch (e) { if (!(e && e.busy)) throw e; }
+      const words = wordsOf(join(q.title, q.who)).filter((w) => w.length > 2);
+      for (const cat of hits.length || !words.length ? [] : SHAPE_CATS[kind]) hits.push(...commonsShapeResults(await fetchJson(commonsCategoryUrl(cat)), kind, words));
+      return hits;
+    };
+    add('spines', 'Real spines (Commons)', shaped('spine'), book);
+    add('wraps', 'Full wraps: dust jackets (Commons)', shaped('wrap'), book);
+    add('aic', 'Art Institute of Chicago', async (q) => aicResults(await fetchJson(aicUrl(q))), false);
+    add('cleveland', 'Cleveland Museum of Art', async (q) => clevelandResults(await fetchJson(clevelandUrl(q))), false);
     add('loc', 'Library of Congress', async (q) => locResults(await fetchJson(locUrl(q))), shelf === 'magazines' || shelf === 'newspapers');
     if (shelf === 'music' && server) add('deezer', 'Deezer', async (q) => deezerResults(await (await relay('/api/art-deezer', { q: join(q.who, q.title) })).json()));
     if (shelf === 'music' && stored(KEYS.discogs)) add('discogs', 'Discogs', async (q) => discogsResults(await fetchJson(discogsUrl(q, stored(KEYS.discogs)))));
@@ -338,7 +397,7 @@
       let size = '';
       try { const bmp = await createImageBitmap(blob); size = ' (' + bmp.width + '×' + bmp.height + ')'; bmp.close(); } catch (e) { /* set() reports a bad picture */ }
       await options.use(blob, credit, meta);
-      say('Used as the ' + where + size + '. ' + credit);
+      say('Used as the ' + (meta && meta.wrap && options.wrap ? 'whole wrap: back, spine and front' : where) + size + '. ' + credit);
     }
     const fromAddress = (url, credit) => guard(async () => { say('Fetching the picture…'); await apply(await fetchPicture(url), credit || url, { source: 'found', link: url }); });
 
@@ -415,7 +474,7 @@
         say('Fetching the picture…');
         let blob;
         try { blob = await fetchPicture(r.image); } catch (e) { if (r.thumb === r.image) throw e; blob = await fetchPicture(r.thumb); }
-        await apply(blob, r.credit, { source: 'found', link: r.image });
+        await apply(blob, r.credit, { source: 'found', link: r.image, wrap: !!r.wrap });   /* a full wrap is cut into back, spine and front */
       });
       const b = el('button', { type: 'button', class: 'btn sm lib-thumb', title: r.label + '\n' + r.credit, onclick: use }, img, el('small', { text: r.label }), info);
       img.addEventListener('load', () => { if (r.thumb === r.image) info.textContent = [img.naturalWidth + '×' + img.naturalHeight, ...about].join(' · '); });

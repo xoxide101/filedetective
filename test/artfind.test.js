@@ -120,3 +120,47 @@ test('a dragged picture is taken by its image address, not the page it links to'
   assert.strictEqual(Find.droppedAddress('# comment\nhttps://site/c.png', '', ''), 'https://site/c.png');
   assert.strictEqual(Find.droppedAddress('', '', 'just words'), '');
 });
+
+test('real spines and full wraps: shape from size, wraps first, licence, words keep only matching files', () => {
+  const page = (title, w, h, lic, index) => ({ title: 'File:' + title + '.jpg', index, imageinfo: [{ mime: 'image/jpeg', url: 'https://upload.wikimedia.org/' + index + '.jpg', thumburl: 'https://upload.wikimedia.org/t' + index + '.jpg', width: w, height: h, descriptionurl: 'https://commons.wikimedia.org/wiki/File:' + index, extmetadata: { LicenseShortName: { value: lic } } }] });
+  const d = { query: { pages: { 1: page('Carrie (1974) back flap', 657, 1599, 'Public domain', 1), 2: page('Carrie (1974) dust jacket, first edition', 3000, 1282, 'Public domain', 2), 3: page('Some spine', 118, 765, 'CC BY-SA 4.0', 3) } } };
+  const r = Find.commonsShapeResults(d, 'wrap');
+  assert.strictEqual(r[0].shape, 'full wrap');
+  assert.strictEqual(r[0].wrap, true);
+  assert.ok(r[0].free && /free/.test(r[0].type) && /3000×1282/.test(r[0].credit));
+  assert.strictEqual(Find.commonsShapeResults(d, 'spine')[0].shape, 'spine');
+  assert.ok(!Find.commonsShapeResults(d, 'spine')[0].free);
+  assert.deepStrictEqual(Find.commonsShapeResults(d, 'wrap', ['carrie']).map((x) => x.width).sort(), [3000, 657]);
+  assert.strictEqual(Find.shapeOf(100, 100), '');
+  assert.ok(/incategory%3A%22Dust_jackets%22/.test(Find.commonsShapeUrl({ title: 'Carrie', who: '' }, 'wrap')));
+});
+
+test('museum artwork: public-domain flag and CC0 kept, bad image ids dropped', () => {
+  const a = Find.aicResults({ data: [{ id: 7, title: 'Book Cover', image_id: 'ab-12', is_public_domain: true, artist_title: 'X' }, { id: 8, title: 'Bad', image_id: '../x' }] });
+  assert.strictEqual(a.length, 1);
+  assert.ok(a[0].free && a[0].image.includes('/ab-12/full/1686,'));
+  const c = Find.clevelandResults({ data: [{ title: 'Cover', url: 'https://clevelandart.org/art/1', images: { web: { url: 'https://openaccess-cdn.clevelandart.org/1_web.jpg' }, print: { url: 'https://openaccess-cdn.clevelandart.org/1_print.jpg' } } }, { title: 'No image', images: {} }] });
+  assert.deepStrictEqual(c.map((x) => x.image), ['https://openaccess-cdn.clevelandart.org/1_print.jpg']);
+});
+
+test('a flat dust jacket is cut inside its flaps; a plain wrap is cut edge to edge', () => {
+  const Art = require('../js/library/art');
+  const g = { w: 150, h: 230, spine: 30 };
+  const plain = Art.jacketCuts(g, 330 * 4, 230 * 4);
+  assert.strictEqual(plain.flap, 0);
+  assert.deepStrictEqual(plain.back.map((x) => +x.toFixed(4)), [0, +(150 / 330).toFixed(4)]);
+  const jacket = Art.jacketCuts(g, 3000, 1282), inner = 1282 * 330 / 230;
+  assert.ok(Math.abs(jacket.flap - (3000 - inner) / 2 / 3000) < 1e-9);
+  assert.ok(Math.abs(jacket.front[1] - (1 - jacket.flap)) < 1e-9);
+  assert.ok(jacket.spine[0] > jacket.back[0] && jacket.spine[1] < jacket.front[1]);
+});
+
+test('a paperback is cut flush: thin card spine, its own trim, wrap cuts follow', () => {
+  const Art = require('../js/library/art');
+  const hard = Art.geom({ shelf: 'books', pages: 400 }), soft = Art.geom({ shelf: 'books', pages: 400, binding: 'it191' });
+  assert.strictEqual(hard.binding, 'hardback');
+  assert.strictEqual(soft.binding, 'it191');
+  assert.deepStrictEqual([soft.w, soft.h], [191, 235]);
+  assert.strictEqual(+(hard.spine - soft.spine).toFixed(1), 4.4);
+  assert.strictEqual(Art.geom({ shelf: 'comics', binding: 'it191' }).binding, '');
+});
