@@ -150,10 +150,10 @@
     following = following.then(async () => {
       try {
         if (await Sources.syncFileCraft(say)) {
-          await Sources.markDuplicates(say);
-          await reload();
-        }
-        if (!busy) say('');
+          await reload();   // the books show now; identical copies are found afterwards
+          if (!busy) say('');
+          dupesLater('');
+        } else if (!busy && !dupesBusy) say('');
       } catch (e) { say('Could not read FileCraft’s own files: ' + e.message); }
     });
     return following;
@@ -168,6 +168,19 @@
 
   /* Run a source task, showing progress and errors in the status line. */
   let busy = false;
+  let dupesBusy = null;
+  function dupesLater(note) {
+    if (dupesBusy) return;
+    dupesBusy = (async () => {
+      let shownAt = 0;
+      try {
+        await Sources.markDuplicates((m) => { if (Date.now() - shownAt > 800) { shownAt = Date.now(); say((note ? note + ' · ' : '') + m.replace('…', ' (in the background)…')); } });
+        await reload();
+        say(note || '');
+      } catch (e) { /* duplicates stay unmarked until next time */ }
+      finally { dupesBusy = null; }
+    })();
+  }
   async function task(fn) {
     if (busy) return say('Please wait for the current scan to finish.');
     busy = true;
@@ -175,9 +188,11 @@
       say('Working…');
       await following;
       const source = await fn(say);
-      await Sources.markDuplicates(say);
+      /* Show the shelves straight away; identical copies are found afterwards in the background. */
       await reload();
-      say(source && source.message ? source.message : source && source.name ? 'Added ' + source.name + ': ' + source.count + ' items.' : '');
+      const done = source && source.message ? source.message : source && source.name ? 'Added ' + source.name + ': ' + source.count + ' items.' : '';
+      say(done);
+      dupesLater(done);
     } catch (e) {
       say(e && e.name === 'AbortError' ? '' : (e && e.message) || String(e));
     } finally { busy = false; }
