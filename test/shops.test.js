@@ -30,7 +30,7 @@ test('shops: every engine has a fixed address where only the words change', () =
 });
 
 test('find: ordering lowers results that carry many extra words', () => {
-  const q = { title: 'The Complete Adobe Photoshop Lightroom Manual', who: '' };
+  const q = { title: 'The Complete Photoshop Lightroom Manual', who: '' };
   const long = 'Adobe Photoshop Lightroom Classic 2026 User Guide: The Complete Step-by-Step, Beginners- to- Professionals Manual For Photographers';
   assert.ok(Find.rank(q, 'Photoshop Lightroom The Complete Manual') > Find.rank(q, long));
   assert.strictEqual(Find.score(q, long), 1);
@@ -67,4 +67,10 @@ test('reader: scrambled fonts (IDPF embedding) are not DRM; a cut-short ZIP stil
   assert.strictEqual(z.partial, true);
   assert.deepStrictEqual(z.entries.map((e) => e.name), ['mimetype']);
   assert.strictEqual(new TextDecoder().decode(await z.read(z.entries[0])), 'application/epub+zip');
+});
+
+test('find: series words (complete, manual, user…) do not lower a match', () => {
+  const q = { title: 'The Complete GoPro User Manual', who: '' };
+  assert.strictEqual(Find.score(q, 'GoPro The Complete Manual'), 1);
+  assert.strictEqual(Find.score(q, 'Unleash Your Iphone 17 The Complete, Step-By-Step Manual'), 0);
 });

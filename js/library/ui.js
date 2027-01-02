@@ -622,14 +622,27 @@
     return bar;
   }
 
+  /* Under the title: every format this book has, with the number of identical copies, e.g. "EPUB · PDF ×2". */
+  function formatLine(entry) {
+    const seen = new Map();
+    for (const f of Core.formatsOf(entry)) {
+      const it = f.id === entry.id ? entry : everyItem.get(f.id);
+      const n = 1 + (((it && it.copies) || (f.id === entry.id && entry.copies) || []).length);
+      const ext = String(f.ext || '').toUpperCase();
+      if (ext) seen.set(ext, (seen.get(ext) || 0) + n);
+    }
+    return [...seen].map(([ext, n]) => ext + (n > 1 ? ' ×' + n : '')).join(' · ') || String(entry.ext || '').toUpperCase();
+  }
+
   function card(entry) {
     const isGroup = entry.group;
     const head = isGroup ? entry.items[0] : entry;
     const sub = isGroup ? entry.items.length + (entry.shelf === 'music' ? ' tracks' : ' in series') + (entry.artist || entry.author ? ' · ' + (entry.artist || entry.author) : '')
-      : [entry.artist || entry.author, entry.date || entry.year].filter(Boolean).join(' · ') || entry.ext.toUpperCase();
+      : [entry.artist || entry.author, entry.date || entry.year, formatLine(entry)].filter(Boolean).join(' · ');
     const number = view.sort === 'dewey' && entry.dewey ? entry.dewey + (entry.deweySource === 'guessed' ? ' (guessed)' : '') + ' · ' : '';
     const cover = el('span', { class: 'lib-cover' + (coverUrls.has(head.id) ? ' has-art' : '') }, el('span', { text: entry.title }));
-    if (!isGroup && entry.copies) cover.append(el('em', { class: 'lib-copies', text: '+' + entry.copies.length, title: 'Identical copies: ' + entry.copies.join(', ') }));
+    /* Identical copies (same bytes) are counted on the format chip, e.g. PDF ×2; books and comics only (music/video keep the badge). */
+    if (!isGroup && entry.copies && (head.shelf === 'music' || head.shelf === 'video')) cover.append(el('em', { class: 'lib-copies', text: '+' + entry.copies.length, title: 'Identical copies: ' + entry.copies.join(', ') }));
     const state = !isGroup && progress[entry.id];
     if (state && (state.fraction > 0 || state.done)) {
       const bar = el('i', { class: 'lib-progress' });
@@ -652,6 +665,8 @@
         chip.addEventListener('click', go);
         chip.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
         markChip(chip, it);
+        const twins = it.copies || (it === entry ? entry.copies : null);
+        if (twins && twins.length) { chip.append(el('small', { text: ' ×' + (twins.length + 1) })); chip.title = (chip.title ? chip.title + '\n' : '') + 'Identical copies: ' + twins.join(', '); }
         chip.drmItem = it;
         chips.append(chip);
       }

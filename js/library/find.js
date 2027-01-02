@@ -67,8 +67,16 @@
 
   /* How many of the wanted words a result's label holds, 0 to 1. */
   const wordsOf = (s) => String(s || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  /* Share of the words that name the book. Series and filler words (complete, manual, user, guide, the…) are on
+     almost every cover of a series, so a missing one does not lower the match: "GoPro The Complete Manual" is a
+     100% match for "The Complete GoPro User Manual". Only when every wanted word is a series word do they count. */
+  const SERIES = new Set(['the', 'a', 'an', 'of', 'and', 'or', 'for', 'in', 'on', 'to', 'with', 'by', 'your', 'you',
+    'complete', 'manual', 'manuals', 'user', 'users', 'guide', 'guides', 'guidebook', 'handbook', 'ultimate', 'essential', 'essentials',
+    'edition', 'beginners', 'beginner', 'book', 'books', 'magazine', 'bible', 'tips', 'tricks', 'tutorial', 'tutorials', 'series', 'official', 'step', 'by', 'made', 'easy']);
   function score(q, label) {
-    const want = wordsOf(join(q.title, q.who)), have = new Set(wordsOf(label));
+    const all = wordsOf(join(q.title, q.who)), have = new Set(wordsOf(label));
+    const key = all.filter((w) => !SERIES.has(w));
+    const want = key.length ? key : all;
     return want.length ? want.filter((w) => have.has(w)).length / want.length : 0;
   }
 
@@ -283,10 +291,14 @@
   }
 
   /* CoverFind's answer: every site's candidates, already merged and de-duplicated. */
+  const CF_NAMES = { pcl: 'Papercut / PCL (via CoverFind)', pocketmags: 'Pocketmags (via CoverFind)', barnesnoble: 'Barnes & Noble (via CoverFind)', bn: 'Barnes & Noble (via CoverFind)', overdrive: 'OverDrive / Libby (via CoverFind)',
+    amazon: 'Amazon (via CoverFind)', googlebooks: 'Google Books (via CoverFind)', openlibrary: 'Open Library (via CoverFind)', archive: 'Internet Archive (via CoverFind)', itunes: 'iTunes (via CoverFind)',
+    commons: 'Wikimedia Commons (via CoverFind)', aic: 'Art Institute (via CoverFind)', cleveland: 'Cleveland Museum (via CoverFind)', met: 'The Met (via CoverFind)', musicbrainz: 'MusicBrainz (via CoverFind)', deezer: 'Deezer (via CoverFind)' };
   const coverfindResults = (d) => ((d && d.results) || []).filter((r) => r.big || r.cover).map((r) => ({
     thumb: r.cover || r.big, image: r.big || r.cover, type: r.artworkType || r.binding || 'cover',
     label: join(r.title, (r.authors || []).length ? '· ' + r.authors.join(', ') : '', r.year ? '(' + r.year + ')' : ''),
     credit: 'CoverFind · ' + [].concat(r.sources || r.source || []).join('+') + ': ' + (r.page || r.big || r.cover),
+    group: CF_NAMES[[].concat(r.sources || r.source || [])[0]] || '',   // shown under its real source, e.g. Papercut / PCL
   }));
 
   const model = { isbnClean, isbnForms, queryFor, variants, score, rank, coverfindResults, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
@@ -422,7 +434,9 @@
     const coverfind = (kind) => async (q) => {
       const base = coverfindBase(), words = join(q.title, q.who) || q.isbn;
       let d;
-      try { d = await (await fetch(base + '/find?kind=' + kind + '&limit=10&q=' + encodeURIComponent(words))).json(); }
+      /* Same settings as CoverFind’s own page: Amazon and Google Books left out unless ticked here, 50%+ accuracy. */
+      const skip = ['amazon', 'google'].filter((id) => { const e = out.find((x) => x.id === id); return !(e && e.box ? e.box.checked : e && e.on); }).map((id) => id === 'google' ? 'googlebooks' : id).join(',');
+      try { d = await (await fetch(base + '/find?kind=' + kind + '&limit=10&skip=' + skip + '&acc=0.5&q=' + encodeURIComponent(words))).json(); }
       catch (e) { coverfindCheck = null; throw new Error('is not running at ' + base + '. Start it in fdcraft/tools with: node coverfind-server.js (or set its address under “Your own keys”).'); }
       return coverfindResults(d);
     };
@@ -500,10 +514,16 @@
     const bySource = el('select', { onchange: () => filter() });
     const byType = el('select', { onchange: () => filter() });
     const fullOnly = el('input', { type: 'checkbox', onchange: () => filter() });
+    /* One list, best first (the default), or a box per site. */
+    const ALL = 'All results, best match first';
+    const grouped = el('input', { type: 'checkbox', onchange: () => { try { localStorage.setItem('fc-find-grouped', grouped.checked ? '1' : ''); } catch (e) { /* fine */ }
+      const tiles = [...results.querySelectorAll('.lib-thumb')]; results.replaceChildren(); for (const t of tiles) place(t.dataset.source, t); count(); } });
+    try { grouped.checked = localStorage.getItem('fc-find-grouped') === '1'; } catch (e) { /* default: one list */ }
     const accuracy = el('select', { title: 'Hide results that hold fewer of your words', onchange: () => filter() },
       ...[['0', 'Any'], ['0.5', '50%+ (drop weak)'], ['0.8', '80%+'], ['1', '100%']].map(([value, text]) => el('option', { value, text, selected: value === '0.5' })));   // 0.5+ by default, as in CoverFind
     const filters = el('div', { class: 'lib-filters', hidden: true }, el('label', {}, 'Source', bySource), el('label', {}, 'Type', byType), el('label', {}, 'Accuracy', accuracy),
-      el('label', { class: 'lib-check' }, fullOnly, 'Only results holding every word'));
+      el('label', { class: 'lib-check' }, fullOnly, 'Only results holding every word'),
+      el('label', { class: 'lib-check', title: 'Off: every picture in one list, best match first, its site written on it. On: a box per site.' }, grouped, 'Group by site'));
     function choices(select, values) {
       const was = select.value;
       select.replaceChildren(el('option', { value: '', text: 'All' }), ...[...values].map(([v, n]) => el('option', { value: v, text: v + ' (' + n + ')' })));
@@ -513,7 +533,7 @@
       for (const group of results.children) {
         let seen = 0;
         for (const t of group.lastChild.children) {
-          t.hidden = (bySource.value && group.dataset.source !== bySource.value) || (byType.value && t.dataset.type !== byType.value) || (fullOnly.checked && Number(t.dataset.match) < 1) || Number(t.dataset.match) < Number(accuracy.value);
+          t.hidden = (bySource.value && t.dataset.source !== bySource.value) || (byType.value && t.dataset.type !== byType.value) || (fullOnly.checked && Number(t.dataset.match) < 1) || Number(t.dataset.match) < Number(accuracy.value);
           if (!t.hidden) seen++;
         }
         group.hidden = !seen;
@@ -524,7 +544,7 @@
       for (const group of results.children) {
         const tiles = [...group.lastChild.children];
         group.firstChild.textContent = group.dataset.source + ' (' + tiles.length + ')';
-        if (tiles.length) sourceCounts.set(group.dataset.source, tiles.length);
+        for (const t of tiles) sourceCounts.set(t.dataset.source, (sourceCounts.get(t.dataset.source) || 0) + 1);
         for (const t of tiles) if (t.dataset.type) typeCounts.set(t.dataset.type, (typeCounts.get(t.dataset.type) || 0) + 1);
       }
       choices(bySource, sourceCounts);
@@ -538,6 +558,7 @@
       if (group) return group;
       group = el('section', { class: 'lib-group', 'data-source': source }, el('h5', {}), el('div', { class: 'lib-tiles' }));
       const order = sources.map((s) => s.label);
+      if (order.indexOf(source) < 0) order.unshift(source);   // a real source reached through CoverFind: near the top
       results.insertBefore(group, [...results.children].find((g) => order.indexOf(g.dataset.source) > order.indexOf(source)) || null);
       return group;
     }
@@ -584,7 +605,8 @@
 
     /* Best match first within its source. */
     function place(source, node) {
-      const list = groupFor(source).lastChild;
+      if (!node.dataset.source) { node.dataset.source = source; node.append(el('small', { class: 'lib-src', text: source.replace(/ \(via CoverFind\)$/, ''), title: 'Found at ' + source })); }
+      const list = groupFor(grouped.checked ? source : ALL).lastChild;
       const by = (c) => Number(c.dataset.rank || c.dataset.match);
       list.insertBefore(node, [...list.children].find((c) => by(c) < by(node)) || null);
     }
@@ -610,7 +632,7 @@
             if (!hits.length) continue;
             if (i) loose.add('“' + join(v.title, v.who) + '”');
             found += hits.length;
-            for (const r of hits) { shown.add(r.image); const t = tile(r, score(q, r.label)); t.dataset.rank = String(rank(q, r.label)); place(s.label, t); }
+            for (const r of hits) { shown.add(r.image); const t = tile(r, score(q, r.label)); t.dataset.rank = String(rank(q, r.label)); place(r.group || s.label, t); }
             count();
             if (!everyWording.checked) break;
           }

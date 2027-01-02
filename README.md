@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 131** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 132** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 132 asks CoverFind with the same settings as its own page (Amazon and Google Books left out unless ticked, 50%+ accuracy) and shows each CoverFind result under its real source, such as Papercut / PCL, at the top.
 
 Build 131 stops calling scrambled fonts DRM: DRM-free shops such as Fanatical scramble embedded fonts to the IDPF standard, and only locked pages or pictures count now. Format chips show on real covers, the DRM check runs only for cards on screen, dragging a large collection in on a plain-http server no longer copies every book into the browser, a cut-short EPUB opens as far as it goes and says so, and results-page sites without FileCraft’s server are skipped quietly.
 

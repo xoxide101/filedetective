@@ -197,7 +197,7 @@ html.lib-open-page { overflow: hidden; }
 .fcw-chip::before { content: '▭ '; color: var(--amber); }
 
 /* Build 130: the formats a book has, on its cover (bottom left); a red circle and slash over a format locked with DRM */
-.lib-cover .lib-formats { position: absolute; left: 8px; bottom: 14px; display: flex; gap: 4px; z-index: 2; }
+.lib-cover .lib-formats { position: absolute; left: 8px; top: 12px; display: flex; gap: 4px; z-index: 2; }
 .lib-fmt { position: relative; display: inline-block; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.92); color: #1b1f24; font: 700 10px/1.3 system-ui, sans-serif; letter-spacing: .04em; box-shadow: 0 1px 3px rgba(0,0,0,.35); cursor: pointer; }
 .lib-fmt:hover, .lib-fmt:focus-visible { background: #fff; outline: 2px solid #e8a33d; }
 .lib-fmt.is-locked { color: #7a1c1c; }
@@ -219,3 +219,4 @@ html.lib-open-page { overflow: hidden; }
 .lib-art-bar .lib-tool { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; line-height: 1.2; white-space: nowrap; }
 .lib-tool-i { font-size: 13px; width: 1.1em; text-align: center; }
 .lib-places > summary { cursor: pointer; }
+.lib-thumb .lib-src { display: block; margin-top: 2px; font-size: 10.5px; font-weight: 600; color: var(--accent, #0c6b58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
