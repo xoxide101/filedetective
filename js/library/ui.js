@@ -75,7 +75,7 @@
   function placed(name, size, path) {
     const item = known.get(keyOf(name, size));
     const shelf = item ? item.shelf : !/\.(txt|md|html?|xhtml)$/i.test(name) && Core.shelfFor(name, path || name);
-    return shelf ? { shelf, label: shelfLabel(shelf), play: shelf === 'music' || shelf === 'video' } : null;
+    return shelf ? { shelf, label: shelfLabel(shelf), play: shelf === 'music' || shelf === 'video' || (shelf === 'lessons' && (Core.AUDIO.test(name) || Core.VIDEO.test(name))) } : null;
   }
 
   /* Open what the file list is showing: read or play it, or find it on its shelf. */
@@ -950,7 +950,7 @@
     const counts = {};
     for (const i of items) counts[i.shelf] = (counts[i.shelf] || 0) + 1;
     tabs.replaceChildren(...[{ id: 'all', label: 'Home' }, ...Core.SHELVES].map((s) => el('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(view.shelf === s.id), 'data-shelf': s.id,
+      type: 'button', role: 'tab', 'aria-selected': String(view.shelf === s.id), 'data-shelf': s.id, title: s.hint || s.label,
       onclick: () => { view.shelf = s.id; view.group = null; view.limit = PAGE; render(); },
     }, s.label, s.id !== 'all' && counts[s.id] ? el('small', { text: String(counts[s.id]) }) : null)));
 

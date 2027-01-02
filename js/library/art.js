@@ -29,7 +29,7 @@
     it254: { label: 'Paperback, computer book 178 × 254 mm', w: 178, h: 254, board: 0.3 },
     it203: { label: 'Paperback, workbook 203 × 254 mm', w: 203, h: 254, board: 0.3 },
   };
-  const SHELF_KIND = { music: 'cd', video: 'dvd', books: 'book', comics: 'comic', magazines: 'mag', newspapers: 'paper' };
+  const SHELF_KIND = { music: 'cd', video: 'dvd', books: 'book', comics: 'comic', magazines: 'mag', newspapers: 'paper', lessons: 'dvd' };
 
   function geom(item) {
     const kind = SHELF_KIND[item.shelf] || 'book';

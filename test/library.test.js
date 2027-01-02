@@ -300,6 +300,14 @@ test('reshelving reads the name again but keeps sidecar details; only compatible
   assert.equal(Core.canShelve('a.mp3', 'comics'), false);
   assert.equal(Core.canShelve('a.pdf', 'music'), false);
   assert.equal(Core.canShelve('a.exe', 'books'), false);
+  /* Lessons: audio or video for a book, only ever set by hand. */
+  assert.equal(Core.canShelve('a.mp4', 'lessons'), true);
+  assert.equal(Core.canShelve('a.mp3', 'lessons'), true);
+  assert.equal(Core.canShelve('a.pdf', 'lessons'), false);
+  assert.equal(Core.shelfFor('Lessons/Joshua Bloch - Effective Java.mp4', 'Lessons/Joshua Bloch - Effective Java.mp4'), 'video');
+  const lesson = Core.reshelve(item('Joshua Bloch - Effective Java.mp4', 'Tutorials/'), 'lessons');
+  assert.deepEqual([lesson.shelf, lesson.author, lesson.title], ['lessons', 'Joshua Bloch', 'Effective Java']);
+  assert.ok(Core.SHELVES.find((s) => s.id === 'lessons').manual);
 });
 
 test('identical files show once with their other paths; similar names are found', () => {

@@ -10,6 +10,8 @@
     { id: 'comics', label: 'Comics' },
     { id: 'magazines', label: 'Magazines' },
     { id: 'newspapers', label: 'Newspapers' },
+    /* Rare: an audio or video lesson that goes with a book. Never guessed; only put here by hand. */
+    { id: 'lessons', label: 'Lessons', hint: 'Audio and video lessons for your books: set by hand (Add to Library or Move to shelf)', manual: true },
   ];
 
   const AUDIO = /\.(mp3|flac|m4a|m4b|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv)$/i;
@@ -46,9 +48,9 @@
 
   /* Which shelves a file can be put on by hand. */
   function canShelve(name, shelf) {
-    if (AUDIO.test(name)) return shelf === 'music' || shelf === 'books';
-    if (VIDEO.test(name)) return shelf === 'video';
-    if (COMIC.test(name) || BOOK.test(name) || DOC.test(name)) return shelf !== 'music' && shelf !== 'video';
+    if (AUDIO.test(name)) return shelf === 'music' || shelf === 'books' || shelf === 'lessons';
+    if (VIDEO.test(name)) return shelf === 'video' || shelf === 'lessons';
+    if (COMIC.test(name) || BOOK.test(name) || DOC.test(name)) return shelf !== 'music' && shelf !== 'video' && shelf !== 'lessons';
     return false;
   }
 
@@ -150,7 +152,8 @@
       }
       return out;
     }
-    if (shelf === 'books') {
+    /* A lesson is named like the book it teaches: "Author - Title", "Series 02 - Title". */
+    if (shelf === 'books' || shelf === 'lessons') {
       /* "Author - Series 02 - Title", "Series Book 2 - Title", "Author - Title" */
       m = /^(.*?)(?:[ ,]+(?:book|vol\.?))?[ #]+(\d{1,3}(?:\.\d)?)\s+-\s+(.+)$/i.exec(s);
       if (m && tidy(m[1])) {

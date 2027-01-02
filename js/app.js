@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 157;
+  const BUILD = 158;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -2461,8 +2461,8 @@
     return out;
   }
   function treeFilterActive() { return !!(state.treeQ || state.treeType || state.treeKinds.size || state.treeLangs.size || state.treeReads.size); }
-  /* What a file is to read: book, magazine, newspaper or comic book, as the Library shelves it. */
-  const READS = [['books', 'Book', 'Bk'], ['magazines', 'Magazine', 'Mg'], ['newspapers', 'Newspaper', 'Np'], ['comics', 'Comic book', 'Cm']];
+  /* What a file is to read: book, magazine, newspaper or comic book, as the Library shelves it, or a lesson that goes with a book (set by hand). */
+  const READS = [['books', 'Book', 'Bk'], ['magazines', 'Magazine', 'Mg'], ['newspapers', 'Newspaper', 'Np'], ['comics', 'Comic book', 'Cm'], ['lessons', 'Audio or video lesson for a book', 'Ls']];
   function readOf(name, size, path) {
     const at = shelfOf(name, size, path);
     return at && READS.some((r) => r[0] === at.shelf) ? at.shelf : '';

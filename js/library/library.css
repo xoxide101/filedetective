@@ -18,6 +18,7 @@ html.lib-open-page { overflow: hidden; }
 .fc-chip.fc-read.magazines { --k: #a21caf; }
 .fc-chip.fc-read.newspapers { --k: #1f2937; }
 .fc-chip.fc-read.comics { --k: #b91c1c; }
+.fc-chip.fc-read.lessons { --k: #0f766e; }
 .fc-flagpick .fc-chip.fc-read { min-width: 24px; height: 18px; vertical-align: middle; }
 .fc-onshelf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .fc-onshelf:empty { display: none; }
