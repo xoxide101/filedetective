@@ -80,9 +80,34 @@
     const n = numberFor(item, saved);
     item.dewey = n.ddc;
     item.deweySource = n.source;
+    item.deweyWhere = n.where || '';
+    if (s.lcc) item.lcc = s.lcc;
+    if (s.bisac) item.bisac = s.bisac;
+    if (s.lcsh) item.lcsh = s.lcsh;
+    if (s.section) item.section = s.section;
+    const Sec = root.FileCraftSections;
+    if (Sec) { const sec = Sec.sectionOf(item); item.sectionId = sec.id; item.sectionName = sec.name; item.sectionWhy = sec.why; }
     return item;
   }
 
+  /* The rest of a Library of Congress (MODS) record: call number, subject headings, BISAC subjects, author, publisher, year. */
+  const decodeXml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  function modsRecord(xml) {
+    const x = String(xml || '');
+    const one = (re) => { const m = re.exec(x); return m ? decodeXml(m[1]).trim() : ''; };
+    const topics = (auth) => Array.from(x.matchAll(new RegExp('<(?:mods:)?subject\\b[^>]*authority="' + auth + '"[^>]*>([\\s\\S]*?)</(?:mods:)?subject>', 'g')),
+      (m) => Array.from(m[1].matchAll(/<(?:mods:)?(?:topic|geographic|genre)[^>]*>([^<]+)</g), (t) => decodeXml(t[1]).trim()).join(' -- ')).filter(Boolean);
+    const who = one(/<(?:mods:)?name\b[^>]*usage="primary"[^>]*>[\s\S]*?<(?:mods:)?namePart>([^<]+)</);
+    return {
+      ddc: modsDdc(x),
+      lcc: one(/<(?:mods:)?classification\b[^>]*authority="lcc"[^>]*>([^<]+)</),
+      lcsh: Array.from(new Set(topics('lcsh'))).slice(0, 8),
+      bisac: Array.from(new Set(topics('bisacsh'))).slice(0, 4),
+      author: who.replace(/[,.\s]+$/, '').replace(/^([^,]+),\s*(.+)$/, '$2 $1'),
+      publisher: one(/<(?:mods:)?agent>\s*<(?:mods:)?namePart>([^<]+)</).replace(/[,:;\s]+$/, '') || one(/<(?:mods:)?publisher>([^<]+)</).replace(/[,:;\s]+$/, ''),
+      year: (one(/<(?:mods:)?dateIssued encoding="marc">(\d{4})</) || ''),
+    };
+  }
   const modsDdc = (xml) => firstDdc(Array.from(String(xml).matchAll(/<(?:mods:)?classification\b[^>]*authority="ddc"[^>]*>([^<]+)</g), (m) => m[1]));
 
   /* Open Library first; the Library of Congress second, which only the local server can reach. */
@@ -100,7 +125,7 @@
     return { found: '', where: '' };
   }
 
-  const api = { CLASSES, cleanDdc, classOf, className, findIsbn, guessDdc, numberFor, describe, apply, modsDdc, lookup };
+  const api = { CLASSES, cleanDdc, classOf, className, findIsbn, guessDdc, numberFor, describe, apply, modsDdc, modsRecord, lookup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FileCraftCatalogue = api;
   if (typeof document === 'undefined') return;
@@ -193,7 +218,26 @@
         if (d.title) patch.title = d.title;
       }
     } catch (e) { patch.readError = (e && e.message) || String(e); }
-    if (isbn && (!author || !cleanDdc(have.found) || !have.publisher) && o.online !== false) {
+    /* The Library of Congress first: they hold the catalogue record, so their Dewey number wins over Open Library's. */
+    if (isbn && o.online !== false && (!have.locAt || o.again)) {
+      try {
+        const congress = await congressRelay();
+        if (congress) {
+          await paced();
+          const rec = modsRecord(await congress(isbn));
+          patch.locAt = Date.now();
+          if (cleanDdc(rec.ddc)) { patch.found = cleanDdc(rec.ddc); patch.where = 'Library of Congress'; }
+          if (rec.lcc) patch.lcc = rec.lcc;
+          if (rec.lcsh.length) patch.lcsh = rec.lcsh;
+          if (rec.bisac.length) patch.bisac = rec.bisac;
+          if (!author && rec.author) author = rec.author;
+          if (!have.publisher && rec.publisher) patch.publisher = rec.publisher;
+          if (!patch.year && rec.year) patch.year = rec.year;
+        }
+      } catch (e) { /* not reachable now: asked again next time */ }
+    }
+    const locDdc = patch.where === 'Library of Congress' || have.where === 'Library of Congress';
+    if (isbn && (!author || (!locDdc && !cleanDdc(have.found)) || !(have.publisher || patch.publisher)) && o.online !== false) {
       try {
         await paced();   // a whole shelf in a row: about one ask a second, as Open Library asks
         const res = await fetch('https://openlibrary.org/search.json?q=isbn:' + encodeURIComponent(isbn) + '&fields=title,author_name,first_publish_year,publisher,ddc&limit=1', { headers: { Accept: 'application/json' }, referrerPolicy: 'no-referrer' });
@@ -202,20 +246,12 @@
           if (doc) {
             if (!author && doc.author_name) author = doc.author_name.slice(0, 3).join(', ');
             if (!patch.year && doc.first_publish_year) patch.year = String(doc.first_publish_year);
-            if (doc.publisher && doc.publisher[0]) patch.publisher = doc.publisher[0];
+            if (doc.publisher && doc.publisher[0] && !patch.publisher) patch.publisher = doc.publisher[0];
             const ddc = firstDdc(doc.ddc || []);
-            if (ddc && !cleanDdc(have.found)) { patch.found = ddc; patch.where = 'Open Library'; }
+            if (ddc && !patch.found && !cleanDdc(have.found)) { patch.found = ddc; patch.where = 'Open Library'; }
           }
         }
       } catch (e) { /* offline: the book's own details still count */ }
-    }
-    /* No Dewey number at Open Library: the Library of Congress, which only the local server can reach. */
-    if (isbn && !patch.found && !cleanDdc(have.found) && !patch.fromFile && o.online !== false) {
-      try {
-        const congress = await congressRelay();
-        const ddc = congress ? modsDdc(await congress(isbn).catch(() => '')) : '';
-        if (ddc) { patch.found = ddc; patch.where = 'Library of Congress'; }
-      } catch (e) { /* not reachable */ }
     }
     if (isbn) patch.isbn = isbn;
     if (author) patch.author = author;
@@ -228,11 +264,16 @@
 
   let serverCheck = null;
   function congressRelay() {
-    if (!serverCheck) serverCheck = !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? Promise.resolve(false)
+    /* This computer's FileCraft server (the art relay), or the shared server behind api.php on the NAS (its ISBN-only look-up). */
+    const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    if (!serverCheck) serverCheck = !local && !root.FC_API_REMOTE ? Promise.resolve(false)
       : fetch('/api/health').then((r) => r.json()).then((d) => d.app === 'filecraft').catch(() => false);
     return serverCheck.then((on) => on && (async (isbn) => {
-      const res = await fetch('/api/art-ddc', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FileCraft-Library': '1' }, body: JSON.stringify({ isbn }) });
-      return res.ok ? res.text() : '';
+      const res = local
+        ? await fetch('/api/art-ddc', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FileCraft-Library': '1' }, body: JSON.stringify({ isbn }) })
+        : await fetch('/api/loc?isbn=' + encodeURIComponent(isbn));
+      if (!res.ok) throw new Error('The Library of Congress look-up answered ' + res.status + '.');
+      return res.text();
     }));
   }
 

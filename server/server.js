@@ -463,6 +463,14 @@ async function startServer(opts = {}) {
 
     if (p === '/api/library-proxy' && method === 'POST') return relay(req, res, await readJson(req));
     if (p === '/api/art-shop' && method === 'POST') return artShops.handle(req, res, await readJson(req));
+    /* One book's Library of Congress record by ISBN, for pages served through api.php on the NAS: digits only, one fixed
+       catalogue address, paced per host like every outside request, so it cannot be used to fetch anything else. */
+    if (p === '/api/loc' && method === 'GET') {
+      const isbn = String(u.searchParams.get('isbn') || '').replace(/[^\dXx]/g, '').toUpperCase();
+      const xml = await artPages.congress(isbn);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(xml);
+    }
     if ((p === '/api/art-page' || p === '/api/art-image' || p === '/api/art-deezer' || p === '/api/art-ddc') && method === 'POST') return artPages.handle(req, res, p.slice(9), await readJson(req));
 
     if (p === '/api/downloads') {

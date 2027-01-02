@@ -405,6 +405,35 @@
     run: async (item) => { say(''); await Catalogue.edit(item, render); },
   });
 
+  /* Section: where the book is organized, with the reason; set one by hand and it stays, whatever the rules say. */
+  const Sections = window.FileCraftSections || null;
+  if (Catalogue && Sections) Core.registerAction({
+    id: 'section', label: 'Section…', order: 41,
+    test: (i) => i.shelf !== 'music' && i.shelf !== 'video' && !Core.AUDIO.test(i.name) && !Core.VIDEO.test(i.name),
+    run: async (item) => {
+      say('');
+      const saved = (await Catalogue.read(item)) || {};
+      const auto = Sections.sectionOf(Object.assign({}, item, { section: '' }));
+      const select = el('select', { 'aria-label': 'Section' },
+        el('option', { value: '', text: 'Automatic: ' + auto.name }),
+        ...Sections.SECTIONS.map((s) => el('option', { value: s.id, text: s.name })));
+      select.value = saved.section || '';
+      const d = dialog('Section: ' + item.title,
+        el('p', { class: 'lib-facts', text: 'Automatic choice: ' + auto.name + ' (' + auto.why + ').' }),
+        item.lcc ? el('p', { class: 'lib-facts', text: 'Library of Congress call number: ' + item.lcc }) : null,
+        item.bisac && item.bisac.length ? el('p', { class: 'lib-facts', text: 'Library of Congress subjects: ' + item.bisac.concat(item.lcsh || []).join(' · ') }) : null,
+        el('label', {}, el('span', { text: 'Section' }), select),
+        el('div', { class: 'lib-actions' }, btn('Save', async () => {
+          const now = await Catalogue.save(item, { section: select.value });
+          if (!select.value) delete item.section;
+          Catalogue.apply(item, now);
+          d.close();
+          render();
+          say('“' + item.title + '” is in ' + item.sectionName + (select.value ? ' (set by you).' : ' (automatic).'));
+        }, 'primary')));
+    },
+  });
+
   const asFile = async (item) => new File([await Sources.blobFor(item, true)], item.name, { lastModified: item.mtime || Date.now() });
 
   Core.registerAction({
@@ -679,7 +708,7 @@
     }
     paintCover(cover, head);
     const open = el('button', {
-      type: 'button', class: 'lib-open',
+      type: 'button', class: 'lib-open', title: view.sort === 'section' ? (entry.sectionName || 'Unsorted') + ': ' + (entry.sectionWhy || '') : '',
       onclick: () => { if (isGroup) { view.group = entry.key; view.limit = PAGE; render(); } else primary(readable(entry)); },
     }, cover, el('b', { text: entry.title }), el('small', { text: number + sub }));
     /* One chip per format this book has (EPUB, PDF…); a 🚫 over a format locked with DRM. */
@@ -1010,7 +1039,15 @@
       })));
     }
     const shown = entries.slice(view.from, view.from + view.limit);
-    if (view.sort !== 'dewey') body.append(grid(shown));
+    if (view.sort === 'section') {
+      if (window.FileCraftCatalogue) body.append(el('div', { class: 'lib-actions' }, btn('Find Dewey numbers…', () => Catalogue.batch(found, render))));
+      /* One heading and shelf per section on show, A–Z, Unsorted last. Hover a book for why it is there. */
+      for (let i = 0, end; i < shown.length; i = end) {
+        const sec = shown[i].sectionId || '';
+        for (end = i + 1; end < shown.length && (shown[end].sectionId || '') === sec; end++);
+        body.append(el('h2', { text: sec ? shown[i].sectionName : 'Unsorted (nothing to go by yet: run Text, ISBN & Dewey)' }), grid(shown.slice(i, end)));
+      }
+    } else if (view.sort !== 'dewey') body.append(grid(shown));
     else {
       if (window.FileCraftCatalogue) body.append(el('div', { class: 'lib-actions' }, btn('Find Dewey numbers…', () => Catalogue.batch(found, render))));
       /* One heading and shelf for each class on show. */
@@ -1028,6 +1065,7 @@
   const LETTERS = ['#', '0–9', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   function jumpBar(entries) {
     if (view.sort === 'dewey' && entries.length) return classBar(entries);
+    if (view.sort === 'section' && entries.length) return sectionBar(entries);
     if (!['title', 'author', 'series'].includes(view.sort) || !entries.length) return null;
     const firstAt = new Map();
     entries.forEach((e, i) => {
@@ -1042,6 +1080,18 @@
         onclick: () => { view.from = firstAt.get(letter); view.limit = PAGE; render(); body.scrollTop = 0; },
       })),
       el('button', { type: 'button', class: 'lib-jump-words', text: 'Ignored words…', onclick: ignoredWords }));
+  }
+
+  /* The sections on show, for the Section sort: a button each, with how many books. */
+  function sectionBar(entries) {
+    const firstAt = new Map(), count = new Map();
+    entries.forEach((e, i) => { const k = e.sectionId || ''; if (!firstAt.has(k)) firstAt.set(k, i); count.set(k, (count.get(k) || 0) + (e.items ? e.items.length : 1)); });
+    return el('div', { class: 'lib-jump', role: 'toolbar', 'aria-label': 'Jump to a section' },
+      ...[...firstAt.keys()].map((k) => {
+        const e = entries[firstAt.get(k)], name = k ? e.sectionName : 'Unsorted';
+        return el('button', { type: 'button', text: name + ' ' + count.get(k), title: name + ': ' + count.get(k) + ' book' + (count.get(k) === 1 ? '' : 's'),
+          onclick: () => { view.from = firstAt.get(k); view.limit = PAGE; render(); body.scrollTop = 0; } });
+      }));
   }
 
   /* 000–900 and unclassified, for the Dewey sort. */
@@ -1094,7 +1144,7 @@
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
     const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; writePref(SORT_STORE, { sort: view.sort, reverse: view.reverse }); render(); } },
-      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['dewey', 'Dewey number'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['dewey', 'Dewey number'], ['section', 'Section'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
     sort.value = view.sort;
     const reverse = el('button', {
       type: 'button', class: 'btn sm lib-reverse', text: '⇅', title: 'Reverse order', 'aria-label': 'Reverse order', 'aria-pressed': String(view.reverse),

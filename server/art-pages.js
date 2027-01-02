@@ -228,7 +228,7 @@ function createArtPages(options) {
     return res.end(got.body);
   }
 
-  return { page, image, handle };
+  return { page, image, handle, congress };
 }
 
 module.exports = { createArtPages, isPublic, robotsAllows, imagesIn };

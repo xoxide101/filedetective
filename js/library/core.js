@@ -308,6 +308,7 @@
     }
     if (sort === 'series') return sortName(item.series || item.album);
     if (sort === 'dewey') return item.dewey || '';
+    if (sort === 'section') return item.sectionId ? item.sectionName || '' : '';   // Unsorted stays at the end
     return sortName(item.title);
   }
 
@@ -355,6 +356,8 @@
       g.author = head.author;
       g.series = g.title;
       g.dewey = (g.items.find((x) => x.dewey) || {}).dewey || '';
+      const sec = g.items.find((x) => x.sectionId) || head;
+      g.sectionId = sec.sectionId || ''; g.sectionName = sec.sectionName || ''; g.sectionWhy = sec.sectionWhy || '';
       g.artist = head.albumArtist || head.artist;
       g.year = head.year;
       g.date = g.items[g.items.length - 1].date;
