@@ -252,7 +252,7 @@
     const img = await toBitmap(blob);
     const w = img.naturalWidth || 600, h = img.naturalHeight || 900;
     const x = (sx0 || 0) * w, cut = ((sx1 == null ? 1 : sx1) * w) - x;
-    const scale = Math.min(1, 1600 / Math.max(cut, h));
+    const scale = Math.min(1, 2400 / Math.max(cut, h));   // sharp enough for a full-height reader page on a 2× screen
     const c = canvas(cut * scale, h * scale);
     const g = c.getContext('2d');
     g.fillStyle = '#fff';

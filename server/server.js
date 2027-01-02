@@ -14,6 +14,7 @@ const { scanLibrary, ocrLibrary } = require('./scanner');
 const { DownloadManager } = require('./downloads');
 const { relay, byteRange } = require('./library-proxy');
 const artPages = require('./art-pages').createArtPages();
+const artShops = require('./art-shops');
 
 const BUILD = 18;
 const DEFAULT_PORT = 4318;
@@ -373,6 +374,7 @@ async function startServer(opts = {}) {
     const p = u.pathname;
 
     if (p === '/api/library-proxy' && method === 'POST') return relay(req, res, await readJson(req));
+    if (p === '/api/art-shop' && method === 'POST') return artShops.handle(req, res, await readJson(req));
     if ((p === '/api/art-page' || p === '/api/art-image' || p === '/api/art-deezer' || p === '/api/art-ddc') && method === 'POST') return artPages.handle(req, res, p.slice(9), await readJson(req));
 
     if (p === '/api/downloads') {

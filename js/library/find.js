@@ -72,6 +72,17 @@
     return want.length ? want.filter((w) => have.has(w)).length / want.length : 0;
   }
 
+  /* For ordering: the same share of wanted words, lowered a little for each extra word the result's name carries,
+     so "Lightroom Complete Manual" comes before "Lightroom Classic 2026 User Guide: The Complete Step-by-Step…". */
+  const FILLER = new Set(['the', 'a', 'an', 'of', 'and', 'or', 'for', 'in', 'on', 'to', 'with', 'by']);
+  function rank(q, label) {
+    const want = new Set(wordsOf(join(q.title, q.who)));
+    const have = wordsOf(label).filter((w) => !FILLER.has(w) && !/^\d{4}$/.test(w));
+    if (!want.size || !have.length) return 0;
+    const found = have.filter((w) => want.has(w)).length;
+    return score(q, label) * (0.6 + 0.4 * Math.min(1, found / have.length));
+  }
+
   /* Certain enough to pick without asking: the same ISBN, or title, author or artist and year all agree.
      Anything less is left for the person. */
   const EDITIONS = /[([][^)\]]*\b(remaster(ed)?|deluxe|expanded|edition|anniversary)\b[^)\]]*[)\]]/gi;
@@ -262,7 +273,7 @@
     return first(img && img[1].replace(/&amp;/g, '&')) || first(uriList) || first(text);
   }
 
-  const model = { isbnClean, isbnForms, queryFor, variants, score, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
+  const model = { isbnClean, isbnForms, queryFor, variants, score, rank, sameWork, itunesUrl, itunesResults, googleBooksUrl, googleBooksResults, isbnCover, discogsUrl, discogsResults, tmdbUrl, tmdbResults,
     archiveUrl, archiveResults, wikimediaUrl, wikimediaResults, SHAPE_CATS, shapeOf, commonsShapeUrl, commonsCategoryUrl, commonsShapeResults, aicUrl, aicResults, clevelandUrl, clevelandResults, locUrl, locResults, deezerResults, siteLink, linksFor, droppedAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = model;
   root.FileCraftFindModel = model;
@@ -348,7 +359,7 @@
     const book = shelf !== 'music' && shelf !== 'video';
     const own = (root.FileCraftArt.finders ? root.FileCraftArt.finders(item) : []);
     const out = [];
-    const add = (id, label, run, on) => out.push({ id, label, run, on: on !== false });
+    const add = (id, label, run) => out.push({ id, label, run, on: true }); // every engine is ticked to start with; untick what you don't want
     for (const f of own) {
       /* Cover Art Archive, Open Library and Openverse come from the case view; they follow the edited words. */
       const id = /Cover Art/.test(f.label) ? 'caa' : /Open Library/.test(f.label) ? 'openlibrary' : 'openverse';
@@ -376,6 +387,16 @@
     add('aic', 'Art Institute of Chicago', async (q) => aicResults(await fetchJson(aicUrl(q))), false);
     add('cleveland', 'Cleveland Museum of Art', async (q) => clevelandResults(await fetchJson(clevelandUrl(q))), false);
     add('loc', 'Library of Congress', async (q) => locResults(await fetchJson(locUrl(q))), shelf === 'magazines' || shelf === 'newspapers');
+    /* Shops and library catalogues: magazines (Papercut's Complete Manuals, Pocketmags) and book shops, for every kind of item,
+       since bundles often sell books as magazines. Papercut's store answers the page itself; the others need FileCraft's server. */
+    const Shops = root.FileCraftShops;
+    if (Shops) for (const [id, e] of Object.entries(Shops.ENGINES)) add(id, e.name, async (q) => {
+      const words = join(q.title, q.who) || q.isbn;
+      const kind = shelf === 'magazines' ? 'magazine' : 'book';
+      if (e.direct) return Shops.read(id, await fetchJson(e.url(words)), words, 12);
+      if (!server) throw new Error('needs FileCraft’s server on this computer (this shop does not answer web pages). Start it with: npm run library (then open FileCraft from the address it shows).');
+      return (await (await relay('/api/art-shop', { engine: id, q: words, kind })).json()).results;
+    });
     if (shelf === 'music' && server) add('deezer', 'Deezer', async (q) => deezerResults(await (await relay('/api/art-deezer', { q: join(q.who, q.title) })).json()));
     if (shelf === 'music' && stored(KEYS.discogs)) add('discogs', 'Discogs', async (q) => discogsResults(await fetchJson(discogsUrl(q, stored(KEYS.discogs)))));
     if (shelf === 'video' && stored(KEYS.tmdb)) add('tmdb', 'TMDB', async (q) => tmdbResults(await fetchJson(tmdbUrl(q, stored(KEYS.tmdb)))));
@@ -491,7 +512,8 @@
     /* Best match first within its source. */
     function place(source, node) {
       const list = groupFor(source).lastChild;
-      list.insertBefore(node, [...list.children].find((c) => Number(c.dataset.match) < Number(node.dataset.match)) || null);
+      const by = (c) => Number(c.dataset.rank || c.dataset.match);
+      list.insertBefore(node, [...list.children].find((c) => by(c) < by(node)) || null);
     }
 
     let turn = 0;
@@ -515,7 +537,7 @@
             if (!hits.length) continue;
             if (i) loose.add('“' + join(v.title, v.who) + '”');
             found += hits.length;
-            for (const r of hits) { shown.add(r.image); place(s.label, tile(r, score(q, r.label))); }
+            for (const r of hits) { shown.add(r.image); const t = tile(r, score(q, r.label)); t.dataset.rank = String(rank(q, r.label)); place(s.label, t); }
             count();
             if (!everyWording.checked) break;
           }

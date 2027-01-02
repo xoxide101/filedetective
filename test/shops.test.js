@@ -1,0 +1,37 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const Shops = require('../js/library/shops.js');
+const Find = require('../js/library/find.js');
+
+test('shops: Papercut store products become front and back covers, kept only when the words match', () => {
+  const data = { products: [
+    { title: 'Python The Complete Manual', handle: 'python', product_type: 'E-Book', published_at: '2025-03-01', tags: ['coding'], body_html: '<p>Learn Python</p>', images: [{ src: 'https://x/front.jpg' }, { src: 'https://x/back.jpg' }] },
+    { title: 'Canon Complete Manual', handle: 'canon', images: [{ src: 'https://x/canon.jpg' }] },
+  ] };
+  const r = Shops.read('pcl', data, 'Python Complete Manual', 5);
+  assert.deepStrictEqual(r.map((x) => x.type), ['magazine', 'back cover']);
+  assert.strictEqual(r[0].image, 'https://x/front.jpg');
+  assert.ok(r[0].credit.includes('pclpublications.myshopify.com/products/python'));
+});
+
+test('shops: Pocketmags answers and the Papercut listing read into magazine covers', () => {
+  const pm = Shops.read('pocketmags', { results: [{ titleSlugUrl: 'a-mag', titleName: 'A &amp; B Manual', image: { src: 's.jpg', srcset: 's.jpg 1x, big.jpg 2x' } }] }, 'a', 5);
+  assert.strictEqual(pm[0].image, 'big.jpg');
+  assert.strictEqual(pm[0].name, 'A & B Manual');
+  const html = '<a href="/cloud-manual" class="cover__link"><img class="cover__img" src="c.jpg" srcset="c.jpg 300w, c2.jpg 600w"><span class="cover__name">Cloud Computing The Complete Manual</span></a>';
+  const l = Shops.read('pclmags', [html], 'Cloud Computing', 5);
+  assert.strictEqual(l[0].image, 'c2.jpg');
+});
+
+test('shops: every engine has a fixed address where only the words change', () => {
+  for (const [id, e] of Object.entries(Shops.ENGINES)) assert.ok(/^https:\/\/[a-z.]+\.(com)\//.test(e.url('a b', 1, 'book')), id);
+  assert.ok(Shops.ENGINES.pocketmags.url('x&y').includes('x%26y'));
+});
+
+test('find: ordering lowers results that carry many extra words', () => {
+  const q = { title: 'The Complete Adobe Photoshop Lightroom Manual', who: '' };
+  const long = 'Adobe Photoshop Lightroom Classic 2026 User Guide: The Complete Step-by-Step, Beginners- to- Professionals Manual For Photographers';
+  assert.ok(Find.rank(q, 'Photoshop Lightroom The Complete Manual') > Find.rank(q, long));
+  assert.strictEqual(Find.score(q, long), 1);
+});

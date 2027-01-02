@@ -301,6 +301,31 @@
     };
   }
 
+  /* A PDF or comic without its own cover page (many magazine PDFs start on the contents): the cover you attached or
+     found goes in front as page 1. Page numbers, contents and the magnifier move up by one. */
+  function withCover(base, blob) {
+    let url = null;
+    return Object.assign({}, base, {
+      count: base.count + 1, withCover: true,
+      toc: (base.toc || []).map((t) => Object.assign({}, t, { section: t.section + 1 })),
+      async render(i, w, h, fit, zoom) {
+        if (i > 0) return base.render(i - 1, w, h, fit, zoom);
+        if (!url) url = URL.createObjectURL(blob);
+        const img = el('img', { src: url, alt: 'Front cover', draggable: 'false' });
+        try { await img.decode(); } catch (e) { return el('div', { class: 'rd-bad', text: 'The cover picture cannot be shown.' }); }
+        return img;
+      },
+      detail: base.detail ? async (i, width) => {
+        if (i > 0) return base.detail(i - 1, width);
+        if (!url) url = URL.createObjectURL(blob);
+        const img = el('img', { src: url });
+        await img.decode();
+        return img;
+      } : undefined,
+      destroy() { if (url) URL.revokeObjectURL(url); if (base.destroy) base.destroy(); },
+    });
+  }
+
   async function comicSource(blob, name) {
     const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
     let arc;
@@ -494,7 +519,7 @@
 
     c.save = () => {
       if (!source || !opts.onSave) return;
-      opts.onSave({ pos: Object.assign({}, pos), bookmarks: bookmarks.slice(), prefs: Object.assign({}, prefs), fraction: c.fraction, done: c.fraction >= 0.995 });
+      opts.onSave({ withCover: !!source.withCover, pos: Object.assign({}, pos), bookmarks: bookmarks.slice(), prefs: Object.assign({}, prefs), fraction: c.fraction, done: c.fraction >= 0.995 });
     };
     const isPaged = () => source.count != null;
     const rtl = () => (prefs.rtl == null ? !!((source && source.rtl) || opts.rtl) : prefs.rtl);
@@ -714,6 +739,10 @@
     try {
       source = await openSource(opts.name, opts.blob);
       if (current !== c) { if (source.destroy) source.destroy(); return; }
+      if (opts.cover && source.count != null) {
+        source = withCover(source, opts.cover);
+        if (!saved.withCover && pos.section > 0) pos.section++;   // a place saved before the cover page was added
+      }
       c.source = source;
     } catch (e) { fail(e); return; }
 

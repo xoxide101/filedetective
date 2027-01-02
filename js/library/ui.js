@@ -303,8 +303,12 @@
     test: (i) => !Core.AUDIO.test(i.name) && !Core.VIDEO.test(i.name) && READABLE.includes(i.ext),
     run: async (item) => {
       const blob = await Sources.blobFor(item, true);
+      /* A cover you attached or found is not inside the file, so the reader puts it in front as the first page. */
+      const Art = window.FileCraftArt;
+      const flag = Art ? await Art.flagOf(item, 'front').catch(() => null) : null;
+      const cover = flag === 'attached' || flag === 'found' ? await Art.get(item, 'front').catch(() => null) : null;
       window.FileCraftReader.open({
-        name: item.name, title: item.title, blob, rtl: item.rtl,
+        name: item.name, title: item.title, blob, rtl: item.rtl, cover,
         state: await Store.get('state', Sources.stateKey(item)),
         onSave: (s) => saveState(item, s),
         actions: readerActions(item),
