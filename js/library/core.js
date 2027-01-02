@@ -14,7 +14,7 @@
 
   const AUDIO = /\.(mp3|flac|m4a|m4b|aac|ogg|oga|opus|wav|wma|aiff?|alac|ape|wv)$/i;
   const VIDEO = /\.(mp4|m4v|mkv|webm|mov|avi|wmv|mpg|mpeg|m2ts|ogv|flv)$/i;
-  const COMIC = /\.(cbz|cbt|cbr|cb7)$/i;
+  const COMIC = /\.(cbz|cbt|cbr|cb7|cba)$/i;   // comic book archives: zip, tar, rar, 7-zip, ace (ace is shelved, not opened)
   const BOOK = /(\.fb2\.zip|\.(epub|mobi|azw|azw3|prc|fb2|fbz|djvu|djv|lit|lrf))$/i;
   const DOC = /\.(pdf|txt|md|html?|xhtml)$/i;
 
@@ -446,7 +446,7 @@
     return list.map((f) => typeof f === 'object' ? f : f === it.ext ? { id: it.id, ext: it.ext, path: it.path }
       : { id: it.id + '#' + f, ext: f, path: String(it.path || '').replace(/\.[^./]+$/, '.' + f), of: it.id });
   }
-  const FORMAT_ORDER = ['epub', 'azw3', 'kfx', 'mobi', 'azw', 'fb2', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt'];
+  const FORMAT_ORDER = ['epub', 'azw3', 'kfx', 'mobi', 'azw', 'fb2', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'cbt', 'cba', 'txt'];
   const letters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
   function joinFormats(items, pick) {
     const rank = pick || ((i) => -Math.max(0, FORMAT_ORDER.indexOf(i.ext)));
