@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 133** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 134** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 134 clears the DRM marks saved before fonts stopped counting as DRM, and when a format will not open, the reader opens the same book in its other format (the PDF of a locked EPUB).
 
 Build 133 records every folder added in the Explorer in the database in use, as an index of every folder and file (no bytes copied), so a collection far too big for Temp survives a reload and the File library, the Library and search all see the same files.
 

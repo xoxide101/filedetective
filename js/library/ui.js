@@ -95,7 +95,8 @@
 
   let everyItem = new Map();
   /* DRM: a locked EPUB stays on the shelf and is marked, as a problem to fix. Checked once per file, remembered. */
-  const DRM_KEY = 'fc-drm-v1';
+  const DRM_KEY = 'fc-drm-v2';   // v1 held verdicts from before fonts stopped counting as DRM
+  try { localStorage.removeItem('fc-drm-v1'); } catch (e) { /* fine */ }
   const drmSeen = (() => { try { return JSON.parse(localStorage.getItem(DRM_KEY) || '{}'); } catch (e) { return {}; } })();
   const drmOf = (item) => drmSeen[Sources.stateKey(item)];
   let drmQueue = Promise.resolve(), drmWatch = null;   // checked only when a card's chips come on screen
@@ -344,6 +345,13 @@
         state: await Store.get('state', Sources.stateKey(item)),
         onSave: (s) => saveState(item, s),
         actions: readerActions(item),
+        /* If this format will not open, the book's other formats (same card) are offered, or opened when there is one. */
+        alternatives: (() => {
+          const entry = items.find((e) => Core.formatsOf(e).some((f) => f.id === item.id)) || item;
+          return Core.formatsOf(entry).filter((f) => f.id !== item.id).map((f) => everyItem.get(f.id) || (f.of ? Object.assign({}, entry, { id: f.id, ext: f.ext, path: f.path, name: f.path.split('/').pop(), formats: null }) : null))
+            .filter(Boolean).map((it) => ({ label: String(it.ext || '').toUpperCase(), open: () => primary(it) }));
+        })(),
+        onFail: (e) => { if (e && /DRM/.test(e.message || '')) { drmSeen[Sources.stateKey(item)] = 'DRM'; try { localStorage.setItem(DRM_KEY, JSON.stringify(drmSeen)); } catch (err) { /* fine */ } } },
         onClose: () => {
           render();
           const next = progress[item.id] && progress[item.id].done && Core.nextInSeries(items, item);

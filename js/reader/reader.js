@@ -562,8 +562,18 @@
 
     function fail(e) {
       stage.textContent = '';
-      stage.append(el('div', { class: 'rd-error', role: 'alert', text: (e && e.message) || String(e) }));
+      const box = el('div', { class: 'rd-error', role: 'alert', text: (e && e.message) || String(e) });
+      stage.append(box);
       status.textContent = '';
+      /* The same book in another format (the PDF of an EPUB that will not open): offer it, and open it straight away
+         when there is just one. */
+      const alts = (opts.alternatives || []).filter((a) => a && a.open);
+      if (!alts.length) return;
+      if (opts.onFail) { try { opts.onFail(e); } catch (err) { /* only a note */ } }
+      if (alts.length === 1 && !opts.noAutoSwitch) { status.textContent = 'Opening the ' + alts[0].label + ' instead…'; setTimeout(() => { close(); alts[0].open(); }, 900); return; }
+      const row = el('p', null);
+      for (const a of alts) { const b = el('button', { class: 'btn sm', type: 'button', text: 'Open the ' + a.label + ' instead' }); b.addEventListener('click', () => { close(); a.open(); }); row.append(b, ' '); }
+      box.append(row);
     }
 
     function report() {
