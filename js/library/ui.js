@@ -11,7 +11,7 @@
   const READABLE = ['epub', 'pdf', 'cbz', 'cbt', 'cbr', 'cb7', 'fb2', 'fbz', 'zip', 'mobi', 'azw', 'azw3', 'prc', 'djvu', 'djv', 'txt', 'md', 'html', 'htm', 'xhtml'];
   const PAGE = 240;
 
-  const view = { shelf: 'all', query: '', sort: 'title', reverse: false, from: 0, group: null, limit: PAGE, scope: 'selected' };
+  const view = { shelf: 'all', query: '', sort: 'title', reverse: false, from: 0, group: null, limit: PAGE, scope: 'selected', stacks: (() => { try { return localStorage.getItem('fc-lib-stacks') === '1'; } catch (e) { return false; } })() };
   /* The chosen sort and the ignored leading words are remembered. */
   const SORT_STORE = 'fc-lib-sort', WORDS_STORE = 'fc-sort-articles';
   const readPref = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
@@ -1018,6 +1018,7 @@
 
     const found = shelfItems.filter((i) => Core.matches(i, view.query));
     const order = view.sort === 'art' ? 'title' : view.sort;
+    if (view.stacks) return renderStacks(shelfItems, found, order);
     const entries = view.query ? Core.sortItems(found, order, view.reverse) : Core.group(found, order, view.reverse);
     if (view.sort === 'art') entries.sort((a, b) => (view.reverse ? -1 : 1) * byFlag(a, b));
     if (!entries.length) body.append(el('p', { class: 'lib-empty', text: view.query ? 'Nothing matches “' + view.query + '”.' : view.art ? 'No covers here are ' + window.FileCraftArtModel.FLAGS[view.art] + '.' : 'Nothing on this shelf yet.' }));
@@ -1039,13 +1040,13 @@
       })));
     }
     const shown = entries.slice(view.from, view.from + view.limit);
-    if (view.sort === 'section') {
+    if (view.sort === 'section' || view.sort === 'subject') {
       if (window.FileCraftCatalogue) body.append(el('div', { class: 'lib-actions' }, btn('Find Dewey numbers…', () => Catalogue.batch(found, render))));
-      /* One heading and shelf per section on show, A–Z, Unsorted last. Hover a book for why it is there. */
+      /* One heading and shelf per section (or subject) on show, A–Z, the ones with nothing to go by last. Hover a book for why it is there. */
       for (let i = 0, end; i < shown.length; i = end) {
-        const sec = shown[i].sectionId || '';
-        for (end = i + 1; end < shown.length && (shown[end].sectionId || '') === sec; end++);
-        body.append(el('h2', { text: sec ? shown[i].sectionName : 'Unsorted (nothing to go by yet: run Text, ISBN & Dewey)' }), grid(shown.slice(i, end)));
+        const h = headingOf(shown[i]);
+        for (end = i + 1; end < shown.length && headingOf(shown[end]) === h; end++);
+        body.append(el('h2', { text: h }), grid(shown.slice(i, end)));
       }
     } else if (view.sort !== 'dewey') body.append(grid(shown));
     else {
@@ -1065,7 +1066,7 @@
   const LETTERS = ['#', '0–9', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   function jumpBar(entries) {
     if (view.sort === 'dewey' && entries.length) return classBar(entries);
-    if (view.sort === 'section' && entries.length) return sectionBar(entries);
+    if ((view.sort === 'section' || view.sort === 'subject') && entries.length) return sectionBar(entries);
     if (!['title', 'author', 'series'].includes(view.sort) || !entries.length) return null;
     const firstAt = new Map();
     entries.forEach((e, i) => {
@@ -1082,13 +1083,72 @@
       el('button', { type: 'button', class: 'lib-jump-words', text: 'Ignored words…', onclick: ignoredWords }));
   }
 
+  /* The heading a book files under in the chosen order: its section, subject, Dewey class, first letter or year. */
+  function headingOf(e) {
+    if (view.sort === 'section') return e.sectionId ? e.sectionName : 'Unsorted (nothing to go by yet: run Text, ISBN & Dewey)';
+    if (view.sort === 'subject') return e.subject || 'No subject yet (run Text, ISBN & Dewey)';
+    if (view.sort === 'dewey') return Catalogue ? Catalogue.className(Catalogue.classOf(e.dewey)) : '';
+    if (view.sort === 'year') return String(e.date || e.year || '').slice(0, 4) || 'No year';
+    if (['title', 'author', 'series'].includes(view.sort)) { const k = Core.sortKey(e, view.sort); return k ? Core.letterOf(k) : '#'; }
+    return '';
+  }
+
+  /* ---------- the Stacks: one long shelf to walk, index cards from a search, pull a book to read it ---------- */
+  let stacks = null;
+  function stacksShelf() {
+    if (stacks || !window.FileCraftStacks || !window.FileCraftArt) return stacks;
+    stacks = window.FileCraftStacks.create({
+      spine: (e, onClick) => window.FileCraftArt.spine(e, Core.spineTitle(e.title), onClick, e.formats || [e.ext]),
+      heading: headingOf,
+      open: (e) => primary(readable(e)),
+    });
+    return stacks;
+  }
+  /* The call number a school library puts on the spine label: the Dewey number over the author's first three letters. */
+  function callNumber(e) {
+    const who = Core.lastFirst(e.author || '') || Core.sortName(e.title || '');
+    const cutter = who.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+    return { number: e.dewey ? e.dewey + (e.deweySource === 'guessed' ? '?' : '') : e.lcc ? e.lcc.split(' ')[0] : '', cutter };
+  }
+  /* A catalogue card, as in the wooden drawers: call number, author, title, publisher, year, numbered subjects. */
+  function indexCard(e) {
+    const call = callNumber(e);
+    const subjects = [].concat(e.bisac || [], e.lcsh || []);
+    return el('article', { class: 'lib-card' },
+      el('div', { class: 'lib-card-call', title: call.number ? 'Call number: ' + (e.deweySource === 'guessed' ? 'Dewey number guessed from the name' : 'Dewey number') + ' over the author’s first three letters' : 'No call number yet' }, el('span', { text: call.number || '—' }), el('span', { text: call.cutter })),
+      el('div', { class: 'lib-card-body' },
+        e.author ? el('div', { class: 'lib-card-author', text: Core.lastFirst(e.author) }) : null,
+        el('div', { class: 'lib-card-title', text: e.title + (e.author ? ' / ' + e.author : '') + '.' }),
+        (e.publisher || e.year) ? el('div', { text: [e.publisher, e.year].filter(Boolean).join(', ') + '.' }) : null,
+        e.isbn ? el('div', { text: 'ISBN ' + e.isbn }) : null,
+        subjects.length ? el('ol', { class: 'lib-card-subjects' }, ...subjects.slice(0, 5).map((s) => el('li', { text: s }))) : null,
+        el('div', { class: 'lib-card-foot', text: [e.sectionName, e.lcc ? 'LC ' + e.lcc : '', String(e.ext || '').toUpperCase()].filter(Boolean).join(' · ') })),
+      el('div', { class: 'lib-card-actions' },
+        btn('Find on shelf', () => { if (stacks) stacks.goTo(e.id); }),
+        btn('Pull & read', () => { if (stacks) stacks.goTo(e.id, { pull: true }); }, 'primary')));
+  }
+  function renderStacks(shelfItems, found, order) {
+    const shelfEl = stacksShelf();
+    if (!shelfEl) { body.append(el('p', { class: 'lib-empty', text: 'The Stacks need the cover part, which is not loaded on this page.' })); return; }
+    /* The whole shelf in order, not only the matches: a found book is seen with its neighbours, as on a real shelf. */
+    const all = Core.sortItems(shelfItems, order, view.reverse);
+    if (view.query) {
+      const hits = Core.sortItems(found, order, view.reverse);
+      body.append(el('p', { class: 'lib-facts lib-search-count', text: (hits.length ? count(hits.length, 'card') + ' for “' + view.query + '”' + (hits.length > 30 ? ': the first 30.' : '.') : 'No card matches “' + view.query + '”.') + ' Find on shelf takes you to the book; Pull & read opens it.' }),
+        el('div', { class: 'lib-cards' }, ...hits.slice(0, 30).map(indexCard)));
+    }
+    body.append(shelfEl.el);
+    shelfEl.show(all);
+    if (view.query && found.length && view.stacksFor !== view.query) { view.stacksFor = view.query; setTimeout(() => shelfEl.goTo(Core.sortItems(found, order, view.reverse)[0].id), 60); }
+  }
+
   /* The sections on show, for the Section sort: a button each, with how many books. */
   function sectionBar(entries) {
     const firstAt = new Map(), count = new Map();
-    entries.forEach((e, i) => { const k = e.sectionId || ''; if (!firstAt.has(k)) firstAt.set(k, i); count.set(k, (count.get(k) || 0) + (e.items ? e.items.length : 1)); });
-    return el('div', { class: 'lib-jump', role: 'toolbar', 'aria-label': 'Jump to a section' },
+    entries.forEach((e, i) => { const k = headingOf(e); if (!firstAt.has(k)) firstAt.set(k, i); count.set(k, (count.get(k) || 0) + (e.items ? e.items.length : 1)); });
+    return el('div', { class: 'lib-jump', role: 'toolbar', 'aria-label': 'Jump to a ' + view.sort },
       ...[...firstAt.keys()].map((k) => {
-        const e = entries[firstAt.get(k)], name = k ? e.sectionName : 'Unsorted';
+        const name = k;
         return el('button', { type: 'button', text: name + ' ' + count.get(k), title: name + ': ' + count.get(k) + ' book' + (count.get(k) === 1 ? '' : 's'),
           onclick: () => { view.from = firstAt.get(k); view.limit = PAGE; render(); body.scrollTop = 0; } });
       }));
@@ -1144,7 +1204,7 @@
       oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => search_(e.target.value.trim()), 150); },
     });
     const sort = el('select', { 'aria-label': 'Sort', onchange: (e) => { view.sort = e.target.value; writePref(SORT_STORE, { sort: view.sort, reverse: view.reverse }); render(); } },
-      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['dewey', 'Dewey number'], ['section', 'Section'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
+      ...[['title', 'Title'], ['author', 'Author / artist'], ['series', 'Series'], ['dewey', 'Dewey number'], ['section', 'Section'], ['subject', 'Subject'], ['added', 'Newest files'], ['year', 'Year / issue date'], ['art', 'Cover source']].map(([v, t]) => el('option', { value: v, text: t })));
     sort.value = view.sort;
     const reverse = el('button', {
       type: 'button', class: 'btn sm lib-reverse', text: '⇅', title: 'Reverse order', 'aria-label': 'Reverse order', 'aria-pressed': String(view.reverse),
@@ -1166,6 +1226,7 @@
         btn('‹ Files', hide, 'lib-back'), el('b', { text: 'Library' }),
         btn('Whole library', () => { view.scope = view.scope === 'selected' ? 'all' : 'selected'; view.limit = PAGE; render(); }, 'lib-scope'), search, sort, reverse, artFilter,
         el('button', { type: 'button', class: 'btn sm', text: 'Spines', 'aria-pressed': 'false', onclick: (e) => { view.spines = !view.spines; e.target.setAttribute('aria-pressed', String(view.spines)); render(); } }),
+        el('button', { type: 'button', class: 'btn sm', text: '🏛 Stacks', title: 'Walk the library: one long shelf in the chosen order (section, subject, title…) with dividers. Search gives index cards; pull a book off the shelf to read it, and it goes back when you close it.', 'aria-pressed': String(!!view.stacks), onclick: (e) => { view.stacks = !view.stacks; try { localStorage.setItem('fc-lib-stacks', view.stacks ? '1' : '0'); } catch (x) { /* private window */ } e.target.setAttribute('aria-pressed', String(view.stacks)); render(); } }),
         (() => {   /* spine lettering: a fine outline in the opposite colour (on reads better; off = plain) */
           const on = () => { try { return localStorage.getItem('fc-spine-outline') !== 'off'; } catch (e) { return true; } };
           const tick = el('input', { type: 'checkbox' }); tick.checked = on();

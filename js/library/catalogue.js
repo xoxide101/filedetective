@@ -85,6 +85,10 @@
     if (s.bisac) item.bisac = s.bisac;
     if (s.lcsh) item.lcsh = s.lcsh;
     if (s.section) item.section = s.section;
+    /* Subject, for browsing: the Library of Congress subject (BISAC, then the subject heading), else the Dewey class. */
+    const nice = (b) => String(b).split(/\s*\/\s*/).map((p, i) => (i ? p : p.charAt(0) + p.slice(1).toLowerCase())).join(' › ');
+    item.subject = item.bisac && item.bisac.length ? nice(item.bisac[0]) : item.lcsh && item.lcsh.length ? item.lcsh[0]
+      : n.ddc && n.source !== 'guessed' ? className(classOf(n.ddc)) : '';
     const Sec = root.FileCraftSections;
     if (Sec) { const sec = Sec.sectionOf(item); item.sectionId = sec.id; item.sectionName = sec.name; item.sectionWhy = sec.why; }
     return item;
