@@ -1,4 +1,5 @@
-FileCraft v1 (Build 119)
+FileCraft v1 (Build 120)
+- Build 120: folder scans and Rescan show where they stand in the bottom bar (hover for files, folders, the file being read, speed, time left and what could not be read); scans save as they go and Rescan carries on, reading only new or changed files; an unreadable folder is listed instead of stopping the scan; big folders are indexed first and copied into browser storage only if they fit.
 - Build 119: Find artwork adds real spines and full wraps (flat dust jackets, Wikimedia Commons; flaps trimmed, cut into back, spine and front) and museum art (Art Institute of Chicago, Cleveland); books get a Binding: hardback or paperback (pocket, trade, computer-book trims), cut flush and square all round.
 - Build 118: Dewey Decimal numbers for books from the file, an ISBN lookup you start, your own typing or a labelled guess; sort and browse by class.
 - Build 117: Library sort skips The/A/An (editable), authors surname first, Series sort, reverse, and a #, 0-9, A-Z jump bar.

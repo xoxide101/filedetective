@@ -204,6 +204,16 @@
   /* Sources with a scan in progress in this page. A saved source that says "scanning" without one stopped early. */
   const activeScans = new Set();
   const scanKey = (db, lib) => db.slug + ':' + lib.id;
+  /* Every scan says where it stands (2027-01-01): one event for the bottom scan bar, whoever started the scan.
+     detail: { key, name, phase: reading|scanning|saving|done|error, done, total, folders, problems, reused, current, started, text, errors } */
+  const scanState = new Map();
+  function scanReport(db, lib, patch) {
+    const key = scanKey(db, lib);
+    const st = Object.assign(scanState.get(key) || { key, name: lib.name, started: Date.now(), done: 0, total: 0, folders: 0, problems: 0, reused: 0, errors: [] }, patch || {});
+    scanState.set(key, st);
+    if (st.phase === 'done' || st.phase === 'error') scanState.delete(key);
+    try { window.dispatchEvent(new CustomEvent('fc-scan-progress', { detail: Object.assign({}, st, { errors: st.errors.slice(0, 20) }) })); } catch (e) { /* no window */ }
+  }
 
   /* ---------- file scanning ---------- */
   async function readFileInfo(file, relPath) {
@@ -246,18 +256,21 @@
     return { name, relPath, ext, kind, mime, size: file.size || 0, mtimeMs: Math.round(file.lastModified || Date.now()), sha256, qhash, text, textSource, textState, textNote, ocr: false };
   }
 
+  /* Walks every folder. A folder or file that cannot be read is noted in out.errors and the walk goes on
+     (a cloud drive folder that is still syncing, a name the browser will not open), so one bad folder no longer stops the scan. */
   async function walkHandle(dir, prefix, out, onFound) {
-    for await (const [name, entry] of dir.entries()) {
-      const rel = prefix ? prefix + '/' + name : name;
-      if (entry.kind === 'directory') { out.dirs.push(rel); await walkHandle(entry, rel, out, onFound); }
-      else if (entry.kind === 'file') {
-        if (/^FileCraft-.*\.filedb\.json$/i.test(name)) continue;
-        try {
-          const file = await entry.getFile(); out.files.push({ file, rel });
-          if (typeof onFound === 'function') { try { onFound(out.files.length); } catch (e) { /* ignore */ } }
-        } catch (e) { out.errors.push(rel + ': ' + (e.message || e)); }
+    try {
+      for await (const [name, entry] of dir.entries()) {
+        const rel = prefix ? prefix + '/' + name : name;
+        if (entry.kind === 'directory') { out.dirs.push(rel); await walkHandle(entry, rel, out, onFound); }
+        else if (entry.kind === 'file') {
+          if (/^FileCraft-.*\.filedb\.json$/i.test(name)) continue;
+          try { const file = await entry.getFile(); out.files.push({ file, rel }); }
+          catch (e) { out.errors.push(rel + ': ' + ((e && e.message) || e)); }
+        }
+        if (typeof onFound === 'function') { try { onFound(out.files.length, out.dirs.length, rel, out.errors.length); } catch (e) { /* ignore */ } }
       }
-    }
+    } catch (e) { out.errors.push((prefix || dir.name || 'folder') + '/: folder could not be read · ' + ((e && e.message) || e)); }
   }
   function dirsFromFiles(files) {
     const dirs = new Set();
@@ -275,7 +288,7 @@
       return s === 'granted';
     } catch (e) { return false; }
   }
-  async function scanInto(db, lib, files, dirs, onProgress) {
+  async function scanInto(db, lib, files, dirs, onProgress, extraErrors) {
     const dirSet = new Set();
     const addDir = (rel) => {
       let cur = String(rel || '').replace(/^\/+|\/+$/g, '');
@@ -289,21 +302,48 @@
       const name = rel.slice(rel.lastIndexOf('/') + 1);
       folderMap.set(rel, { id: nextId(db), libraryId: lib.id, relPath: rel, parentRel: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '', name, depth: rel.split('/').length });
     }
-    const recs = [];
-    let done = 0;
+    /* Files already in the catalog with the same path, size and date are kept as they are: a rescan, or the rest of a
+       scan that stopped, only reads what is new or changed. Progress is saved every few seconds (a checkpoint), so a
+       page refresh or a crash keeps what was read and Rescan carries on from there. */
+    const old = new Map(db.files.filter((f) => f.libraryId === lib.id).map((f) => [f.relPath, f]));
+    const errors = (extraErrors || []).slice();
+    const recs = [], seen = new Set();
+    let done = 0, reused = 0, lastSave = Date.now();
+    const others = () => db.files.filter((f) => f.libraryId !== lib.id);
+    const checkpoint = async () => {
+      const rest = Array.from(old.values()).filter((f) => !seen.has(f.relPath));
+      db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));
+      db.files = others().concat(recs, rest);
+      lib.fileCount = recs.length + rest.length; lib.totalBytes = recs.concat(rest).reduce((s, f) => s + (f.size || 0), 0); lib.folderCount = folderMap.size;
+      lib.scanDone = done; lib.scanTotal = files.length; lib.updatedAt = Date.now();
+      await putDb(db);
+      lastSave = Date.now();
+    };
+    scanReport(db, lib, { phase: 'scanning', done: 0, total: files.length, folders: folderMap.size, problems: errors.length, errors });
     for (const it of files) {
-      const rec = await readFileInfo(it.file, it.rel);
       const i = it.rel.lastIndexOf('/');
+      const was = old.get(it.rel);
+      let rec;
+      if (was && Number(was.size) === Number(it.file.size || 0) && Math.abs(Number(was.mtimeMs || 0) - Math.round(it.file.lastModified || 0)) < 2000) { rec = was; reused++; }
+      else {
+        try { rec = await readFileInfo(it.file, it.rel); }
+        catch (e) { errors.push(it.rel + ': ' + ((e && e.message) || e)); rec = { name: it.rel.slice(i + 1), relPath: it.rel, ext: extOf(it.rel), kind: 'other', mime: 'application/octet-stream', size: it.file.size || 0, mtimeMs: Math.round(it.file.lastModified || 0), sha256: null, text: '', textSource: 'none', textState: 'error', textNote: 'Could not be read.' }; }
+        rec.id = was ? was.id : nextId(db);
+      }
       rec.folderRel = i >= 0 ? it.rel.slice(0, i) : '';
       rec.folderId = folderMap.has(rec.folderRel) ? folderMap.get(rec.folderRel).id : 0;
-      rec.libraryId = lib.id; rec.libraryName = lib.name; rec.id = nextId(db);
+      rec.libraryId = lib.id; rec.libraryName = lib.name;
       rec.textChars = (rec.text || '').length; rec.note = rec.textNote || '';
-      recs.push(rec);
+      recs.push(rec); seen.add(it.rel);
       done++;
       if (typeof onProgress === 'function') { try { onProgress({ phase: 'scanning', done: done, total: files.length }); } catch (e) { /* ignore */ } }
+      if (done % 25 === 0 || done === files.length) scanReport(db, lib, { phase: 'scanning', done, total: files.length, reused, current: it.rel, problems: errors.length, errors });
+      if (Date.now() - lastSave > 4000) await checkpoint();
     }
     db.folders = db.folders.filter((f) => f.libraryId !== lib.id).concat(Array.from(folderMap.values()));
-    db.files = db.files.filter((f) => f.libraryId !== lib.id).concat(recs);
+    db.files = others().concat(recs);
+    delete lib.scanDone; delete lib.scanTotal;
+    lib.lastScan = { at: Date.now(), files: recs.length, folders: folderMap.size, reused, removed: Array.from(old.keys()).filter((k) => !seen.has(k)).length, problems: errors.length, errors: errors.slice(0, 50) };
     lib.status = 'ready'; lib.error = ''; lib.lastScanAt = Date.now();
     lib.fileCount = recs.length; lib.totalBytes = recs.reduce((s, f) => s + (f.size || 0), 0);
     lib.folderCount = folderMap.size; lib.textFiles = recs.filter((f) => f.textChars > 0).length; lib.ocrFiles = 0;
@@ -367,6 +407,29 @@
     return { files, errors };
   }
 
+  /* Copies of the files in browser storage, so a chosen (not linked) folder can be rescanned after a reload. Only when
+     they fit: the browser says how much room this site has. Too big (an eBook or film collection) → no copies, and
+     the source says to link the folder instead, which reads the files on disk every time. */
+  async function keepCopies(db, lib, files, onProgress) {
+    const need = files.reduce((s, x) => s + ((x.file.size || 0) <= PERSIST_FILE_MAX ? (x.file.size || 0) : 0), 0);
+    let free = Infinity;
+    try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); free = (e.quota || 0) - (e.usage || 0); } } catch (e) { /* unknown: try */ }
+    if (need > free * 0.9) {
+      lib.copies = 'none';
+      lib.note = 'Too big to keep copies in browser storage (' + Math.round(need / 1048576).toLocaleString('en-US') + ' MB needed, ' + Math.round(free / 1048576).toLocaleString('en-US') + ' MB free). It is indexed for now; use Link folder so Rescan can read it from disk.';
+      return;
+    }
+    scanReport(db, lib, { phase: 'saving', done: 0, total: files.length });
+    let n = 0;
+    await persistLibraryBytes(db, lib, files, (p) => { if (typeof onProgress === 'function') { try { onProgress(p); } catch (e) { /* ignore */ } } if (++n % 25 === 0) scanReport(db, lib, { phase: 'saving', done: p.done, total: p.total }); });
+    lib.copies = 'kept';
+  }
+  function scanDone(db, lib) {
+    const s = lib.lastScan || {};
+    scanReport(db, lib, { phase: 'done', done: s.files || lib.fileCount || 0, total: s.files || lib.fileCount || 0, folders: s.folders || lib.folderCount || 0, reused: s.reused || 0, problems: s.problems || 0, errors: s.errors || [],
+      text: (lib.name + ': ' + (s.files || 0).toLocaleString('en-US') + ' files in ' + (s.folders || 0).toLocaleString('en-US') + ' folders') + (s.reused ? ' · ' + s.reused.toLocaleString('en-US') + ' unchanged' : '') + (s.removed ? ' · ' + s.removed + ' gone' : '') + (s.problems ? ' · ' + s.problems + ' could not be read' : ' · all read') + (lib.note ? ' · ' + lib.note : '') });
+  }
+
   async function addFolderFromHandle(handle, dbSlug, onProgress) {
     const { db } = await resolveDb(dbSlug);
     if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
@@ -377,8 +440,14 @@
       if (same) throw err(409, 'That folder is already in database "' + db.name + '" as "' + other.name + '". Not added again.');
     }
     const walked = { files: [], dirs: [], errors: [] };
-    const onFound = (n) => { if (typeof onProgress === 'function') { try { onProgress({ phase: 'reading', done: n, total: 0 }); } catch (e) { /* ignore */ } } };
+    const tmp = { slug: db.slug }, tl = { id: 'new:' + handle.name, name: handle.name };
+    let shown = 0;
+    const onFound = (n, d, rel, bad) => {
+      if (typeof onProgress === 'function') { try { onProgress({ phase: 'reading', done: n, total: 0 }); } catch (e) { /* ignore */ } }
+      if (Date.now() - shown > 250) { shown = Date.now(); scanReport(tmp, tl, { phase: 'reading', done: n, folders: d, current: rel, problems: bad }); }
+    };
     await walkHandle(handle, '', walked, onFound);
+    scanReport(tmp, tl, { phase: 'done', done: walked.files.length, folders: walked.dirs.length });
     return addLibrary(db, handle.name, walked, handle, onProgress);
   }
   /* Leave out files this database already holds. */
@@ -440,16 +509,21 @@
     try {
       /* Save the source first, so a page refresh during a long scan keeps it. */
       await putDb(db);
-      if (!handle) await persistLibraryBytes(db, lib, walked.files, onProgress);
+      /* Index first (names, folders, kinds, hashes), saved as it goes; copies of the bytes come after, so a big folder
+         shows its files long before every byte is copied. */
       try {
-        await scanInto(db, lib, walked.files, walked.dirs, onProgress);
+        await scanInto(db, lib, walked.files, walked.dirs, onProgress, walked.errors);
       } catch (e) {
         lib.status = 'error'; lib.error = (e && e.message) || String(e) || 'Could not scan the folder.';
         await putDb(db);
+        scanReport(db, lib, { phase: 'error', text: lib.error });
         throw e;
       }
+      await putDb(db);
+      if (!handle) await keepCopies(db, lib, walked.files, onProgress);
       if (handle) await autoSaveFolderFiles(db);
       await putDb(db);
+      scanDone(db, lib);
     } finally { activeScans.delete(scanKey(db, lib)); }
     return libOut(db, lib);
   }
@@ -646,28 +720,33 @@
   }
 
   async function rescanLibrary(db, lib) {
-    let files = null, dirs = [];
+    let files = null, dirs = [], walkErrors = [];
     const handle = await handleForLib(db, lib);
     if (handle) {
       if (!(await ensurePerm(handle, 'read'))) throw err(409, 'Allow access to the folder again, then press Rescan.');
       const walked = { files: [], dirs: [], errors: [] };
-      await walkHandle(handle, '', walked);
-      files = walked.files; dirs = walked.dirs;
+      let shown = 0;
+      scanReport(db, lib, { phase: 'reading', done: 0, total: 0 });
+      await walkHandle(handle, '', walked, (n, d, rel, bad) => { if (Date.now() - shown > 250) { shown = Date.now(); scanReport(db, lib, { phase: 'reading', done: n, folders: d, current: rel, problems: bad }); } });
+      files = walked.files; dirs = walked.dirs; walkErrors = walked.errors;
     } else {
       let mem = memoryFiles.get(db.slug + ':' + lib.id);
       if (!mem || !mem.length) {
         const saved = await persistedFiles(db, lib);
         if (saved.length) { mem = saved; memoryFiles.set(db.slug + ':' + lib.id, saved); }
       }
-      if (!mem) throw err(409, 'This folder was added for one session only. Add the folder again to scan it.');
+      if (!mem || !mem.length) throw err(409, lib.copies === 'none' ? 'This folder was too big to keep copies in browser storage. Use Link folder… on it so Rescan reads it from disk.' : 'This folder was added for one session only. Add the folder again to scan it.');
       files = mem.slice(); dirs = dirsFromFiles(files);
     }
     lib.status = 'scanning';
     activeScans.add(scanKey(db, lib));
     try {
-      await scanInto(db, lib, files, dirs);
+      await putDb(db);
+      try { await scanInto(db, lib, files, dirs, null, walkErrors); }
+      catch (e) { lib.status = 'error'; lib.error = (e && e.message) || String(e); await putDb(db); scanReport(db, lib, { phase: 'error', text: lib.error }); throw e; }
       await autoSaveFolderFiles(db);
       await putDb(db);
+      scanDone(db, lib);
     } finally { activeScans.delete(scanKey(db, lib)); }
     return libOut(db, lib);
   }
@@ -1090,7 +1169,7 @@
     if (p) out.pull = p;
     if (out.status === 'scanning' && !activeScans.has(scanKey(db, lib))) {
       out.status = 'error';
-      out.error = 'The scan did not finish. Press Rescan to scan the folder again.';
+      out.error = lib.scanTotal ? 'The scan stopped at ' + Number(lib.scanDone || 0).toLocaleString('en-US') + ' of ' + Number(lib.scanTotal).toLocaleString('en-US') + ' files (page closed or reloaded). Press Rescan to carry on: files already read are kept.' : 'The scan did not finish. Press Rescan to scan the folder again.';
     }
     return out;
   }

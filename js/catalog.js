@@ -406,6 +406,15 @@
     const bytes = L.libs.reduce((s, l) => s + (l.totalBytes || 0), 0);
     $('fc-lib-totals').textContent = L.libs.length + ' source' + (L.libs.length === 1 ? '' : 's') + ' · ' + files.toLocaleString('en-US') + ' files · ' + fmtBytes(bytes);
   }
+  /* The last scan in one line, with every detail (and what could not be read) in its hover tip. */
+  function scanLine(lib) {
+    const s = lib.lastScan;
+    if (!s && !lib.note) return '';
+    const n = (x) => Number(x || 0).toLocaleString('en-US');
+    const text = s ? 'Last scan ' + fmtDate(s.at) + ': ' + n(s.files) + ' files in ' + n(s.folders) + ' folders' + (s.reused ? ' · ' + n(s.reused) + ' unchanged' : '') + (s.removed ? ' · ' + n(s.removed) + ' gone' : '') + (s.problems ? ' · ' + n(s.problems) + ' could not be read' : ' · all read') : '';
+    const tip = [text].concat(s && s.errors && s.errors.length ? ['Could not be read:'].concat(s.errors.slice(0, 25)) : [], lib.note ? [lib.note] : []).filter(Boolean).join('\n');
+    return '<small class="' + (s && s.problems ? 'fc-lib-bad' : 'fc-lib-hint') + '" title="' + esc(tip) + '">' + esc(text) + (lib.note ? (text ? ' · ' : '') + esc(lib.note) : '') + (s && s.problems ? ' · hover for the list' : '') + '</small>';
+  }
   function libMetaLine(lib) {
     if (lib.job) {
       const j = lib.job;
@@ -463,7 +472,7 @@
         : (lib.source === 'upload' ? 'Copied into FileCraft' : lib.rootPath) + ' · ' + sourceKindLabel(lib.kind) + ' · ' + counts + (lib.lastScanAt ? ' · scanned ' + fmtDate(lib.lastScanAt) : ''));
     bar.innerHTML = '<div class="fc-lib-srcinfo"><b>' + esc(lib.name) + '</b><small>' + esc(sub) + '</small>' +
       (isPull ? '<small>Edit the selection in the first database, then press Pull again. Files stay on disk. Removing this copy does not touch the first database.</small>' : '') +
-      (lib.status === 'error' && lib.error ? '<small class="fc-lib-bad">Last scan failed: ' + esc(lib.error) + '</small>' : '') + '</div>' +
+      (lib.status === 'error' && lib.error ? '<small class="fc-lib-bad">Last scan failed: ' + esc(lib.error) + '</small>' : '') + scanLine(lib) + '</div>' +
       '<div class="fc-lib-srcacts">' +
         (L.storeMode === 'browser' && !isPull && !busy && lib.dbFile && lib.handleKey && window.FileCraftNames
           ? '<button class="btn sm" type="button" data-action="lib-clean-open" title="Rename the files and folders in this folder to safe English names on disk">Clean names…</button>'

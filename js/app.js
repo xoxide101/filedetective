@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 119;
+  const BUILD = 120;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -191,8 +191,59 @@
     let pick = null;
     for (const t of scanTasks.values()) if (!pick || t.at > pick.at) pick = t;
     txt.textContent = (pick && pick.text) || '';
+    bar.classList.toggle('fin', !!(pick && pick.fin));
+    bar.classList.toggle('bad', !!(pick && pick.bad));
+    let more = $('fc-scanbar-more');
+    if (!more) { more = document.createElement('div'); more.id = 'fc-scanbar-more'; more.className = 'fc-scanbar-more'; bar.append(more); }
+    more.replaceChildren();
+    for (const t of scanTasks.values()) if (t.info) more.append(t.info);
+    bar.classList.toggle('has-more', more.childElementCount > 0);
+    bar.tabIndex = more.childElementCount ? 0 : -1;
     bar.classList.add('on');
   }
+
+  /* Scans and rescans of library folders say where they stand (event fc-scan-progress from the catalog): the bar shows
+     one line; hovering it (or Tab to it) opens the details: phase, files, folders, the file being read, speed, time
+     left and what could not be read. A finished scan stays up with its summary for a while. */
+  const scanFmt = (n) => Number(n || 0).toLocaleString('en-US');
+  const scanTime = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min'; };
+  function scanInfo(d) {
+    const box = document.createElement('div');
+    box.className = 'fc-scanbar-task';
+    const row = (k, v) => { if (v === '' || v == null) return; const r = document.createElement('div'); const a = document.createElement('b'); a.textContent = k; const b = document.createElement('span'); b.textContent = v; r.append(a, b); box.append(r); };
+    const phase = { reading: 'Finding files and folders', scanning: 'Reading files (kind, text, fingerprint)', saving: 'Keeping copies in browser storage', done: 'Finished', error: 'Stopped' }[d.phase] || d.phase;
+    const h = document.createElement('h4'); h.textContent = d.name || 'Folder'; box.append(h);
+    row('Step', phase);
+    const took = Date.now() - (d.started || Date.now());
+    if (d.phase === 'reading') row('Found', scanFmt(d.done) + ' files in ' + scanFmt(d.folders) + ' folders so far');
+    else if (d.total) {
+      row('Files', scanFmt(d.done) + ' of ' + scanFmt(d.total) + ' · ' + Math.floor(100 * d.done / d.total) + '%' + (d.reused ? ' · ' + scanFmt(d.reused) + ' unchanged, not read again' : ''));
+      if (d.phase !== 'done' && d.done > 0 && took > 1500) { const rate = d.done / (took / 1000); row('Speed', rate.toFixed(rate < 10 ? 1 : 0) + ' files a second · about ' + scanTime((d.total - d.done) / rate * 1000) + ' left'); }
+    }
+    if (d.folders && d.phase !== 'reading') row('Folders', scanFmt(d.folders));
+    row('Time', scanTime(took));
+    if (d.current && d.phase !== 'done') row('Now', String(d.current).slice(-90));
+    row('Problems', d.problems ? scanFmt(d.problems) + ' could not be read (listed below)' : 'none');
+    if (d.errors && d.errors.length) { const ul = document.createElement('ul'); for (const e of d.errors.slice(0, 12)) { const li = document.createElement('li'); li.textContent = String(e).slice(0, 160); ul.append(li); } box.append(ul); }
+    if (d.phase === 'done' || d.phase === 'error') row('Note', d.text || '');
+    return box;
+  }
+  function scanProgress(d) {
+    if (!d || !d.key) return;
+    const key = 'lib:' + d.key;
+    const line = d.phase === 'reading' ? 'Finding files in "' + d.name + '"… ' + scanFmt(d.done) + ' files · ' + scanFmt(d.folders) + ' folders'
+      : d.phase === 'scanning' ? 'Scanning "' + d.name + '"… ' + scanFmt(d.done) + ' of ' + scanFmt(d.total) + ' files' + (d.problems ? ' · ' + d.problems + ' problems' : '')
+      : d.phase === 'saving' ? 'Keeping copies of "' + d.name + '"… ' + scanFmt(d.done) + ' of ' + scanFmt(d.total)
+      : d.phase === 'error' ? 'Scan of "' + d.name + '" stopped: ' + (d.text || '')
+      : '✓ ' + (d.text || 'Scan of "' + d.name + '" finished');
+    const t = scanTasks.get(key) || { at: 0 };
+    Object.assign(t, { text: line + ' · hover for details', at: ++scanSeq, info: scanInfo(d), fin: d.phase === 'done', bad: d.phase === 'error' || !!d.problems });
+    scanTasks.set(key, t);
+    clearTimeout(t.timer);
+    if (d.phase === 'done' || d.phase === 'error') t.timer = setTimeout(() => { scanEnd(key); }, d.phase === 'error' || d.problems ? 30000 : 12000);
+    scanRender();
+  }
+  window.addEventListener('fc-scan-progress', (e) => scanProgress(e.detail));
   function scanBegin(key, text) {
     scanTasks.set(key, { text: text || '', at: ++scanSeq });
     scanRender();
