@@ -155,6 +155,7 @@ html.lib-open-page { overflow: hidden; }
 .lib-find .lib-fields label { flex: 1 1 130px; min-width: 0; }
 .lib-find input[type="text"], .lib-find input[type="url"] { width: 100%; min-width: 0; }
 .lib-picks { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.lib-pick-all { flex-basis: 100%; display: flex; gap: 8px; align-items: center; margin: 2px 0 6px; }
 .lib-dialog .lib-picks label.lib-check { margin: 2px 0; align-items: center; }
 .lib-results { margin: 8px 0; max-height: 360px; overflow: auto; }
 .lib-group h5 { margin: 6px 0 4px; }

@@ -548,6 +548,11 @@
         s.box = box;
         return el('label', { class: 'lib-check' }, box, s.label);
       }));
+      /* Select all / Unselect all, so one or two sites are quick to pick. */
+      const all = (on) => { for (const s of sources) { s.box.checked = on; ticked.set(s.id, on); } };
+      picks.prepend(el('div', { class: 'lib-pick-all' },
+        button('Select all', () => all(true)), button('Unselect all', () => all(false)),
+        el('span', { class: 'lib-facts', text: sources.length + ' sites' })));
     }
 
     function tile(r, match) {

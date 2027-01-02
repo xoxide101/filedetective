@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 128** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 129** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 129 adds Select all and Unselect all above the sites in Find better art, so picking the one or two you need is two clicks.
 
 Build 128 makes every site a ticked engine in Find better art. CoverFind’s artwork, real-spine and full-wrap searches are engines of their own, and every hand-search place, your own search sites included, has its results page read for pictures through FileCraft’s server. A site that refuses (many ask programs not to read their search pages) only adds a line to the problems list; the rest of the search carries on.
 
