@@ -757,7 +757,12 @@
       }
       view = 'wrap'; draw();
       say(made ? 'Made the ' + (made > 1 ? 'back and spine' : 'missing face') + ' from the front’s colours and title. Load or find a picture to replace either.' : 'This book already has its own back and spine.');
+      autoSend();
     });
+    /* a full wrap made or changed here goes to ClipArtCraft by itself once FileCraft has its key (quietly) */
+    let sendTimer = 0;
+    const autoSend = () => { clearTimeout(sendTimer); sendTimer = setTimeout(() => sendToClipart(item, { quiet: true }).then((r) => say('Saved the full wrap to ClipArtCraft' + (r.updated ? ' (updated)' : '') + ', private, in Book covers and spines.')).catch(() => { /* no key yet: the button asks */ }), 1500); };
+    const sendNow = () => guard(async () => { say('Sending the full wrap and its details to ClipArtCraft…'); const r = await sendToClipart(item); say((r.updated ? 'Updated' : 'Saved') + ' in ClipArtCraft › Book covers and spines (private: only you see it), with title, author, ISBN and Dewey.'); });
     const actions = el('div', 'lib-art-bar');
     actions.append(
       about,
@@ -766,16 +771,17 @@
         tool('✨', 'Make back + spine', 'Generator: make a back and a spine from the front (its edge colours and the title), for books that have only a front. Real pictures are kept.', makeBackSpine)),
       group(
         tool('🖼', 'Load', 'Load a picture from this computer onto the face shown', () => pickImage((f) => guard(async () => { const where = target(); await set(item, where, f, f.name, { source: 'attached' }); draw(); say('Saved as the ' + where + '.'); }))),
-        tool('📖', 'Full wrap', 'Load one flat picture of the whole cover (back, spine, front); it is cut into the three', () => pickImage((f) => guard(async () => { await setWrap(item, f); view = 'wrap'; draw(); say('Cut into back, spine and front.'); }))),
+        tool('📖', 'Full wrap', 'Load one flat picture of the whole cover (back, spine, front); it is cut into the three', () => pickImage((f) => guard(async () => { await setWrap(item, f); view = 'wrap'; draw(); say('Cut into back, spine and front.'); autoSend(); }))),
         tool('✕', 'Remove', 'Remove your picture from the face shown (the original or a made one shows again)', () => guard(async () => { const where = target(); await set(item, where, null); draw(); say('Removed your ' + where + ' picture.'); }))),
       group(
         tool('⇪', 'Export', 'Save front, spine and back with their sources as one .art.zip for ABDGCraft', () => guard(() => exportArt(item))),
+        tool('☁', 'ClipArtCraft', 'Save the full wrap (back, spine, front) with title, author, ISBN and Dewey to ClipArtCraft › Book covers and spines, private to you (ABDGCraft and every Craft app find it there)', sendNow),
         tool('⇩', 'Import', 'Load an .art.zip made by Export (or by ABDGCraft)', () => pickImage((f) => guard(async () => { const n = await importArt(item, f); view = n > 1 ? 'wrap' : 'front'; draw(); say('Loaded ' + n + (n > 1 ? ' pictures.' : ' picture.')); }), '.zip'))));
 
     const finder = root.FileCraftFind.panel({
       item, say, target, wrap: true,
       /* a found full wrap (flat dust jacket) is cut into back, spine and front; anything else goes on the chosen face */
-      use: async (blob, credit, meta) => { if (meta && meta.wrap) { await setWrap(item, blob, credit, meta); view = 'wrap'; } else await set(item, target(), blob, credit, meta); draw(); },
+      use: async (blob, credit, meta) => { if (meta && meta.wrap) { await setWrap(item, blob, credit, meta); view = 'wrap'; } else await set(item, target(), blob, credit, meta); draw(); autoSend(); },
     });
     const find = el('details', 'lib-sources');
     find.append(el('summary', null, 'Find artwork'), finder.node);
@@ -822,5 +828,103 @@
 
   Core.registerAction({ id: 'art', label: 'Covers and spine', order: 40, test: () => true, run: async (item) => openCase(item) });
 
-  root.FileCraftArt = { get, own: chosen, set, setWrap, flagOf, setFlag, isTextPage, geom, paint, spine, finders, open: openCase };
+  /* ---------- the whole book as one picture, kept in ClipArtCraft ---------- */
+  /* One flat picture: back | spine | front at the book's true proportions, real pictures where there are any,
+     the generator's back and spine (carried on from the front's edge) where not. */
+  async function flatWrap(item, H) {
+    H = H || 1600;
+    const g = geom(item), edge = await edgeOf(item);
+    const wf = Math.round(H * g.w / g.h), ws = Math.max(6, Math.round(H * g.spine / g.h));
+    const c = canvas(2 * wf + ws, H), x = c.getContext('2d');
+    const at = { back: [0, wf], spine: [wf, ws], front: [wf + ws, wf] };
+    const faces = {};
+    for (const face of ['back', 'spine', 'front']) {
+      const real = await get(item, face);
+      const [x0, w] = at[face];
+      if (real) { const bmp = await createImageBitmap(real); x.drawImage(bmp, x0, 0, w, H); if (bmp.close) bmp.close(); }
+      else x.drawImage(drawStandIn(item, face, H, w, face === 'front' ? null : edge), x0, 0, w, H);
+      faces[face] = real ? String((await flagOf(item, face)) || 'picture') : edge && face !== 'front' ? 'made from the front edge' : 'generated';
+    }
+    return { canvas: c, faces, px: { face: wf, spine: ws, height: H }, mm: [g.w, g.h, g.spine], binding: g.binding || '' };
+  }
+  const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  const sha256 = async (data) => hex(await crypto.subtle.digest('SHA-256', data));
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768)); return btoa(s); };
+  /* The ClipArtCraft connection every Craft app on this site shares (kept by ClipArtCraft), else the one beside this app. */
+  function sharedClipart() {
+    return new Promise((ok) => {
+      let r;
+      try { r = indexedDB.open('craft-clipart'); } catch (e) { ok({}); return; }
+      r.onupgradeneeded = () => { try { r.transaction.abort(); } catch (e) { /* not there: leave it to ClipArtCraft */ } };
+      r.onerror = () => ok({});
+      r.onsuccess = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('meta')) { d.close(); ok({}); return; }
+        const t = d.transaction('meta', 'readonly'), s = t.objectStore('meta'), out = {};
+        s.get('server').onsuccess = (e) => { out.server = e.target.result || ''; };
+        s.get('serverKey').onsuccess = (e) => { out.key = e.target.result || ''; };
+        t.oncomplete = () => { d.close(); ok(out); };
+        t.onerror = () => { d.close(); ok(out); };
+      };
+    });
+  }
+  const tidyUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+  async function clipartConn(ask) {
+    const shared = await sharedClipart();
+    const tries = [tidyUrl(localStorage.getItem('fc-clipart-server')), tidyUrl(shared.server)];
+    if (/^https?:$/.test(location.protocol)) tries.push(tidyUrl(new URL('../clipartcraft/server/clipart-server.php', location.href).href));
+    let server = '';
+    for (const u of tries.filter(Boolean)) {
+      try { const j = await (await fetch(u + '/api/info', { cache: 'no-store' })).json(); if (j && j.server) { server = u; break; } } catch (e) { /* next */ }
+    }
+    if (!server) throw new Error('No ClipArtCraft server answers here. Open ClipArtCraft once on this site, or set its address.');
+    const h = {};
+    try { const acct = JSON.parse(localStorage.getItem('craft-account') || 'null'); if (acct && acct.token) h['x-craft-token'] = acct.token; } catch (e) { /* no login */ }
+    let key = (tidyUrl(shared.server) === server && shared.key) || localStorage.getItem('fc-clipart-key') || '';
+    if (!key && !h['x-craft-token'] && ask) {
+      key = (window.prompt('ClipArtCraft key (from its setup page), so FileCraft may save to ' + server + ':') || '').trim();
+      if (key) localStorage.setItem('fc-clipart-key', key);
+    }
+    if (key) h['x-craft-key'] = key;
+    return { server, headers: h, canWrite: !!(key || h['x-craft-token']) };
+  }
+  /* Sends the book's full wrap to ClipArtCraft with its details, as a private item (only you see it: publisher
+     art from your own books is never shown to guests). Sent once, updated after: one item per book. */
+  async function sendToClipart(item, opts) {
+    const o = opts || {};
+    const conn = await clipartConn(!o.quiet);
+    if (!conn.canWrite) throw new Error('FileCraft has no ClipArtCraft key yet. Press ⇪ ClipArtCraft once to give it.');
+    const Cat = root.FileCraftCatalogue;
+    if (Cat && Cat.details) { try { await Cat.details(item); } catch (e) { /* what is known still goes */ } }
+    const w = await flatWrap(item, 1600);
+    const jpeg = await new Promise((ok) => w.canvas.toBlob(ok, 'image/jpeg', 0.9));
+    const bytes = new Uint8Array(await jpeg.arrayBuffer());
+    const hash = await sha256(bytes);
+    const isbn = String(item.isbn || '').replace(/[^0-9Xx]/g, '');
+    const id = isbn ? 'isbn' + isbn : 'fc' + (await sha256(new TextEncoder().encode(root.FileCraftLibSources.stateKey(item)))).slice(0, 16);
+    const tag = 'fcbook' + id.toLowerCase();
+    const title = String(item.title || 'Untitled').trim(), author = String(item.author || '').trim();
+    const info = { format: 'fc-book-wrap', v: 1, id, title, author, isbn, year: String(item.year || ''), publisher: String(item.publisher || ''),
+      dewey: String(item.dewey || ''), deweySource: String(item.deweySource || ''), shelf: item.shelf || 'books', binding: w.binding, mm: w.mm, px: w.px, faces: w.faces, layout: 'back|spine|front', made: new Date().toISOString() };
+    const owner = (() => { try { const A = root.CraftAccount; const u = A && A.user && A.user(); return (u && (u.name || u.user)) || ''; } catch (e) { return ''; } })();
+    const body = {
+      type: 'clipart', name: title + (author ? ' — ' + author : ''), category: 'Book covers and spines', form: 'box art', kind: 'colour',
+      tags: [tag, 'book cover', 'spine', 'full wrap', 'private', author, isbn && 'isbn ' + isbn, item.dewey && 'dewey ' + item.dewey].filter(Boolean),
+      description: 'Full wrap (back | spine | front) of “' + title + '”' + (author ? ' by ' + author : '') + (isbn ? ', ISBN ' + isbn : '') + (item.dewey ? ', Dewey ' + item.dewey : '') + '. Spine ' + w.mm[2] + ' mm of ' + w.mm[0] + ' × ' + w.mm[1] + ' mm. From FileCraft.',
+      source: 'FileCraft', author, licence: 'Publisher’s cover art from your own book: private, not for sharing or selling', hash,
+      privacy: 'me', owner, width: w.canvas.width, height: w.canvas.height,
+      facets: { app: 'filecraft', part: 'artwork', subject: 'books', art: 'image', set: 'Book covers and spines' },
+      meta: { filecraft: info }, png: b64(bytes), pngExt: 'jpg',
+    };
+    const found = await (await fetch(conn.server + '/api/items?q=' + encodeURIComponent(tag) + '&limit=5', { headers: conn.headers })).json().catch(() => ({}));
+    const old = ((found && found.items) || []).find((it) => (it.tags || []).includes(tag));
+    const res = await fetch(conn.server + '/api/items' + (old ? '/' + encodeURIComponent(old.id) : ''), {
+      method: old ? 'PATCH' : 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, conn.headers), body: JSON.stringify(body),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error('ClipArtCraft said: ' + (out.error || 'HTTP ' + res.status));
+    return { updated: !!old, item: out.item || out, server: conn.server };
+  }
+
+  root.FileCraftArt = { get, own: chosen, set, setWrap, flatWrap, sendToClipart, flagOf, setFlag, isTextPage, geom, paint, spine, finders, open: openCase };
 })(typeof window !== 'undefined' ? window : globalThis);
