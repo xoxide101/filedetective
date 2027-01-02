@@ -705,6 +705,17 @@
       el('div', { class: 'lib-address' }, address, button('Use picture', () => { if (address.value.trim()) fromAddress(https(address.value.trim())); }), pageButton),
       links, own, keys);
     node.addEventListener('input', drawLinks);
+    /* Author and ISBN empty: read them from the book itself (and Open Library by its ISBN), then fill them in. */
+    if (book && (!start.who || !start.isbn) && window.FileCraftCatalogue && window.FileCraftCatalogue.details) {
+      say('Reading the author and ISBN from the book…');
+      window.FileCraftCatalogue.details(item).then((d) => {
+        const filled = [];
+        if (d.author && !inputs.who.value.trim()) { inputs.who.value = d.author; filled.push('author'); }
+        if (d.isbn && inputs.isbn && !inputs.isbn.value.trim()) { inputs.isbn.value = d.isbn; filled.push('ISBN'); }
+        drawLinks();
+        say(filled.length ? 'Filled in the ' + filled.join(' and ') + ' from the book' + (d.where ? ' and ' + d.where : '') + (item.dewey ? '; Dewey ' + item.dewey + '.' : '.') : 'The book does not name its ' + [!d.author && 'author', !d.isbn && 'ISBN'].filter(Boolean).join(' or ') + '. Type it in, or search by title.');
+      }).catch((e) => say('Could not read the book: ' + ((e && e.message) || e)));
+    }
     listSources();
     drawLinks();
 

@@ -43,6 +43,7 @@
     ['520', /\bastronomy\b/i], ['530', /\bphysics\b/i], ['540', /\bchemistry\b/i], ['570', /\bbiology\b/i],
     ['610', /\b(medicine|medical|health|anatomy|nursing)\b/i], ['641.5', /\b(cook(ing|book|ery)?|recipes?|baking)\b/i],
     ['650', /\b(business|marketing|management)\b/i], ['620', /\b(engineering|electronics)\b/i],
+    ['745.61', /\b(calligraphy|hand ?lettering|lettering)\b/i], ['741.5', /\b(comics?|manga|graphic novels?)\b/i], ['743', /\b(drawing|sketching)\b/i],
     ['780', /\b(music|guitar|piano)\b/i], ['770', /\bphotography\b/i], ['796', /\bsports?\b/i],
     ['910', /\b(travel|atlas|geography)\b/i], ['920', /\b(biography|autobiography|memoirs?)\b/i], ['900', /\bhistory\b/i],
     ['800', /\b(fiction|novels?|poetry|poems|plays|literature|fantasy|thrillers?|mystery|romance|sci-?fi)\b/i],
@@ -70,6 +71,12 @@
 
   /* Set on each item so the Library can sort and group by it. */
   function apply(item, saved) {
+    /* details read from the book or found by its ISBN fill what the scan did not know */
+    const s = saved || {};
+    if (!item.author && s.author) item.author = s.author;
+    if (!item.isbn && s.isbn) item.isbn = s.isbn;
+    if (!item.year && s.year) item.year = s.year;
+    if (!item.publisher && s.publisher) item.publisher = s.publisher;
     const n = numberFor(item, saved);
     item.dewey = n.ddc;
     item.deweySource = n.source;
@@ -128,8 +135,87 @@
     return out;
   }
 
+  /* Author, ISBN, year, publisher and Dewey for a book, all by itself: the book's own details first
+     (an EPUB's OPF; a PDF's info and XMP, then the text of its first and last pages, where the copyright
+     page names the ISBN), then Open Library by that ISBN for whatever is still missing (only the ISBN is sent).
+     Kept with the item's saved details, so the Library, the Dewey shelves and Find art all see them. */
+  async function pdfDetails(blob) {
+    const lib = root.pdfjsLib;
+    if (!lib || blob.size > 250 * 1024 * 1024) return {};
+    try { lib.GlobalWorkerOptions.workerSrc = new URL('js/vendor/pdf.worker.min.js?v=1', location.href).href; } catch (e) { /* default */ }
+    const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
+    try {
+      const out = {};
+      try {
+        const m = await doc.getMetadata();
+        const info = (m && m.info) || {}, xmp = m && m.metadata;
+        out.author = String(info.Author || (xmp && xmp.get && xmp.get('dc:creator')) || '').trim();
+        out.title = String(info.Title || (xmp && xmp.get && xmp.get('dc:title')) || '').trim();
+      } catch (e) { /* no details */ }
+      const pages = [];
+      for (let p = 1; p <= Math.min(8, doc.numPages); p++) pages.push(p);
+      for (let p = Math.max(9, doc.numPages - 1); p <= doc.numPages; p++) pages.push(p);
+      let text = '';
+      for (const p of pages) {
+        try { const c = await (await doc.getPage(p)).getTextContent(); text += ' ' + c.items.map((i) => i.str).join(' '); } catch (e) { /* skip page */ }
+        const hit = findIsbn(text);
+        if (hit) { out.isbn = hit; break; }
+      }
+      if (!out.year) { const y = text.match(/(?:©|copyright|\(c\))\s*(?:\D{0,20})((?:19|20)\d\d)/i); if (y) out.year = y[1]; }
+      return out;
+    } finally { doc.destroy(); }
+  }
+  async function details(item, opts) {
+    const o = opts || {};
+    const have = (await read(item)) || {};
+    if (have.detailsAt && !o.again) return have;
+    const patch = { detailsAt: Date.now() };
+    let isbn = isbnClean(item.isbn) || have.isbn || findIsbn(item.name) || '';
+    let author = item.author || have.author || '';
+    try {
+      const blob = await root.FileCraftLibSources.blobFor(item, true);
+      if (item.ext === 'epub') {
+        const arc = await root.FileCraftArchive.zip(blob);
+        const entry = arc.entries.find((e) => /\.opf$/i.test(e.name));
+        if (entry) {
+          const meta = root.FileCraftLibImports.opf(new TextDecoder().decode(await arc.read(entry)));
+          isbn = isbnClean(meta.isbn) || isbn;
+          if (!author && meta.author) author = meta.author;
+          if (meta.year) patch.year = String(meta.year);
+          if (meta.title) patch.title = meta.title;
+          if (cleanDdc(meta.ddc)) patch.fromFile = cleanDdc(meta.ddc);
+        }
+      } else if (item.ext === 'pdf') {
+        const d = await pdfDetails(blob);
+        isbn = isbn || d.isbn || '';
+        if (!author && d.author && !/^(adobe|microsoft|user|admin|unknown)/i.test(d.author)) author = d.author;
+        if (d.year) patch.year = d.year;
+        if (d.title) patch.title = d.title;
+      }
+    } catch (e) { patch.readError = (e && e.message) || String(e); }
+    if (isbn && (!author || !cleanDdc(have.found) || !have.publisher) && o.online !== false) {
+      try {
+        const res = await fetch('https://openlibrary.org/search.json?q=isbn:' + encodeURIComponent(isbn) + '&fields=title,author_name,first_publish_year,publisher,ddc&limit=1', { headers: { Accept: 'application/json' }, referrerPolicy: 'no-referrer' });
+        if (res.ok) {
+          const doc = (((await res.json()) || {}).docs || [])[0];
+          if (doc) {
+            if (!author && doc.author_name) author = doc.author_name.slice(0, 3).join(', ');
+            if (!patch.year && doc.first_publish_year) patch.year = String(doc.first_publish_year);
+            if (doc.publisher && doc.publisher[0]) patch.publisher = doc.publisher[0];
+            const ddc = firstDdc(doc.ddc || []);
+            if (ddc && !cleanDdc(have.found)) { patch.found = ddc; patch.where = 'Open Library'; }
+          }
+        }
+      } catch (e) { /* offline: the book's own details still count */ }
+    }
+    if (isbn) patch.isbn = isbn;
+    if (author) patch.author = author;
+    if (!cleanDdc(have.found) && !patch.found && !patch.fromFile && !cleanDdc(have.guess)) { const g = guessDdc(item); if (g) patch.guess = g; }
+    return save(item, patch);
+  }
+
   /* For the Save List's Text & ISBN stage: read a book's own ISBN and keep it where the Dewey dialog looks. */
-  api.fromFile = fromFile; api.saved = read; api.save = save;
+  api.fromFile = fromFile; api.saved = read; api.save = save; api.details = details;
 
   let serverCheck = null;
   function congressRelay() {
