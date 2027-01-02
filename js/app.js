@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 137;
+  const BUILD = 138;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -908,11 +908,20 @@
       let slug = '';
       try { const cat = window.FileCraftCatalog; slug = (cat && cat.state && cat.state.db) || ''; } catch (e) { /* the database in use */ }
       toast('Recording ' + files.length.toLocaleString('en-US') + ' files of “' + entry.name + '” in the File library…');
-      /* A folder Temp could hold keeps copies of its files in the database (they open after a reload); one too big for
-         that is recorded as an index only, so the browser is never filled up. */
-      const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
-      const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
-      const lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly });
+      /* On a secure page (https) a dropped folder comes with a link to the real folder: the database keeps that link,
+         so every file opens again after a reload, straight from where it lives; nothing is copied. */
+      const handle = entry.node && entry.node.handle;
+      let lib = null;
+      if (handle && handle.kind === 'directory' && B.addFolderFromHandle) {
+        try { lib = await B.addFolderFromHandle(handle, slug, () => {}); } catch (e) { if (/already/i.test((e && e.message) || '')) throw e; lib = null; }
+      }
+      /* Otherwise: a folder Temp could hold keeps copies of its files in the database (they open after a reload); one
+         too big for that is recorded as an index only, so the browser is never filled up. */
+      if (!lib) {
+        const bytes = files.reduce((t, x) => t + (x.file.size || 0), 0);
+        const indexOnly = files.length > TEMP_MAX_FILES || bytes > TEMP_MAX_BYTES;
+        lib = await B.addFolderFromFiles(entry.name, { files, dirs: [] }, slug, () => {}, { indexOnly });
+      }
       toast('“' + entry.name + '” is in the File library: ' + (lib.fileCount || files.length).toLocaleString('en-US') + ' files in ' + (lib.folderCount || 0).toLocaleString('en-US') + ' folders.');
       if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
       /* From now on the Explorer shows the database's copy (it survives a refresh); the tab-only one goes. */
