@@ -2226,7 +2226,7 @@
         return { library: await rescanLibrary(db, lib) };
       }
       if (sub === 'names' && method === 'GET') {
-        const files = db.files.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, name: f.name, folderRel: f.folderRel || '', kind: f.kind || '', size: f.size || 0 }));
+        const files = db.files.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, name: f.name, folderRel: f.folderRel || '', kind: f.kind || '', size: f.size || 0, ext: f.ext || '', mtime: f.mtimeMs || 0, dup: f.dupGroup ? 1 : 0 }));
         const folders = db.folders.filter((f) => f.libraryId === id).map((f) => ({ id: f.id, relPath: f.relPath, parentRel: f.parentRel || '', name: f.name }));
         return { library: libOut(db, lib), files, folders };
       }

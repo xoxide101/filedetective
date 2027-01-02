@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 149;
+  const BUILD = 150;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -240,7 +240,7 @@
     if (ph === 'savelist-done') { slRun.textContent = 'Idle · last: Save List · ' + (d.section || ''); return; }
     slRun.textContent = name + (d.done != null ? ': ' + Number(d.done).toLocaleString('en-US') + (d.total ? ' of ' + Number(d.total).toLocaleString('en-US') : '') + ' files' : '') + (d.problems ? ' · ' + d.problems + ' problems' : '');
     if (d.current && ph !== 'done') { slMsg.textContent = '⟶ ' + d.current; slMsg.title = d.current; }
-    if (ph === 'done') setTimeout(() => { if (slDot.hidden) slRun.textContent = 'Idle · last: ' + slRun.textContent; }, 4000);
+    if (ph === 'done') setTimeout(() => { if (slDot.hidden && !/^Idle/.test(slRun.textContent)) slRun.textContent = 'Idle · last: ' + slRun.textContent; }, 4000);
   });
   function toast(msg) {
     debugLog('note', msg);
