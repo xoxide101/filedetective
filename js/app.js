@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 153;
+  const BUILD = 154;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -246,9 +246,11 @@
       el.title = 'FileCraft is open in ' + (others.size + 1) + ' tabs of this browser. They share one database: scanning in two tabs at once can overwrite each other. Keep one tab.';
     };
     ch.onmessage = (e) => { if (e.data && e.data.id && e.data.id !== me) { others.set(e.data.id, Date.now()); if (e.data.hello) ch.postMessage({ id: me }); show(); } };
-    ch.postMessage({ id: me, hello: true });
-    setInterval(() => { ch.postMessage({ id: me }); show(); }, 3000);
-    window.addEventListener('pagehide', () => ch.close());
+    /* never close the channel: a hidden page (back/forward cache, tab switch) can come back and post again */
+    const post = (m) => { try { ch.postMessage(m); } catch (e) { /* page is going away */ } };
+    post({ id: me, hello: true });
+    setInterval(() => { post({ id: me }); show(); }, 3000);
+    window.addEventListener('pageshow', (e) => { if (e.persisted) post({ id: me, hello: true }); });
   } catch (e) { /* no BroadcastChannel */ }
   /* 🔓 Allow folder access: shown while a recorded folder needs Chrome's permission again (after a reload). */
   async function checkAccess() {

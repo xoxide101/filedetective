@@ -36,7 +36,32 @@ function expandHome(p) {
   const s = String(p || '').trim().replace(/^"|"$/g, '');
   if (s === '~') return os.homedir();
   if (/^~[\\/]/.test(s)) return path.join(os.homedir(), s.slice(2));
-  return s;
+  return fromUnc(s);
+}
+/* A network path as Windows shows it (\\server\share\folder) becomes the server's own path when the server
+   runs on that NAS: FILECRAFT_UNC_BASE is where the shares are (on a QNAP container: /share). Without it
+   the path is used as typed (Windows opens \\server\share itself). */
+function fromUnc(s, env = process.env) {
+  const base = env.FILECRAFT_UNC_BASE;
+  if (!base || !/^(\\\\|\/\/)[^\\/]+[\\/]/.test(s)) return s;
+  const parts = s.split(/[\\/]+/).filter(Boolean).slice(1);
+  /* Windows shares ignore case (web = Web); match each folder name on disk the same way. */
+  let cur = base;
+  for (const part of parts) {
+    let next = path.posix.join(cur, part);
+    if (!fs.existsSync(next)) {
+      try { const hit = fs.readdirSync(cur).find((n) => n.toLowerCase() === part.toLowerCase()); if (hit) next = path.posix.join(cur, hit); } catch (e) { /* keep as typed */ }
+    }
+    cur = next;
+  }
+  return cur;
+}
+function toUnc(p, env = process.env) {
+  const base = env.FILECRAFT_UNC_BASE, host = env.FILECRAFT_UNC_HOST;
+  if (!base || !host) return '';
+  const rel = path.posix.relative(base, p);
+  if (!rel || rel.startsWith('..')) return '';
+  return '\\\\' + host + '\\' + rel.split('/').join('\\');
 }
 function slugify(name) {
   const s = String(name || '').normalize('NFKD').replace(/[^\w\s-]/g, '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
@@ -55,6 +80,51 @@ function httpError(status, message) {
 }
 function isDir(p) {
   try { return fs.statSync(p).isDirectory(); } catch (e) { return false; }
+}
+/* Folders the server may show in its folder browser. FILECRAFT_ROOTS (separated by ; or ,) wins;
+   in the NAS container that is /files. Otherwise: /files when it exists, else the home folder
+   (plus drive letters on Windows). Browsing never leaves these roots. */
+function browseRoots(env = process.env, platform = process.platform) {
+  const list = String(env.FILECRAFT_ROOTS || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+  if (list.length) return list.map((p) => path.resolve(p)).filter(isDir);
+  if (platform !== 'win32' && isDir('/files')) return ['/files'];
+  const out = [os.homedir()];
+  if (platform === 'win32') for (const c of 'CDEFGHIJKLMNOPQRSTUVWXYZ') { const d = c + ':\\'; if (isDir(d)) out.push(d); }
+  return out.filter(isDir);
+}
+function insideRoot(p, roots) {
+  const r = path.resolve(p);
+  return roots.some((root) => {
+    const a = path.resolve(root);
+    if (process.platform === 'win32') return r.toLowerCase() === a.toLowerCase() || r.toLowerCase().startsWith(a.toLowerCase().replace(/[\\/]+$/, '') + path.sep);
+    return r === a || r.startsWith(a.replace(/\/+$/, '') + path.sep);
+  });
+}
+function browseFolder(p, roots) {
+  if (!p) {
+    if (roots.length === 1) return browseFolder(roots[0], roots);
+    return { roots, path: '', parent: '', dirs: roots.map((r) => ({ name: r, path: r, unc: toUnc(r) })), files: 0, bytes: 0 };
+  }
+  const dir = path.resolve(p);
+  if (!insideRoot(dir, roots)) throw httpError(403, 'That folder is outside the folders this server may show.');
+  let ents;
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { throw httpError(404, 'The server cannot open that folder.'); }
+  const dirs = []; let files = 0, bytes = 0;
+  for (const e of ents) {
+    if (e.name.startsWith('.') || e.name.startsWith('@')) continue;
+    /* system volumes and backup stores are not offered at the top of /share */
+    if (dir === '/share' && /^(CACHEDEV\d+_DATA|HD[A-Z]{1,2}_DATA|Container|external|proxmox-backups|Browser Station|Multiple folders.*)$/i.test(e.name)) continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      let n = 0, d = 0;
+      try { for (const c of fs.readdirSync(full, { withFileTypes: true })) { if (c.isDirectory()) d++; else n++; } } catch (x) { /* unreadable */ }
+      dirs.push({ name: e.name, path: full, unc: toUnc(full), files: n, dirs: d });
+    } else { files++; try { bytes += fs.statSync(full).size; } catch (x) { /* ignore */ } }
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  const up = path.dirname(dir);
+  const atRoot = roots.some((r) => path.resolve(r) === dir);
+  return { roots, path: dir, unc: toUnc(dir), parent: atRoot ? '' : up, dirs, files, bytes };
 }
 function findSuggestions(opts = {}) {
   const platform = opts.platform || process.platform;
@@ -573,6 +643,10 @@ async function startServer(opts = {}) {
       } finally { targetStore.close(); }
     }
 
+    if (p === '/api/browse' && method === 'GET') {
+      const bp = String(u.searchParams.get('path') || '');
+      return sendJson(res, 200, browseFolder(bp ? expandHome(bp) : '', browseRoots()));
+    }
     if (p === '/api/health' && method === 'GET') {
       const st = ocr.status();
       return sendJson(res, 200, {
@@ -584,6 +658,7 @@ async function startServer(opts = {}) {
         ocr: st,
         text: { plain: true, documents: true, pdf: true },
         suggestions: findSuggestions(),
+        serverName: os.hostname(), roots: browseRoots(), uncHost: process.env.FILECRAFT_UNC_HOST || '',
       });
     }
 
@@ -910,4 +985,4 @@ if (require.main === module) {
   }).catch((e) => { console.error('Could not start the FileCraft library: ' + (e.message || e)); process.exit(1); });
 }
 
-module.exports = { startServer, defaultDataDir, findSuggestions };
+module.exports = { startServer, defaultDataDir, findSuggestions, fromUnc, toUnc };

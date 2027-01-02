@@ -11,6 +11,12 @@
     return dir + 'api.php' + u;
   }
   window.FC_API = FC_API;
+  window.FC_API_REMOTE = viaProxy;
+  /* links such as Export for AI point at /api/…: send them through the same pass-through */
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest && e.target.closest('a[href^="/api/"]');
+    if (a) a.setAttribute('href', FC_API(a.getAttribute('href')));
+  }, true);
   const real = window.fetch.bind(window);
   window.fetch = function (input, init) {
     if (typeof input === 'string') input = FC_API(input);

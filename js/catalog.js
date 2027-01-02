@@ -2358,6 +2358,53 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast('Copied the text.')).catch(() => toast('Copy failed. Open the .txt download instead.'));
     else toast('Copy is not available here. Use Download .txt.');
   }
+  /* ---------- server folder browser: pick a folder as the server sees it ---------- */
+  function browseServer() {
+    let d = document.getElementById('fc-srvbrowse');
+    if (d) d.remove();
+    d = document.createElement('dialog');
+    d.id = 'fc-srvbrowse'; d.className = 'fc-dialog';
+    d.style.cssText = 'width:min(720px,94vw);max-height:86vh;padding:0';
+    d.innerHTML = '<h3 style="margin:0;padding:10px 14px">Pick a folder on the server</h3>'
+      + '<div style="padding:0 14px 8px"><div class="fc-sb-path" style="font:12px/1.4 ui-monospace,monospace;word-break:break-all;margin-bottom:6px"></div>'
+      + '<div style="display:flex;gap:6px;margin-bottom:8px"><button type="button" class="btn sm" data-up title="The folder above">↑ Up</button><input class="fc-sb-go" type="text" style="flex:1" placeholder="Type \\\\server\\share\\folder and press Enter"></div>'
+      + '<div class="fc-sb-list" style="max-height:52vh;overflow:auto;border:1px solid #0002;border-radius:6px"></div>'
+      + '<p class="fc-sb-err" style="color:#b03a2e;margin:6px 0 0"></p></div>'
+      + '<div class="fc-dialog-foot" style="display:flex;gap:6px;justify-content:flex-end;padding:8px 14px"><small class="fc-sb-info" style="margin-right:auto"></small><button type="button" class="btn sm" data-close>Cancel</button><button type="button" class="btn primary sm" data-pick title="Put this folder in the box and scan it">Scan this folder</button></div>';
+    document.body.appendChild(d);
+    if (window.FileCraftWindow && window.FileCraftWindow.dress) { try { window.FileCraftWindow.dress(d); } catch (e) { /* plain dialog */ } }
+    let cur = null;
+    const q = (s) => d.querySelector(s);
+    async function go(p) {
+      q('.fc-sb-err').textContent = '';
+      try {
+        const r = await api('/api/browse?path=' + encodeURIComponent(p || ''));
+        cur = r;
+        q('.fc-sb-path').textContent = r.unc || r.path || 'Folders the server can show';
+        q('[data-up]').disabled = !r.parent;
+        q('[data-pick]').disabled = !r.path;
+        q('.fc-sb-info').textContent = r.path ? r.dirs.length.toLocaleString('en-US') + (r.dirs.length === 1 ? ' folder · ' : ' folders · ') + r.files.toLocaleString('en-US') + (r.files === 1 ? ' file here' : ' files here') : '';
+        q('.fc-sb-list').innerHTML = r.dirs.length ? r.dirs.map((x) => '<div class="fc-sb-row" data-p="' + esc(x.path) + '" style="display:flex;gap:8px;padding:5px 8px;cursor:pointer;border-bottom:1px solid #0001" title="' + esc(x.unc || x.path) + '"><span>📁</span><b style="flex:1;font-weight:600">' + esc(x.name) + '</b><small style="color:#777">' + (x.dirs != null ? x.dirs + (x.dirs === 1 ? ' folder · ' : ' folders · ') + x.files + (x.files === 1 ? ' file' : ' files') : '') + '</small></div>').join('')
+          : '<div style="padding:10px;color:#777">No folders inside. Press Scan this folder to use this one.</div>';
+      } catch (e) { q('.fc-sb-err').textContent = (e && e.message) || String(e); }
+    }
+    d.addEventListener('click', (e) => {
+      const row = e.target.closest('.fc-sb-row');
+      if (row) { go(row.dataset.p); return; }
+      if (e.target.closest('[data-up]') && cur && cur.parent) { go(cur.parent); return; }
+      if (e.target.closest('[data-close]')) { d.close(); d.remove(); return; }
+      if (e.target.closest('[data-pick]') && cur && cur.path) {
+        $('fc-lib-path').value = cur.unc || cur.path;
+        const nm = $('fc-lib-name'); if (nm && !nm.value.trim()) nm.value = pathBase(cur.path);
+        d.close(); d.remove();
+        addScanSource();
+      }
+    });
+    q('.fc-sb-go').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e.target.value.trim()); });
+    d.showModal();
+    const typed = $('fc-lib-path').value.trim();
+    go(typed);
+  }
   /* ---------- source actions ---------- */
   async function addScanSource() {
     if (L.storeMode === 'browser') { addBrowserFolder(); return; }
@@ -3366,6 +3413,12 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     const srv = $('fc-lib-mode-server'); if (srv) srv.hidden = !L.serverAvailable;
+    /* a server on another machine (the NAS): paths are the server's, typed as \\server\share\folder */
+    const remote = !!window.FC_API_REMOTE;
+    const pl = $('fc-lib-path-label'); if (pl) pl.textContent = remote ? 'Folder on the server (\\\\server\\share\\folder, as Windows shows it)' : 'Folder path on this computer';
+    const pi = $('fc-lib-path'); if (pi) pi.placeholder = remote ? '\\\\NAS\\web\\craft\\data_files\\eBooks' : 'C:\\Users\\you\\Documents';
+    if (remote) document.querySelectorAll('#fc-lib-suggest, #fc-lib-suggest + .fc-lib-hint').forEach((el) => { el.hidden = true; });
+    const mb = document.querySelector('[data-action="lib-mode"][data-mode="server"]'); if (mb) mb.textContent = remote ? 'Server (NAS)' : 'Local server';
     const ex = $('fc-lib-dbs-explain');
     if (ex) ex.textContent = browser
       ? 'This browser keeps case file temp items in its Temp store (' + (window.FileCraftBrowser ? window.FileCraftBrowser.tag() : 'this browser') + '), shown in the list as Temp — this browser. Files you add to a database save at once. New database makes a new empty database; earlier databases keep their files. Use Save now to save the current database, or Database files… to load, rename, copy or remove database files.'
@@ -3709,6 +3762,11 @@
     L.dbNote = null;
     try {
       L.serverAvailable = await checkServerAvailable();
+      /* On a NAS page with a shared FileCraft server, the server is the default (until the person picks). */
+      if (L.serverAvailable && window.FC_API_REMOTE && L.storeMode === 'browser' && !(window.localStorage && localStorage.getItem('fc-lib-mode'))) {
+        L.storeMode = 'server';
+        L.db = (window.localStorage && localStorage.getItem('fc-lib-db')) || 'default';
+      }
       applyModeUI();
       if (L.storeMode === 'browser') {
         if (!window.FileCraftBrowser) throw new Error('This browser cannot store the library.');
@@ -4031,6 +4089,8 @@
 
     const scanBtn = $('fc-lib-scan');
     if (scanBtn) scanBtn.addEventListener('click', addScanSource);
+    const browseBtn = $('fc-lib-browse');
+    if (browseBtn) browseBtn.addEventListener('click', browseServer);
     const pathIn = $('fc-lib-path');
     const nameIn = $('fc-lib-name');
     if (pathIn) pathIn.addEventListener('input', () => {
