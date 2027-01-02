@@ -283,7 +283,7 @@ test('CHANGES.md and code cover item counts per folder, tree and album (Build 10
   assert.ok(app.includes('Counts.describe(c)') && app.includes('fcCounts') && app.includes('fc-fold-cnt') && app.includes('dirCountText') && app.includes('Counts.short(dc)'), 'app folder and album counts');
   assert.ok(app.includes('treeFolders += 1 + c.treeFolders') && app.includes('if (ch.fcCounts) child.fcCounts = ch.fcCounts') && app.includes('if (root.fcCounts) node.fcCounts = root.fcCounts'), 'folder counts keep nested folders and picked-tree counts');
   assert.ok(ui.includes('Counts.treeOnly(c)') && ui.includes('Counts.albumCount(tracks.length, c)') && ui.includes('lib-counts'), 'library counts');
-  assert.ok(idx.includes('./js/counts.js?v=108') && /id="fc-build">Build 1(0[89]|[1-9]\d)</.test(idx) && /js\/library\/ui\.js\?v=1[1-9]/.test(idx), 'index Build 108');
+  assert.ok(idx.includes('./js/counts.js?v=108') && /id="fc-build">Build 1(0[89]|[1-9]\d)</.test(idx) && /js\/library\/ui\.js\?v=(1[1-9]|[2-9]\d|\d{3,})\b/.test(idx), 'index Build 108');
   assert.ok(fs.existsSync(path.join(ROOT, 'js', 'counts.js')) && fs.existsSync(path.join(ROOT, 'test', 'counts.test.js')), 'counts files exist');
   assert.ok(read('README.md').includes('item counts') && doc.includes('N items'), 'docs mention item counts');
 });
