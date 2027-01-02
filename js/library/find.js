@@ -418,13 +418,17 @@
     add('loc', 'Library of Congress', async (q) => locResults(await fetchJson(locUrl(q))), shelf === 'magazines' || shelf === 'newspapers');
     /* Shops and library catalogues: magazines (Papercut's Complete Manuals, Pocketmags) and book shops, for every kind of item,
        since bundles often sell books as magazines. Papercut's store answers the page itself; the others need FileCraft's server. */
-    add('coverfind', 'CoverFind (your search, every site)', async (q) => {
+    const coverfind = (kind) => async (q) => {
       const base = coverfindBase(), words = join(q.title, q.who) || q.isbn;
       let d;
-      try { d = await (await fetch(base + '/find?kind=all&limit=10&q=' + encodeURIComponent(words))).json(); }
+      try { d = await (await fetch(base + '/find?kind=' + kind + '&limit=10&q=' + encodeURIComponent(words))).json(); }
       catch (e) { coverfindCheck = null; throw new Error('is not running at ' + base + '. Start it in fdcraft/tools with: node coverfind-server.js (or set its address under “Your own keys”).'); }
       return coverfindResults(d);
-    });
+    };
+    add('coverfind', 'CoverFind (your search, every site)', coverfind('all'));
+    add('coverfind-art', 'CoverFind artwork (Art Institute, Cleveland, The Met, Commons)', coverfind('art'));
+    add('coverfind-spine', 'CoverFind real spines', coverfind('spine'));
+    add('coverfind-jacket', 'CoverFind full wraps', coverfind('jacket'));
     add('met', 'The Met (open access)', async (q) => {
       const s = await fetchJson('https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&q=' + encodeURIComponent(join(q.title, q.who)));
       const objs = await Promise.all(((s && s.objectIDs) || []).slice(0, 16).map((id) => fetchJson('https://collectionapi.metmuseum.org/public/collection/v1/objects/' + id).catch(() => null)));
@@ -440,6 +444,21 @@
       if (!server) throw new Error('needs FileCraft’s server (or your CoverFind search running) on this computer (this shop does not answer web pages). Start it with: npm run library (then open FileCraft from the address it shows).');
       return (await (await relay('/api/art-shop', { engine: id, q: words, kind })).json()).results;
     });
+    /* Every place in the links below is a ticked engine too: FileCraft's page reader lists the pictures on its results page.
+       Sites that refuse robots or need scripts just report it; the rest of the search goes on. */
+    const engined = new Set(['Internet Archive', 'Open Library', 'Wikimedia Commons', 'The Met', 'Pocketmags', 'OverDrive / Libby', 'OverDrive magazines', 'Pocketmags · Papercut', 'Deezer', 'TMDB']);
+    const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    for (const [name] of linksFor(shelf, { title: 'x', who: '' }, mySites())) {
+      if (engined.has(name)) continue;
+      add('page-' + slug(name), name + ' (results page)', async (q) => {
+        if (!server) throw new Error('needs FileCraft’s server on this computer to read that page (npm run library).');
+        const link = linksFor(shelf, q, mySites()).find(([n]) => n === name);
+        if (!link) return [];
+        const data = await (await relay('/api/art-page', { url: link[1] })).json();
+        return (data.images || []).filter((i) => !/(sprite|logo|icon|pixel|spacer|badge|avatar|\.svg)(\b|$)/i.test(i.url)).slice(0, 24)
+          .map((i) => ({ thumb: i.url, image: i.url, type: 'page picture', label: i.alt || name, credit: name + ': ' + link[1] }));
+      });
+    }
     if (shelf === 'music' && server) add('deezer', 'Deezer', async (q) => deezerResults(await (await relay('/api/art-deezer', { q: join(q.who, q.title) })).json()));
     if (shelf === 'music' && stored(KEYS.discogs)) add('discogs', 'Discogs', async (q) => discogsResults(await fetchJson(discogsUrl(q, stored(KEYS.discogs)))));
     if (shelf === 'video' && stored(KEYS.tmdb)) add('tmdb', 'TMDB', async (q) => tmdbResults(await fetchJson(tmdbUrl(q, stored(KEYS.tmdb)))));
