@@ -52,7 +52,7 @@
       if (!res.ok) throw new Error('The server search failed (' + res.status + ').');
       const data = await res.json();
       for (const r of data.rows) {
-        const url = '/api/files/' + r.id + '/raw';
+        const url = (window.FC_API || String)('/api/files/' + r.id + '/raw');
         out.push({
           path: (r.libraryName || 'server') + '/' + r.relPath, name: r.name, size: r.size, mtime: r.mtimeMs, url,
           blob: async () => { const x = await fetch(url); if (!x.ok) throw new Error('The server could not read this file.'); return x.blob(); },

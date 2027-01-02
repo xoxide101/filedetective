@@ -2321,7 +2321,7 @@
         window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, bytes, type: meta.mime, lastModified: meta.mtimeMs, fullPath } }));
         return;
       }
-      const rawUrl = withDb('/api/files/' + id + '/raw');
+      const rawUrl = (window.FC_API || String)(withDb('/api/files/' + id + '/raw'));
       if (size > BIG_OPEN_BYTES) {
         /* Large file on the local server: FileCraft fetches only the start; media plays from the stream. */
         window.dispatchEvent(new CustomEvent('fc-open-file', { detail: { name: meta.name, type: meta.mime, lastModified: meta.mtimeMs, fullPath,
