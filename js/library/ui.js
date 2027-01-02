@@ -1114,16 +1114,16 @@
   function indexCard(e) {
     const call = callNumber(e);
     const subjects = [].concat(e.bisac || [], e.lcsh || []);
-    return el('article', { class: 'lib-card' },
-      el('div', { class: 'lib-card-call', title: call.number ? 'Call number: ' + (e.deweySource === 'guessed' ? 'Dewey number guessed from the name' : 'Dewey number') + ' over the author’s first three letters' : 'No call number yet' }, el('span', { text: call.number || '—' }), el('span', { text: call.cutter })),
-      el('div', { class: 'lib-card-body' },
-        e.author ? el('div', { class: 'lib-card-author', text: Core.lastFirst(e.author) }) : null,
-        el('div', { class: 'lib-card-title', text: e.title + (e.author ? ' / ' + e.author : '') + '.' }),
+    return el('article', { class: 'lib-icard' },
+      el('div', { class: 'lib-icard-call', title: call.number ? 'Call number: ' + (e.deweySource === 'guessed' ? 'Dewey number guessed from the name' : 'Dewey number') + ' over the author’s first three letters' : 'No call number yet' }, el('span', { text: call.number || '—' }), el('span', { text: call.cutter })),
+      el('div', { class: 'lib-icard-body' },
+        e.author ? el('div', { class: 'lib-icard-author', text: Core.lastFirst(e.author) }) : null,
+        el('div', { class: 'lib-icard-title', text: e.title + (e.author ? ' / ' + e.author : '') + '.' }),
         (e.publisher || e.year) ? el('div', { text: [e.publisher, e.year].filter(Boolean).join(', ') + '.' }) : null,
         e.isbn ? el('div', { text: 'ISBN ' + e.isbn }) : null,
-        subjects.length ? el('ol', { class: 'lib-card-subjects' }, ...subjects.slice(0, 5).map((s) => el('li', { text: s }))) : null,
-        el('div', { class: 'lib-card-foot', text: [e.sectionName, e.lcc ? 'LC ' + e.lcc : '', String(e.ext || '').toUpperCase()].filter(Boolean).join(' · ') })),
-      el('div', { class: 'lib-card-actions' },
+        subjects.length ? el('ol', { class: 'lib-icard-subjects' }, ...subjects.slice(0, 5).map((s) => el('li', { text: s }))) : null,
+        el('div', { class: 'lib-icard-foot', text: [e.sectionName, e.lcc ? 'LC ' + e.lcc : '', String(e.ext || '').toUpperCase()].filter(Boolean).join(' · ') })),
+      el('div', { class: 'lib-icard-actions' },
         btn('Find on shelf', () => { if (stacks) stacks.goTo(e.id); }),
         btn('Pull & read', () => { if (stacks) stacks.goTo(e.id, { pull: true }); }, 'primary')));
   }

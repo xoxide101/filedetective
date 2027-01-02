@@ -228,27 +228,29 @@ html.lib-open-page { overflow: hidden; }
 .lib-stacks-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .lib-stacks-slider { flex: 1; min-width: 160px; }
 .lib-stacks-pos { font-size: 12px; opacity: .8; flex-basis: 100%; }
-.lib-stacks-track { display: flex; align-items: flex-end; gap: 2px; overflow: hidden; padding: 46px 45% 0; min-height: 330px; box-sizing: border-box; cursor: grab; touch-action: pan-y; user-select: none;
+.lib-stacks-track { display: flex; align-items: flex-end; gap: 2px; overflow: hidden; padding: 24px 45% 0; min-height: 380px; box-sizing: border-box; cursor: grab; touch-action: pan-y; user-select: none;
   background: linear-gradient(#0000 calc(100% - 18px), #8a6a45 calc(100% - 18px), #5e452c); border-radius: 6px; perspective: 900px; }
 .lib-stacks-track:active { cursor: grabbing; }
 .lib-stacks-book { flex: none; transition: transform .38s cubic-bezier(.2,.8,.2,1), filter .2s, box-shadow .2s; transform-origin: 50% 100%; margin-bottom: 18px; }
-.lib-stacks-book:not(.is-center) { filter: brightness(.82); }
-.lib-stacks-book.is-center { transform: translateY(-10px) scale(1.12); filter: none; box-shadow: 0 10px 22px rgba(0,0,0,.45); z-index: 1; outline: 2px solid var(--amber); }
+/* standing on the shelf board: no lift on hover; zoom sets each book's size */
+.lib-stacks-book:hover, .lib-stacks-book:focus-visible { transform: none; }
+.lib-stacks-book:not(.is-center) { filter: brightness(.86); }
+.lib-stacks-book.is-center { filter: none; box-shadow: 0 6px 16px rgba(0,0,0,.4); z-index: 1; outline: 2px solid var(--amber); }
 .lib-stacks-book.is-found { animation: lib-found 0.5s ease-in-out 3; }
 @keyframes lib-found { 50% { box-shadow: 0 0 0 6px var(--amber), 0 10px 22px rgba(0,0,0,.45); } }
 /* pulled off the shelf: up and out, turning towards you */
 .lib-stacks-book.is-pulled { transform: translateY(-90px) scale(1.35) rotateY(-28deg); box-shadow: 0 24px 40px rgba(0,0,0,.5); z-index: 2; }
-.lib-stacks-divider { flex: none; align-self: flex-end; margin: 0 6px 18px; width: 26px; height: 230px; border-radius: 6px 6px 0 0; background: #f3ead2; color: #5b4423; border: 1px solid #c9b48a; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -4px 0 #d9c59b; }
-.lib-stacks-divider span { writing-mode: vertical-rl; transform: rotate(180deg); font: 700 12px system-ui, "Segoe UI", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 220px; }
+.lib-stacks-divider { flex: none; align-self: flex-end; margin: 0 4px 18px; width: 22px; height: 112px; border-radius: 6px 6px 0 0; background: #f3ead2; color: #5b4423; border: 1px solid #c9b48a; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 -4px 0 #d9c59b; }
+.lib-stacks-divider span { writing-mode: vertical-rl; transform: rotate(180deg); font: 700 12px system-ui, "Segoe UI", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 104px; font-size: 10px; }
 /* ---------- index cards, as in the wooden catalogue drawers ---------- */
 .lib-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 6px 0 10px; }
-.lib-card { position: relative; display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; padding: 14px 14px 30px; background: #fffdf4; color: #222;
+.lib-icard { position: relative; display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; padding: 14px 14px 30px; background: #fffdf4; color: #222;
   background-image: linear-gradient(#0000 26px, #d9534f 26px, #d9534f 27px, #0000 27px), repeating-linear-gradient(#0000 0 21px, #cfe0ee 21px 22px); background-position: 0 6px, 0 34px;
   border: 1px solid #d8ccb0; border-radius: 3px; box-shadow: 0 2px 5px rgba(0,0,0,.18); font: 13px/22px "Courier New", Courier, monospace; }
-.lib-card::after { content: ''; position: absolute; left: 50%; bottom: 8px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--bg, #e9e4d8); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); } /* the rod hole */
-.lib-card-call { display: flex; flex-direction: column; font-weight: 700; }
-.lib-card-author { font-weight: 700; }
-.lib-card-title { text-indent: -1em; padding-left: 1em; }
-.lib-card-subjects { margin: 0; padding-left: 20px; font-size: 12px; }
-.lib-card-foot { font-size: 11px; opacity: .75; }
-.lib-card-actions { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px; }
+.lib-icard::after { content: ''; position: absolute; left: 50%; bottom: 8px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--bg, #e9e4d8); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); } /* the rod hole */
+.lib-icard-call { display: flex; flex-direction: column; font-weight: 700; }
+.lib-icard-author { font-weight: 700; }
+.lib-icard-title { text-indent: -1em; padding-left: 1em; }
+.lib-icard-subjects { margin: 0; padding-left: 20px; font-size: 12px; }
+.lib-icard-foot { font-size: 11px; opacity: .75; }
+.lib-icard-actions { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px; }

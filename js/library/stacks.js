@@ -3,12 +3,17 @@
    with ← →, the wheel, a drag or the slider. Search shows index cards: "Find on shelf" glides the shelf to the
    book, with its neighbours around it. Click the middle book to pull it off the shelf and open it; when the
    reader closes, it slides back into its place.
+   Books stand on the shelf: the middle one 3×, then 2×, 1.5× and 1× outwards, changing as the shelf turns.
    Only a window of spines around the middle is drawn, so a shelf of 100,000 books turns as fast as one of 100.
    API: window.FileCraftStacks.create({ spine(entry, onClick) -> Element, heading(entry) -> '', open(entry) })
         -> { el, show(entries, { focusId, returning }), goTo(id, { pull }) } */
 (function (root) {
   'use strict';
   const HALF = 30;   // spines drawn each side of the middle
+  /* Every book stands on the shelf. The one in the middle is 3×, its neighbours 2×, then 1.5×, the rest 1×;
+     real layout size (zoom), so bigger books push the others aside instead of covering them. */
+  const BASE = 0.4;
+  const sizeAt = (d) => (d === 0 ? 3 : d === 1 ? 2 : d === 2 ? 1.5 : 1);
 
   function el(tag, props, ...kids) {
     const n = document.createElement(tag);
@@ -53,6 +58,7 @@
         last = head;
         const s = opts.spine(e, () => { if (i === at) pull(i); else { stopGlide(); set(i); } });
         s.classList.add('lib-stacks-book');
+        s.style.zoom = String(BASE * sizeAt(Math.abs(i - at)));
         s.setAttribute('role', 'option');
         if (i === at) { s.classList.add('is-center'); s.setAttribute('aria-selected', 'true'); s.title = (s.title || '') + '\nClick to pull it off the shelf and read'; }
         if (e.id === returning) {   // back from the reader: starts lifted, then slides home
