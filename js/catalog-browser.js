@@ -428,6 +428,74 @@
     try { const h = await getHandleRec(lib.handleKey); if (h) { handles.set(lib.handleKey, h); return h; } } catch (e) { /* ignore */ }
     return null;
   }
+  /* Folders Chrome must be asked about again (after a reload it forgets a granted folder until asked). */
+  async function accessNeeded(dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const out = [];
+    for (const lib of db.libraries) {
+      const h = await handleForLib(db, lib);
+      if (!h || !h.queryPermission) continue;
+      try { if ((await h.queryPermission({ mode: 'read' })) !== 'granted') out.push(lib.name); } catch (e) { out.push(lib.name); }
+    }
+    return out;
+  }
+  /* Reconnect: give a recorded source its link to the real folder again (picked by the person), read only.
+     The folder must be the same one: same name, and a sample of recorded files found at the same paths with the
+     same sizes. Nothing is rescanned and nothing is written into the folder. */
+  async function reconnect(dbSlug, libId, handle) {
+    const { db } = await resolveDb(dbSlug);
+    const lib = db.libraries.find((l) => l.id === Number(libId));
+    if (!lib) throw err(404, 'Source not found.');
+    if (!handle || handle.kind !== 'directory') throw err(400, 'Pick a folder.');
+    if (!(await ensurePerm(handle, 'read'))) throw err(403, 'Read access to the folder was not allowed.');
+    const recs = db.files.filter((f) => f.libraryId === lib.id && f.size > 0);
+    const sample = [];
+    const step = Math.max(1, Math.floor(recs.length / 24));
+    for (let i = 0; i < recs.length && sample.length < 24; i += step) sample.push(recs[i]);
+    let hit = 0;
+    for (const f of sample) {
+      try {
+        const parts = f.relPath.split('/');
+        let dir = handle;
+        for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i]);
+        const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+        if (Number(file.size) === Number(f.size)) hit++;
+      } catch (e) { /* not there */ }
+    }
+    const need = Math.max(1, Math.ceil(sample.length * 0.8));
+    if (hit < need) throw err(409, 'That does not look like “' + lib.name + '”: only ' + hit + ' of ' + sample.length + ' recorded files were found there with the same size. Pick the folder that holds these files.');
+    lib.handleKey = db.slug + ':' + lib.id;
+    lib.readOnly = true; lib.dbFile = '';
+    handles.set(lib.handleKey, handle);
+    try { await putHandleRec(lib.handleKey, handle); } catch (e) { /* kept for this page */ }
+    lib.note = '';
+    lib.updatedAt = Date.now();
+    await putDb(db);
+    return { ok: true, name: lib.name, checked: sample.length, found: hit, nameMatch: handle.name === lib.name };
+  }
+  /* Sources with no link to their folder and no copies kept: their files cannot open after a reload until reconnected. */
+  async function unlinked(dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    const out = [];
+    for (const lib of db.libraries) {
+      if (lib.source === 'pull' || lib.handleKey) continue;
+      if (memoryFiles.has(db.slug + ':' + lib.id)) continue;
+      if (lib.copies === 'none' || lib.headOnly || lib.readOnly) out.push({ id: lib.id, name: lib.name });
+    }
+    return out;
+  }
+  /* Must run from a click: asks Chrome once per folder (read only). */
+  async function allowAccess(dbSlug) {
+    const { db } = await resolveDb(dbSlug);
+    let ok = 0, asked = 0;
+    for (const lib of db.libraries) {
+      const h = await handleForLib(db, lib);
+      if (!h || !h.queryPermission) continue;
+      asked++;
+      if (await ensurePerm(h, 'read')) ok++;
+    }
+    return { ok, asked };
+  }
   function dbFileName(db) { return 'FileCraft-' + slugify(db.name) + '-' + TAG + '.filedb.json'; }
   /* Auto-save: write the database file into every linked folder of this database. */
   async function autoSaveFolderFiles(db) {
@@ -834,7 +902,8 @@
     const D = window.FileCraftDupes;
     if (!D) throw err(500, 'The fingerprint part is not loaded.');
     const bySize = new Map();
-    for (const f of db.files) { if (!(f.size > 0)) continue; if (!bySize.has(f.size)) bySize.set(f.size, []); bySize.get(f.size).push(f); }
+    const noise = /^(desktop\.ini|thumbs\.db|\.ds_store|icon\r?)$/i;   // system files: identical everywhere, never a real copy
+    for (const f of db.files) { if (!(f.size > 0) || noise.test(f.name || '')) continue; if (!bySize.has(f.size)) bySize.set(f.size, []); bySize.get(f.size).push(f); }
     const cands = [];
     for (const g of bySize.values()) if (g.length > 1 && g.some((f) => f.libraryId === lib.id)) cands.push(...g);
     let checked = 0, failed = 0, lastSave = Date.now();
@@ -1294,7 +1363,7 @@
     let saved = null;
     try { saved = await getBytesRec(bytesKey(db.slug, lib.id, relPath)); } catch (e) { saved = null; }
     if (saved != null) return new File([saved instanceof Uint8Array ? saved : new Uint8Array(saved)], name || 'file', { type: type || '', lastModified: mtime || Date.now() });
-    throw err(404, 'This large file is kept in this browser only while its folder is linked or the page stays open. Link its folder again, or use Local server mode, to open it.');
+    throw err(404, 'This file opens from its folder, and “' + lib.name + '” is not connected to its folder in this browser. Press 🔗 Reconnect in the status line (or Reconnect folder… in the File library) and pick the folder once: nothing is copied or written.');
   }
   async function openBlob(id, dbSlug) {
     const { db } = await resolveDb(dbSlug);
@@ -2475,7 +2544,8 @@
   async function histViewsClear() { try { await idbReq(STORE_HIST_VIEWS, 'readwrite', (s) => s.clear()); } catch (e) { /* ignore */ } }
 
   window.FileCraftBrowser = {
-    api, readFile, openBlob, libraryFiles, exportFile,
+    api, readFile, openBlob, libraryFiles, exportFile, accessNeeded, allowAccess, unlinked,
+    reconnect: (s, id, h) => dbChange(() => reconnect(s, id, h)),
     parseDbFile, readFolderDbFile, folderFileList, exportDatabase,
     addFolderFromHandle: (h, s, p) => dbChange(() => addFolderFromHandle(h, s, p)),
     addFolderFromFiles: (n, e, s, p, o) => dbChange(() => addFolderFromFiles(n, e, s, p, o)),

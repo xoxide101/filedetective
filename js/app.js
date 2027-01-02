@@ -11,7 +11,7 @@
   const Names = window.FileCraftNames || null;
   const Counts = window.FileCraftCounts || null;
   const Covers = window.FileCraftCovers || null;
-  const BUILD = 151;
+  const BUILD = 152;
   /* Files larger than this are not loaded into memory as a whole: FileCraft reads only
      the first part, and plays or saves large media from the File or the server stream. */
   const BIG_FILE_BYTES = 256 * 1024 * 1024;
@@ -250,6 +250,63 @@
     setInterval(() => { ch.postMessage({ id: me }); show(); }, 3000);
     window.addEventListener('pagehide', () => ch.close());
   } catch (e) { /* no BroadcastChannel */ }
+  /* 🔓 Allow folder access: shown while a recorded folder needs Chrome's permission again (after a reload). */
+  async function checkAccess() {
+    const B = window.FileCraftBrowser;
+    if (!B || !B.accessNeeded) return;
+    let need = [];
+    try { need = await B.accessNeeded((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || ''); } catch (e) { return; }
+    let el = document.getElementById('fc-sl-access');
+    if (!need.length) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('button'); el.type = 'button'; el.id = 'fc-sl-access';
+      el.style.cssText = 'border:0;border-radius:4px;background:#1e6b8a;color:#fff;font:700 12px/20px system-ui;padding:0 8px;cursor:pointer';
+      el.addEventListener('click', async () => {
+        const r = await B.allowAccess((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || '');
+        debugLog('note', 'Folder access allowed for ' + r.ok + ' of ' + r.asked + ' folders');
+        if (r.ok) { try { await restoreLibraryRoots(); } catch (e) { /* shown next time */ } render(); }
+        checkAccess();
+      });
+      bar.insertBefore(el, bar.querySelector('.fc-sl-msg'));
+    }
+    el.textContent = '🔓 Allow folder access (' + need.length + ')';
+    el.title = 'Chrome forgets a folder you allowed when the page reloads. Click once to allow reading: ' + need.join(', ') + '. FileCraft only reads; it never writes there.';
+  }
+  setTimeout(checkAccess, 2500);
+  /* 🔗 Reconnect: a recorded folder with no link to the real folder (added with Add folder…, or too big for copies)
+     cannot open its files after a reload. One pick in Chrome's folder picker links it again, read only. */
+  async function reconnectLib(lib) {
+    const B = window.FileCraftBrowser;
+    if (typeof window.showDirectoryPicker !== 'function') { toast('This browser cannot link folders. Use Chrome or Edge on the https address.'); return; }
+    let handle;
+    try { handle = await window.showDirectoryPicker({ id: 'filecraft-reconnect', mode: 'read' }); } catch (e) { return; }
+    try {
+      const r = await B.reconnect((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || '', lib.id, handle);
+      toast('“' + r.name + '” is connected to its folder again (' + r.found + ' of ' + r.checked + ' sample files matched). Its files open from there; nothing was copied or written.');
+      debugLog('note', 'Reconnected ' + r.name + ': ' + r.found + '/' + r.checked + ' sample files matched');
+      try { await restoreLibraryRoots(); } catch (e) { /* next time */ }
+      render(); checkLinks(); checkAccess();
+      if (window.FileCraftCatalog && window.FileCraftCatalog.refreshLibraries) window.FileCraftCatalog.refreshLibraries();
+    } catch (e) { toast((e && e.message) || String(e)); debugLog('error', 'Reconnect: ' + ((e && e.message) || e)); }
+  }
+  window.FileCraftReconnect = reconnectLib;
+  async function checkLinks() {
+    const B = window.FileCraftBrowser;
+    if (!B || !B.unlinked) return;
+    let list = [];
+    try { list = await B.unlinked((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || ''); } catch (e) { return; }
+    let el = document.getElementById('fc-sl-link');
+    if (!list.length) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('button'); el.type = 'button'; el.id = 'fc-sl-link';
+      el.style.cssText = 'border:0;border-radius:4px;background:#8a3b12;color:#fff;font:700 12px/20px system-ui;padding:0 8px;cursor:pointer';
+      el.addEventListener('click', async () => { const l = await B.unlinked((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || ''); if (l[0]) reconnectLib(l[0]); });
+      bar.insertBefore(el, bar.querySelector('.fc-sl-msg'));
+    }
+    el.textContent = '🔗 Reconnect ' + list[0].name + (list.length > 1 ? ' (+' + (list.length - 1) + ')' : '');
+    el.title = 'Its files open from the folder, but this browser has no link to it. Click, then pick the folder “' + list[0].name + '” once (read only). FileCraft checks it is the same folder; nothing is copied or written.';
+  }
+  setTimeout(checkLinks, 2600);
   const PH = { reading: 'Reading the folder', listed: 'File scan saved', scanning: 'File scan', saving: 'Saving', done: 'Done' };
   window.addEventListener('fc-scan-progress', (e) => {
     const d = e.detail || {}, ph = d.phase || '';
@@ -686,7 +743,7 @@
               const file = await entryAsFile(ch);
               files.push({ type: 'file', name: ch.name, file, size: file.size || 0, mtime: file.lastModified || 0, path: childPath });
             } catch (e) {
-              files.push({ type: 'file', name: ch.name, file: null, size: 0, mtime: 0, path: childPath, error: 'Could not read this file.' });
+              files.push({ type: 'file', name: ch.name, file: null, size: 0, mtime: 0, path: childPath, error: 'Could not read this file' + (e && e.message ? ': ' + e.message : '.') });
             }
             scanFound++;
             if (scanFound % 8 === 0) scanUpdate(scanKey, 'Reading folder "' + scanLabel + '"… ' + scanFound.toLocaleString('en-US') + ' files found');
@@ -886,7 +943,18 @@
   }
   async function openFolderFile(folderEntry, node, fileRec) {
     if (!folderEntry || !node || !fileRec) return;
-    if (!fileRec.file) { toast(fileRec.error || 'Could not read this file.'); return; }
+    if (!fileRec.file) {
+      /* After a reload Chrome must be asked again for the folder: ask now (this is a click), then read the folder again. */
+      const B = window.FileCraftBrowser;
+      if (folderEntry.linkKey && B && B.allowAccess) {
+        try {
+          const r = await B.allowAccess((window.FileCraftCatalog && window.FileCraftCatalog.state && window.FileCraftCatalog.state.db) || '');
+          if (r.ok) { node.loaded = false; node.loadPromise = null; await loadFolderNode(node); render(); checkAccess(); const again = (node.files || []).find((f) => f.name === fileRec.name); if (again && again.file) return openFolderFile(folderEntry, node, again); }
+        } catch (e) { /* fall through to the message */ }
+      }
+      toast(fileRec.error || 'Could not read this file.');
+      return;
+    }
     state.home = false;
     const existing = state.entries.find((e) => e && e.type !== 'folder' && e.sourceFile === fileRec);
     if (existing) { state.active = existing.id; state.tab = defaultTabFor(existing); render(); return; }

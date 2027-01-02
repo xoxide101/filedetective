@@ -477,6 +477,7 @@
         (L.storeMode === 'browser' && !isPull && !busy && lib.dbFile && lib.handleKey && window.FileCraftNames
           ? '<button class="btn sm" type="button" data-action="lib-clean-open" title="Rename the files and folders in this folder to safe English names on disk">Clean names…</button>'
           : '') +
+        (L.storeMode === 'browser' && !lib.handleKey && lib.source !== 'pull' && window.FileCraftReconnect ? '<button class="btn sm" type="button" data-action="lib-reconnect" title="Link this source to its real folder again (pick it once, read only), so its files open after a reload. Nothing is copied or written.">🔗 Reconnect folder…</button>' : '') +
         (L.storeMode === 'browser' && window.FileCraftTreeSize ? '<button class="btn sm" type="button" data-action="lib-treesize" title="Tree size: space used by folders and file types, and every file in one list (sort, search)">Tree size</button>' : '') +
         (L.storeMode === 'browser' && window.FileCraftSaveList ? '<button class="btn sm" type="button" data-action="lib-savelist" title="Save List: each stage of this folder (files, Explorer, identify, duplicates, formats…) shows ✔ only after its check passes">Save List</button>' : '') +
         '<button class="btn sm" type="button" data-action="lib-cmp-open" title="Compare this folder with another source or folder">Compare…</button>' +
@@ -3814,6 +3815,7 @@
     if (a === 'lib-text') { openText(Number(btn.dataset.id)); return; }
     if (a === 'lib-text-close') { closeText(); return; }
     if (a === 'lib-text-copy') { copyText(); return; }
+    if (a === 'lib-reconnect') { const lib = activeLib(); if (lib && window.FileCraftReconnect) window.FileCraftReconnect(lib); return; }
     if (a === 'lib-treesize') { const lib = activeLib(); if (lib && window.FileCraftTreeSize) window.FileCraftTreeSize.open(lib.id); return; }
     if (a === 'lib-savelist') { const lib = activeLib(); if (lib && window.FileCraftSaveList) window.FileCraftSaveList.open(lib.id); return; }
     if (a === 'lib-rescan') { rescanActive(false); return; }
