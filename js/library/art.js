@@ -399,7 +399,7 @@
     x.lineJoin = 'round';
     x.textBaseline = 'middle';
     const say = (t, px, py, max, size) => {
-      if (outlineOn()) { x.lineWidth = Math.max(1.5, size * 0.14); if (max) x.strokeText(t, px, py, max); else x.strokeText(t, px, py); }
+      /* opposite-colour outline (black letters: white ring, white letters: black ring); the letter covers the inner half, so the stroke is wide enough to leave a clear ring outside it */ if (outlineOn()) { x.lineWidth = Math.max(3, size * 0.26); if (max) x.strokeText(t, px, py, max); else x.strokeText(t, px, py); }
       if (max) x.fillText(t, px, py, max); else x.fillText(t, px, py);
     };
     const who = item.artist || item.author || '';
