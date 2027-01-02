@@ -16,7 +16,9 @@ SQLite + FTS5 search (see [docs/CATALOG.md](docs/CATALOG.md)).
 Every change FileCraft can make, as FROM → TO tables and limits before a run on
 millions of files, is in [docs/CHANGES.md](docs/CHANGES.md).
 
-**Build 121** · 310 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+**Build 122** · 311 unit tests pass (`npm test`). 682 extensions are listed; 610 are supported (checked with a made test file) and 72 are unsupported (name only, not checked with bytes yet). 407 rows show apps that open the file (from public file-format lists). The Extension list can make a file for every row in Case files: **Test file** on a supported row, **Sample** on a name-only row, or **Make test files (682)** for all 682 extensions.
+
+Build 122 reads book file names more carefully. "Title - Second Edition" (or 3rd Edition, Volume 2, Revised…) keeps the edition as part of the title instead of taking the title as the author. The part on either side of " - " is taken as the author only when it looks like a person’s name, so "Stephen King - Carrie" and "Dune - Frank Herbert" both come out right. A book whose own file gives no usable cover (a PDF that opens on a text page) shows the cover of the same book in another format, such as its EPUB. Press Rescan on a source to read its names again.
 
 Build 121 fills in the spine and back of a book that has only its front. A paperback’s cover is one sheet folded round the spine, so the front’s left edge (its 3 leftmost pixel columns, after any white scan margin) is stretched across the spine and the back, with a soft shade at the fold. Shelf spines use it too, with the title in black or white, whichever reads better. A real spine or back picture always replaces it, and Export for ABDGCraft sends these faces with the author, year and binding.
 

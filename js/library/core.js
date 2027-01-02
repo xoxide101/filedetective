@@ -162,9 +162,32 @@
         return out;
       }
       m = /^(.+?)\s-\s(.+)$/.exec(s);
-      if (m) { out.author = tidy(m[1]); out.title = tidy(m[2]); }
+      if (m) {
+        const left = tidy(m[1]), right = tidy(m[2]);
+        /* "Title - Second Edition", "Title - Volume 2": the part after the dash belongs to the title */
+        if (EDITION.test(right)) { out.title = left + ', ' + right; return out; }
+        /* "Author - Title" only when the left part looks like a person's name; "Title - Author" when the right part does */
+        const words = (t) => t.split(/\s+/).length, l = nameLike(left), r = nameLike(right);
+        if (l && r && words(left) === 1 && words(right) > 1) { out.author = right; out.title = left; }   /* "Dune - Frank Herbert" */
+        else if (l) { out.author = left; out.title = right; }
+        else if (r) { out.author = right; out.title = left; }
+        else out.title = left + ' - ' + right;
+      }
     }
     return out;
+  }
+  const EDITION = /^(?:(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\s+(?:edition|ed\.?)|(?:revised|updated|expanded|new|international|special|anniversary|deluxe|illustrated|annotated|complete)(?:\s+(?:and\s+\w+\s+)?edition)?|(?:vol(?:ume)?|part|book|tome)\.?\s*[\dIVXLC]+|\w+\s+edition)$/i;
+  const TITLE_WORDS = /\b(?:guide|handbook|cookbook|manual|engine|programming|learning|learn|introduction|beginners?|mastering|essentials?|development|developers?|edition|fundamentals|practical|complete|projects?|tutorial|reference|bible|recipes|design|hands-on|quick|start|advanced|primer|workbook|for|with|the|of|and|in|to|a|an|how|your)\b/i;
+  /* A person's name, or two or three joined by & / and / ,: 1–4 capitalised words each, no digits, no title words. */
+  function nameLike(t) {
+    const s = String(t || '').trim();
+    if (!s || /\d/.test(s) || s.length > 60) return false;
+    const people = s.split(/\s*(?:&|,|\band\b)\s*/i).filter(Boolean);
+    if (!people.length || people.length > 4) return false;
+    return people.every((p) => {
+      const w = p.split(/\s+/);
+      return w.length >= 1 && w.length <= 4 && w.every((x) => /^(?:[A-Z\u00C0-\u024F][\w\u00C0-\u024F'’.-]*|[A-Z]\.|(?:van|von|de|da|del|der|di|du|la|le|bin|ibn|al)$)/.test(x)) && !TITLE_WORDS.test(p);
+    });
   }
 
   function makeItem(rec) {

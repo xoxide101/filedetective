@@ -503,3 +503,14 @@ test('server: raw files can be sought, and the relay only serves its own page', 
     try { fs.rmSync(root, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
 });
+
+test('book names: edition stays with the title, only a name is taken as the author', () => {
+  const L = require('../js/library/core');
+  const p = (n) => { const r = L.parseName(n, 'Books/' + n, 'books'); return [r.title, r.author || '']; };
+  assert.deepStrictEqual(p('Unreal Engine 4.x Scripting with C++ Cookbook - Second Edition.pdf'), ['Unreal Engine 4.x Scripting with C++ Cookbook, Second Edition', '']);
+  assert.deepStrictEqual(p('Learning Blender - 3rd Edition.pdf'), ['Learning Blender, 3rd Edition', '']);
+  assert.deepStrictEqual(p('Stephen King - Carrie.epub'), ['Carrie', 'Stephen King']);
+  assert.deepStrictEqual(p('Dune - Frank Herbert.epub'), ['Dune', 'Frank Herbert']);
+  assert.deepStrictEqual(p('Neil Gaiman & Terry Pratchett - Good Omens.epub'), ['Good Omens', 'Neil Gaiman & Terry Pratchett']);
+  assert.deepStrictEqual(p('Game Development with Rust and WebAssembly - Learn how to run Rust on the web.pdf'), ['Game Development with Rust and WebAssembly - Learn how to run Rust on the web', '']);
+});

@@ -472,6 +472,8 @@
     const flag = artFlags.get(id);
     if (flag) node.dataset.art = window.FileCraftArtModel.FLAGS[flag];
   }
+  /* The same book in another format: title (as on the spine, letters and digits only) + author. */
+  const workKey = (i) => String(window.FileCraftLibCore ? window.FileCraftLibCore.spineTitle(i.title) : i.title || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') + '|' + String(i.author || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
   async function flagFor(item) {
     if (!artFlags.has(item.id) && window.FileCraftArt) artFlags.set(item.id, await window.FileCraftArt.flagOf(item).catch(() => 'unknown'));
     return artFlags.get(item.id);
@@ -501,7 +503,16 @@
   async function loadCover(node) {
     const item = items.find((i) => i.id === node.dataset.id);
     if (!item) return;
-    const blob = await Sources.coverFor(item).catch(() => null);
+    let blob = await Sources.coverFor(item).catch(() => null);
+    /* No usable cover of its own (a PDF whose first page is text, say): show the cover of another format of the same
+       book (same title and author: the EPUB of the same PDF). Shown only; nothing is saved, and the item's own picture wins. */
+    if (!blob) {
+      const k = workKey(item);
+      for (const twin of items.filter((i) => i.id !== item.id && i.shelf === item.shelf && workKey(i) === k)) {
+        blob = await Sources.coverFor(twin).catch(() => null);
+        if (blob) { artFlags.set(item.id, await flagFor(twin)); node.title = 'Cover from the ' + String(twin.ext || '').toUpperCase() + ' copy of the same book'; break; }
+      }
+    }
     if (blob) {
       if (!coverUrls.has(item.id)) coverUrls.set(item.id, URL.createObjectURL(blob));
       node.style.backgroundImage = 'url("' + coverUrls.get(item.id) + '")';
